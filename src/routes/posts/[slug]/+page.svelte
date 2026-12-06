@@ -1,11 +1,24 @@
 <script lang="ts">
 	import WafDiagram from '$lib/components/WafDiagram.svelte';
-	import { attachCodeCopy } from '$lib/copyCode';
+	import { attachCodeCopy, copyText } from '$lib/copyCode';
 	import { authorInitials, formatGermanLongDate, formatIssueNumber } from '$lib/slug';
 
 	let { data } = $props();
 	let progress = $state(0);
+	let copiedMd = $state(false);
 	let proseContainer: HTMLElement | undefined = $state();
+
+	async function copyArticleMarkdown() {
+		try {
+			const res = await fetch(`/posts/${data.post.slug}.md`);
+			if (!res.ok) return;
+			const md = await res.text();
+			if (await copyText(md)) {
+				copiedMd = true;
+				setTimeout(() => (copiedMd = false), 2000);
+			}
+		} catch {}
+	}
 
 	$effect(() => {
 		function updateProgress() {
@@ -35,6 +48,7 @@
 	<meta property="og:type" content="article" />
 	<meta property="og:title" content={data.post.title} />
 	<meta property="og:description" content={data.post.excerpt || data.post.title} />
+	<link rel="alternate" type="text/markdown" href="/posts/{data.post.slug}.md" />
 </svelte:head>
 
 <div class="progress-track" aria-hidden="true">
@@ -76,9 +90,15 @@
 					</div>
 				</div>
 			</div>
-			{#if data.session}
-				<a href="/cms?id={data.post.id}" class="edit-link">Im CMS bearbeiten</a>
-			{/if}
+			<div class="byline-actions">
+				<button type="button" class="md-action" onclick={copyArticleMarkdown}>
+					{copiedMd ? 'Markdown kopiert' : 'Markdown kopieren'}
+				</button>
+				<a href="/posts/{data.post.slug}.md" class="md-action mono">.md</a>
+				{#if data.session}
+					<a href="/cms?id={data.post.id}" class="edit-link">Im CMS bearbeiten</a>
+				{/if}
+			</div>
 		</div>
 	</header>
 
@@ -248,6 +268,40 @@
 	.byline-sub {
 		font-size: 12px;
 		color: var(--ink-muted);
+	}
+
+	.byline-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.md-action {
+		display: inline-flex;
+		align-items: center;
+		height: 28px;
+		padding: 0 10px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		cursor: pointer;
+		transition:
+			border-color 140ms var(--ease),
+			color 140ms var(--ease);
+	}
+
+	.md-action:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.md-action:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	.edit-link {

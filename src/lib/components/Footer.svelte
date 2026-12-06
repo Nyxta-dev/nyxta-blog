@@ -13,6 +13,7 @@
 		</div>
 		<div class="footer-links">
 			<a href="/rss.xml">RSS-Feed</a>
+			<a href="/llms.txt">llms.txt</a>
 			<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
 			<a href={portalUrl} target="_blank" rel="noopener noreferrer">Nyxta Portal</a>
 			<a href="/cms">Redaktion</a>

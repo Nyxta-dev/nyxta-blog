@@ -8,6 +8,7 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 - **Minimales Redaktions-CMS (`/cms`):** Split-Markdown-Editor mit Live-Vorschau, Entwurf-/Veröffentlichen-Status, Drag-&-Drop-Bild-Upload (`/uploads/<id>`), Tastenkürzel `Strg+S` / `Cmd+S`.
 - **Flexibler Speicher:** Läuft produktiv auf **PostgreSQL** (`DATABASE_URL`, inkl. Bild-Uploads in der DB für `readOnlyRootFilesystem: true`) und lokal ohne Einrichtung auf einer JSON-Datei (`./data/store.json`).
 - **Sichere Anmeldung:** **Keycloak / OIDC** (Authorization Code + PKCE S256 + Gruppenprüfung) sowie optionaler lokaler Login für Entwicklung oder Standalone-Betrieb.
+- **KI-Agenten & Markdown-First:** Jeder Beitrag ist direkt als Roh-Markdown mit YAML-Frontmatter unter `/posts/<slug>.md` sowie per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt` und `/llms-full.txt` sowie eine `AGENTS.md` für das Setup.
 - **Selbst gehostete Schriften:** `Archivo`, `Source Serif 4` und `IBM Plex Mono` lokal eingebettet über `@fontsource` (keine externen Requests).
 
 ## Schnellstart lokal

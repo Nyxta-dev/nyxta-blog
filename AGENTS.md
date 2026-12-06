@@ -1,0 +1,27 @@
+# AGENTS.md — nyxta-blog
+
+Minimal Swiss-editorial blog and Markdown CMS for `nyxta.dev` (SvelteKit 5 + TypeScript + PostgreSQL or local JSON fallback).
+
+## Stack & Key Files
+
+- **Design system:** `DESIGN.md` and `src/app.css` (Archivo, Source Serif 4, IBM Plex Mono via `@fontsource`, Swiss ultramarine `#0040C1`).
+- **Storage (`src/lib/server/db.ts`):** Uses PostgreSQL when `DATABASE_URL` is set; falls back to `./data/store.json` when unset. Schema and initial seed post (`src/lib/server/seed.ts`) initialize automatically on boot.
+- **Auth (`src/lib/server/auth.ts`):** Generic OIDC + PKCE S256 (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_GROUPS`) with optional local login when `OIDC_ONLY !== 'true'`.
+- **AI-Agent / Markdown Endpoints:**
+  - `GET /llms.txt` — Markdown index of all published posts
+  - `GET /llms-full.txt` — Full Markdown export of all published posts
+  - `GET /posts/<slug>.md` — Raw Markdown + YAML frontmatter for one post
+  - `GET /` and `GET /posts/<slug>` with `Accept: text/markdown` — Content-negotiated Markdown response
+
+## Commands
+
+```bash
+npm install
+npm run check   # svelte-kit sync + svelte-check
+npm test        # Vitest unit tests
+npm run build   # Production @sveltejs/adapter-node build
+```
+
+## Deployment
+
+Pushing to `main` triggers `.github/workflows/docker.yml`, which verifies, builds `ghcr.io/nyxta-dev/nyxta-blog`, and updates the `deploy` branch with an immutable `@sha256` digest consumed automatically by Flux.
