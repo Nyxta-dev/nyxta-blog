@@ -941,8 +941,12 @@
 		syncingGit = true;
 		errorNotice = '';
 		try {
-			const res = await fetch('/api/git-sync', { method: 'POST' });
-			if (!res.ok) throw new Error('Git-Sync fehlgeschlagen');
+			const res = await fetch('/api/git-sync', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ direction: 'push' })
+			});
+			if (!res.ok) throw new Error('Git-Push fehlgeschlagen');
 			const out = (await res.json()) as {
 				configured: boolean;
 				syncedCount: number;
@@ -957,10 +961,68 @@
 			} else if (out.errors.length > 0) {
 				errorNotice = out.errors[0];
 			} else {
-				statusNotice = `Git-Sync: ${out.syncedCount} aktualisiert, ${out.unchangedCount} unverändert`;
+				statusNotice = `Git-Push: ${out.syncedCount} aktualisiert, ${out.unchangedCount} unverändert`;
 			}
 		} catch (e) {
-			errorNotice = e instanceof Error ? e.message : 'Git-Sync fehlgeschlagen';
+			errorNotice = e instanceof Error ? e.message : 'Git-Push fehlgeschlagen';
+		} finally {
+			syncingGit = false;
+		}
+	}
+
+	async function triggerGitPull() {
+		syncingGit = true;
+		errorNotice = '';
+		try {
+			const res = await fetch('/api/git-sync', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ direction: 'pull' })
+			});
+			if (!res.ok) throw new Error('Git-Pull fehlgeschlagen');
+			const out = (await res.json()) as {
+				configured: boolean;
+				createdCount: number;
+				updatedCount: number;
+				unchangedCount: number;
+				deletedCount: number;
+				errors: string[];
+				status: GitSyncStatus;
+				posts: Post[];
+				folders: Folder[];
+			};
+			gitSyncStatus = out.status;
+			if (out.posts) posts = out.posts;
+			if (out.folders) folders = out.folders;
+
+			let keptDirty = false;
+			if (selectedId !== null) {
+				const refreshed = posts.find((p) => p.id === selectedId) ?? null;
+				if (refreshed) {
+					if (dirty) {
+						keptDirty = true;
+					} else {
+						loadPostIntoEditor(refreshed, false, false);
+					}
+				} else {
+					loadPostIntoEditor(posts[0] ?? null, false, true);
+				}
+			} else if (posts.length > 0) {
+				loadPostIntoEditor(posts[0], false, true);
+			}
+
+			if (!out.configured) {
+				statusNotice = 'Git-Sync ist nicht konfiguriert';
+			} else if (out.errors.length > 0) {
+				errorNotice = out.errors[0];
+			} else {
+				const base = `Git-Pull: ${out.createdCount} neu, ${out.updatedCount} aktualisiert, ${out.unchangedCount} unverändert`;
+				statusNotice = keptDirty
+					? `${base} (ungespeicherter Editor-Stand behalten)`
+					: base;
+			}
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Git-Pull fehlgeschlagen';
 		} finally {
 			syncingGit = false;
 		}
@@ -1310,18 +1372,41 @@
 							{gitSyncStatus.repo || 'Kein Ziel-Repo'}
 						</span>
 						{#if gitSyncStatus.configured}
-							<button
-								type="button"
-								class="git-sync-btn"
-								onclick={triggerFullGitSync}
-								disabled={syncingGit}
-							>
-								{syncingGit ? 'Sync …' : 'Sync'}
-							</button>
+							<div class="git-sync-actions">
+								<button
+									type="button"
+									class="git-sync-btn"
+									title="Neue und geänderte Beiträge aus GitHub ins CMS laden"
+									onclick={triggerGitPull}
+									disabled={syncingGit}
+								>
+									{syncingGit ? '…' : 'Pull'}
+								</button>
+								<button
+									type="button"
+									class="git-sync-btn"
+									title="Alle CMS-Beiträge nach GitHub schreiben"
+									onclick={triggerFullGitSync}
+									disabled={syncingGit}
+								>
+									{syncingGit ? '…' : 'Push'}
+								</button>
+							</div>
 						{/if}
 					</div>
-					{#if gitSyncStatus.lastSyncAt}
-						<div class="git-last mono">Stand {formatSyncTime(gitSyncStatus.lastSyncAt)}</div>
+					{#if gitSyncStatus.lastSyncAt || gitSyncStatus.webhookConfigured}
+						<div class="git-last mono">
+							{#if gitSyncStatus.lastSyncAt}
+								Stand {formatSyncTime(gitSyncStatus.lastSyncAt)}{gitSyncStatus.lastDirection === 'pull'
+									? ' · Pull'
+									: gitSyncStatus.lastDirection === 'push'
+										? ' · Push'
+										: ''}
+							{/if}
+							{#if gitSyncStatus.webhookConfigured}
+								{gitSyncStatus.lastSyncAt ? ' · ' : ''}Webhook aktiv
+							{/if}
+						</div>
 					{/if}
 				</div>
 
@@ -2441,6 +2526,7 @@
 	}
 
 	.git-repo {
+		min-width: 0;
 		font-size: 11px;
 		color: var(--ink-muted);
 		overflow: hidden;
@@ -2448,10 +2534,17 @@
 		white-space: nowrap;
 	}
 
+	.git-sync-actions {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
 	.git-sync-btn {
 		flex: none;
 		height: 26px;
-		padding: 0 10px;
+		padding: 0 8px;
 		border: 1px solid var(--line-control);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-page);

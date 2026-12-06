@@ -3,12 +3,16 @@ import {
 	buildGitPostPath,
 	deletePostFromGit,
 	formatPostForGit,
+	pullAllPostsFromGit,
 	resetGitSyncStateForTests,
 	syncAllPostsToGit,
+	syncGitHubPushWebhook,
 	syncPostToGit,
+	type GitPullStore,
 	type GitSyncConfig
 } from './gitSync';
-import type { Folder, Post } from './db';
+import type { Folder, FolderInput, Post, PostInput } from './db';
+import { slugify } from '#lib/slug';
 
 const folders: Folder[] = [
 	{
@@ -227,5 +231,241 @@ describe('gitSync', () => {
 			'drafts/wireguard-ideen.md',
 			'posts/sicherheit/waf/crowdsec-waf.md'
 		]);
+	});
+
+	function createMemoryStore(initialPosts: Post[] = [], initialFolders: Folder[] = []) {
+		const memPosts = initialPosts.map((p) => ({ ...p }));
+		const memFolders = initialFolders.map((f) => ({ ...f }));
+		let nextPostId = Math.max(0, ...memPosts.map((p) => p.id)) + 1;
+		let nextFolderId = Math.max(0, ...memFolders.map((f) => f.id)) + 1;
+		let nextIssue = Math.max(0, ...memPosts.map((p) => p.issue_number ?? 0)) + 1;
+
+		const store: GitPullStore = {
+			listAllPosts: async () => memPosts.map((p) => ({ ...p })),
+			listFolders: async () => memFolders.map((f) => ({ ...f })),
+			createFolder: async (input: FolderInput) => {
+				const folder: Folder = {
+					id: nextFolderId++,
+					name: input.name,
+					slug: slugify(input.name) || 'ordner',
+					parent_id: input.parent_id ?? null,
+					created_at: '2026-12-06T12:00:00.000Z',
+					updated_at: '2026-12-06T12:00:00.000Z'
+				};
+				memFolders.push(folder);
+				return { ...folder };
+			},
+			createPost: async (input: PostInput) => {
+				const isPub = input.status === 'published';
+				const post: Post = {
+					id: nextPostId++,
+					issue_number: isPub ? nextIssue++ : null,
+					slug: slugify(input.slug || input.title),
+					title: input.title,
+					excerpt: input.excerpt,
+					body_md: input.body_md,
+					topic: input.topic || 'Notizen',
+					folder_id: input.folder_id ?? null,
+					cover_image: input.cover_image ?? null,
+					cover_caption: input.cover_caption ?? null,
+					author_name: input.author_name,
+					author_handle: input.author_handle,
+					status: input.status,
+					published_at: isPub ? '2026-12-06T12:00:00.000Z' : null,
+					created_at: '2026-12-06T12:00:00.000Z',
+					updated_at: '2026-12-06T12:00:00.000Z'
+				};
+				memPosts.push(post);
+				return { ...post };
+			},
+			updatePost: async (id: number, input: Partial<PostInput>) => {
+				const idx = memPosts.findIndex((p) => p.id === id);
+				if (idx === -1) return null;
+				const cur = memPosts[idx];
+				const nextStatus = input.status ?? cur.status;
+				const issueNumber =
+					cur.issue_number ?? (nextStatus === 'published' ? nextIssue++ : null);
+				const updated: Post = {
+					...cur,
+					title: input.title ?? cur.title,
+					excerpt: input.excerpt ?? cur.excerpt,
+					body_md: input.body_md ?? cur.body_md,
+					topic: input.topic ?? cur.topic,
+					folder_id: input.folder_id !== undefined ? input.folder_id : cur.folder_id,
+					cover_image: input.cover_image !== undefined ? input.cover_image : cur.cover_image,
+					cover_caption: input.cover_caption !== undefined ? input.cover_caption : cur.cover_caption,
+					author_name: input.author_name ?? cur.author_name,
+					author_handle: input.author_handle ?? cur.author_handle,
+					status: nextStatus,
+					issue_number: issueNumber
+				};
+				memPosts[idx] = updated;
+				return { ...updated };
+			},
+			deletePost: async (id: number) => {
+				const idx = memPosts.findIndex((p) => p.id === id);
+				if (idx === -1) return false;
+				memPosts.splice(idx, 1);
+				return true;
+			}
+		};
+
+		return { store, memPosts, memFolders };
+	}
+
+	function createGitHubMockFetch(files: Map<string, string>): typeof fetch {
+		return async (input, init) => {
+			const url = String(input);
+			const method = (init?.method || 'GET').toUpperCase();
+			if (method !== 'GET') return new Response('Unexpected method', { status: 405 });
+
+			if (url.includes('/git/trees/')) {
+				return new Response(
+					JSON.stringify({
+						tree: [...files.keys()].map((p) => ({ path: p, type: 'blob' }))
+					}),
+					{ status: 200 }
+				);
+			}
+
+			const match = url.match(/\/contents\/([^?]+)/);
+			const filePath = match ? decodeURIComponent(match[1]) : '';
+			const content = files.get(filePath);
+			if (content === undefined) return new Response('Not Found', { status: 404 });
+
+			return new Response(
+				JSON.stringify({
+					sha: `sha-${filePath}`,
+					encoding: 'base64',
+					content: Buffer.from(content, 'utf-8').toString('base64')
+				}),
+				{ status: 200 }
+			);
+		};
+	}
+
+	it('pulls new and updated markdown posts from GitHub, creates missing folders, and keeps CMS-only drafts', async () => {
+		const { store, memPosts, memFolders } = createMemoryStore([publishedPost, draftPost], folders);
+		const exportedUnchanged = formatPostForGit(publishedPost, folders, 'https://nyxta.dev');
+		const newGitDraft = [
+			'---',
+			'title: "BGP mit Cilium auf Bare-Metal"',
+			'topic: "Netzwerk"',
+			'folder: "Infrastruktur / Routing"',
+			'excerpt: "Wie BGP-Peering ohne Metallb direkt im Cluster läuft."',
+			'---',
+			'',
+			'## Aufbau',
+			'',
+			'Direktes Peering über FRR.'
+		].join('\n');
+
+		const files = new Map<string, string>([
+			['posts/sicherheit/waf/crowdsec-waf.md', exportedUnchanged],
+			['drafts/infrastruktur/routing/cilium-bgp.md', newGitDraft]
+		]);
+
+		const res = await pullAllPostsFromGit({
+			defaultAuthorName: 'Cedric',
+			defaultAuthorHandle: 'c3dn',
+			siteUrl: 'https://nyxta.dev',
+			config: testConfig,
+			fetchImpl: createGitHubMockFetch(files),
+			store
+		});
+
+		expect(res.errors).toEqual([]);
+		expect(res.createdCount).toBe(1);
+		expect(res.updatedCount).toBe(0);
+		expect(res.unchangedCount).toBe(1);
+		expect(res.deletedCount).toBe(0);
+		expect(res.status.lastDirection).toBe('pull');
+
+		// Existing CMS-only draft (`wireguard-ideen`) is untouched on manual pull
+		expect(memPosts.some((p) => p.slug === 'wireguard-ideen')).toBe(true);
+
+		const imported = memPosts.find((p) => p.slug === 'cilium-bgp');
+		expect(imported).toBeDefined();
+		expect(imported?.status).toBe('draft');
+		expect(imported?.topic).toBe('Netzwerk');
+		expect(imported?.author_name).toBe('Cedric');
+		expect(memFolders.some((f) => f.name === 'Infrastruktur' && f.parent_id === null)).toBe(true);
+		expect(memFolders.some((f) => f.name === 'Routing' && f.parent_id !== null)).toBe(true);
+	});
+
+	it('handles GitHub push webhook: publishes moved draft, skips cms commits, and deletes removed files safely', async () => {
+		const { store, memPosts } = createMemoryStore([publishedPost, draftPost], folders);
+		const movedToPublished = [
+			'---',
+			'title: "WireGuard Ideen (fertig)"',
+			'topic: "Netzwerk"',
+			'excerpt: "Vom Entwurf zur veröffentlichten Ausgabe."',
+			'---',
+			'',
+			'## Tunnel',
+			'',
+			'Konfiguration steht.'
+		].join('\n');
+
+		const files = new Map<string, string>([['posts/wireguard-ideen.md', movedToPublished]]);
+		const mockFetch = createGitHubMockFetch(files);
+
+		// 1. CMS-originated commit is ignored without touching store or GitHub
+		const ignored = await syncGitHubPushWebhook(
+			{
+				ref: 'refs/heads/main',
+				repository: { full_name: 'Nyxta-dev/nyxta-blog-content' },
+				commits: [
+					{
+						message: 'cms: posts/wireguard-ideen.md (cedric)',
+						added: ['posts/wireguard-ideen.md'],
+						removed: ['drafts/wireguard-ideen.md']
+					}
+				]
+			},
+			{ config: testConfig, fetchImpl: mockFetch, store }
+		);
+		expect(ignored.skipped).toBe(true);
+		expect(ignored.reason).toBe('cms-originated');
+
+		// 2. External move (`drafts/wireguard-ideen.md` -> `posts/wireguard-ideen.md`) updates existing post to published without deleting it
+		const moved = await syncGitHubPushWebhook(
+			{
+				ref: 'refs/heads/main',
+				repository: { full_name: 'Nyxta-dev/nyxta-blog-content' },
+				commits: [
+					{
+						message: 'publish: move wireguard-ideen to posts',
+						added: ['posts/wireguard-ideen.md'],
+						removed: ['drafts/wireguard-ideen.md'],
+						author: { name: 'Tom', username: 'tom' }
+					}
+				]
+			},
+			{ config: testConfig, fetchImpl: mockFetch, store }
+		);
+		expect(moved.errors).toEqual([]);
+		expect(moved.updatedCount).toBe(1);
+		expect(moved.deletedCount).toBe(0);
+		const updatedDraft = memPosts.find((p) => p.slug === 'wireguard-ideen');
+		expect(updatedDraft?.status).toBe('published');
+		expect(updatedDraft?.issue_number).toBe(2);
+
+		// 3. External deletion removes matching post only when removed path matches current DB path
+		const removed = await syncGitHubPushWebhook(
+			{
+				ref: 'refs/heads/main',
+				repository: { full_name: 'Nyxta-dev/nyxta-blog-content' },
+				commits: [
+					{
+						message: 'chore: remove crowdsec-waf post',
+						removed: ['posts/sicherheit/waf/crowdsec-waf.md']
+					}
+				]
+			},
+			{ config: testConfig, fetchImpl: mockFetch, store }
+		);
+		expect(removed.deletedCount).toBe(1);
+		expect(memPosts.some((p) => p.slug === 'crowdsec-waf')).toBe(false);
 	});
 });

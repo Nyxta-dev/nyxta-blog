@@ -49,6 +49,9 @@ export function formatPostAsMarkdown(
 			: `${siteUrl}${post.cover_image}`;
 		lines.push(`cover_image: ${yamlEscape(imgUrl)}`);
 	}
+	if (post.cover_caption) {
+		lines.push(`cover_caption: ${yamlEscape(post.cover_caption)}`);
+	}
 	lines.push('---', '', `# ${post.title}`, '');
 	if (post.excerpt) {
 		lines.push(`> ${post.excerpt}`, '');

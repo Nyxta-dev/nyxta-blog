@@ -745,11 +745,13 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			folder_id = $6,
 			cover_image = $7,
 			cover_caption = $8,
-			status = $9,
-			issue_number = $10,
-			published_at = $11,
+			author_name = $9,
+			author_handle = $10,
+			status = $11,
+			issue_number = $12,
+			published_at = $13,
 			updated_at = NOW()
-		 WHERE id = $12
+		 WHERE id = $14
 		 RETURNING *`,
 		[
 			nextSlug,
@@ -760,6 +762,8 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			nextFolderId,
 			input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
 			input.cover_caption !== undefined ? input.cover_caption?.trim() || null : current.cover_caption,
+			input.author_name ?? current.author_name,
+			input.author_handle ?? current.author_handle,
 			nextStatus,
 			issueNumber,
 			nextStatus === 'published' ? current.published_at || now : current.published_at,
