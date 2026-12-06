@@ -56,7 +56,7 @@
 	<title>{data.activeTopic ? `${data.activeTopic} — nyxta.dev` : 'nyxta.dev'}</title>
 	<meta
 		name="description"
-		content="Ein Security-Blog von Cedric und Tom: Open-Source-Werkzeuge und einfache, praxisnahe Lösungen für reale Probleme bei Servern, Netzwerken und Web-Diensten."
+		content="Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM-Regeln, Ingest-Pipelines, Use Cases, Security-Tipps, Sicherheitsprozesse und Vorlagen."
 	/>
 </svelte:head>
 
@@ -65,41 +65,44 @@
 <div class="wrap">
 	<section class="intro" aria-labelledby="front-heading">
 		<div class="intro-main">
-			<h1 id="front-heading" class="intro-title">
-				Security-Themen, Open Source und einfache Lösungen.
-			</h1>
+			<h1 id="front-heading" class="intro-title">Wissenssammlung für Security-Spezialisten</h1>
 			<p class="intro-deck">
-				Auf nyxta.dev zeigen Cedric und Tom, wie sich typische Sicherheitsprobleme im eigenen Betrieb
-				mit Open-Source-Werkzeugen und einfachen, nachvollziehbaren Lösungen sauber lösen lassen.
+				Gute Security lebt vom Austausch. Auf nyxta.dev teilen wir unser Wissen zu SIEM, SOC,
+				Erkennungsregeln und Sicherheitsprozessen – offen für Teams und Unternehmen, die an
+				denselben Fragen arbeiten.
 			</p>
 			<div class="intro-facts">
 				<span>Ohne Werbung &amp; Tracking</span>
 				<span class="fact-sep" aria-hidden="true">·</span>
-				<a href="/about" class="intro-link">Mehr über nyxta.dev</a>
+				<a href="/about" class="intro-link">Über nyxta.dev</a>
+				<span class="fact-sep" aria-hidden="true">·</span>
+				<a href="/kontakt" class="intro-link">Kontakt</a>
 			</div>
 		</div>
 
 		<div class="intro-scope">
-			<h2 class="scope-heading">Worum es hier geht</h2>
+			<h2 class="scope-heading">Was hier gesammelt wird</h2>
 			<dl class="scope-list">
 				<div class="scope-item">
-					<dt>IT-Sicherheit &amp; Schutz</dt>
+					<dt>Regeln &amp; Ingest-Pipelines</dt>
+					<dd>Öffentliche SIEM-Regeln und Pipelines für Elastic (ECE), Keycloak und Proxmox</dd>
+				</div>
+				<div class="scope-item">
+					<dt>Use Cases &amp; Setup-Guides</dt>
 					<dd>
-						WAFs, Firewall-Regeln, Härtung und pragmatischer Schutz für eigene Server und Dienste.
+						Dokumentierte Erkennungsszenarien mit Schritt-für-Schritt-Aufbau und Konfiguration
 					</dd>
 				</div>
 				<div class="scope-item">
-					<dt>Open-Source-Werkzeuge</dt>
+					<dt>Security-Tipps &amp; Härtung</dt>
 					<dd>
-						Bewährte freie Software wie CrowdSec, WireGuard, HAProxy oder Traefik statt teurer
-						Blackboxen.
+						Allgemeine Schutzmaßnahmen, WAFs, Firewalls und Konfigurationen aus dem eigenen Betrieb
 					</dd>
 				</div>
 				<div class="scope-item">
-					<dt>Einfache Lösungen</dt>
+					<dt>Prozesse, Vorlagen &amp; Tabletops</dt>
 					<dd>
-						Klare Setups, vollständige Konfigurationen und praxiserprobte Wege ohne unnötigen
-						Ballast.
+						Security-Prozesse, Policy-Vorlagen, Incident-Übungen und ein technisches Glossar
 					</dd>
 				</div>
 			</dl>
@@ -192,8 +195,8 @@
 						{#if data.activeTopic}
 							Für dieses Thema liegt aktuell kein veröffentlichter Beitrag vor.
 						{:else}
-							Hier erscheinen bald die ersten Beiträge zu IT-Sicherheit, Open-Source-Setups und
-							einfachen Lösungen aus der Praxis.
+							Hier erscheinen bald die ersten Beiträge zu SIEM-Regeln, Ingest-Pipelines, Use Cases,
+							Security-Tipps und Sicherheitsprozessen.
 						{/if}
 					</p>
 					<div class="empty-actions">
@@ -481,11 +484,11 @@
 	}
 
 	.scope-item {
-		padding: 11px 0;
+		padding: 12px 0;
 		border-top: 1px solid var(--line-hairline);
 		display: flex;
 		flex-direction: column;
-		gap: 3px;
+		gap: 4px;
 	}
 
 	.scope-item:last-child {

@@ -34,6 +34,7 @@
 	const path = $derived(page.url.pathname);
 	const isPosts = $derived(path === '/' || path.startsWith('/posts/'));
 	const isAbout = $derived(path === '/about');
+	const isContact = $derived(path === '/kontakt');
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -62,6 +63,14 @@
 				aria-current={isAbout ? 'page' : undefined}
 			>
 				Über
+			</a>
+			<a
+				href="/kontakt"
+				class="nav-link"
+				class:nav-link--active={isContact}
+				aria-current={isContact ? 'page' : undefined}
+			>
+				Kontakt
 			</a>
 			<a href="/#rss" class="nav-link">RSS</a>
 			<span class="nav-sep" aria-hidden="true"></span>
@@ -155,6 +164,14 @@
 					onclick={() => (menuOpen = false)}
 				>
 					Über
+				</a>
+				<a
+					href="/kontakt"
+					class:nav-mobile-active={isContact}
+					aria-current={isContact ? 'page' : undefined}
+					onclick={() => (menuOpen = false)}
+				>
+					Kontakt
 				</a>
 				<a href="/#rss" onclick={() => (menuOpen = false)}>RSS</a>
 				{#if session}

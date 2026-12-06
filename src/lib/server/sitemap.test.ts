@@ -39,6 +39,7 @@ describe('sitemap.xml & robots.txt', () => {
 		expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
 		expect(xml).toContain('<loc>https://nyxta.dev/</loc>');
 		expect(xml).toContain('<loc>https://nyxta.dev/about</loc>');
+		expect(xml).toContain('<loc>https://nyxta.dev/kontakt</loc>');
 		expect(xml).toContain('<loc>https://nyxta.dev/impressum</loc>');
 		expect(xml).toContain('<loc>https://nyxta.dev/datenschutz</loc>');
 		expect(xml).toContain('<loc>https://nyxta.dev/posts/crowdsec-waf-hetzner-proxy-wireguard</loc>');

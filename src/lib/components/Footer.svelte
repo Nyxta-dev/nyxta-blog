@@ -12,6 +12,7 @@
 			<p class="footer-meta">Geschrieben von Cedric &amp; Tom</p>
 		</div>
 		<div class="footer-links">
+			<a href="/kontakt">Kontakt</a>
 			<a href="/rss.xml">RSS-Feed</a>
 			<a href="/llms.txt">llms.txt</a>
 			<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>

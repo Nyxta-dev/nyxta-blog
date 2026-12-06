@@ -6,7 +6,7 @@
 	<title>Über — nyxta.dev</title>
 	<meta
 		name="description"
-		content="Über nyxta.dev: Security-Beiträge von Cedric und Tom mit Open-Source-Werkzeugen und einfachen Lösungen für reale Probleme im Betrieb."
+		content="Über nyxta.dev: Wissenssammlung für Security-Spezialisten von Cedric und Tom rund um SIEM, SOC, Erkennungsregeln, Ingest-Pipelines und Sicherheitsprozesse."
 	/>
 </svelte:head>
 
@@ -15,13 +15,15 @@
 		<h1>Über nyxta.dev</h1>
 		<div class="prose">
 			<p>
-				Auf nyxta.dev schreiben Cedric und Tom über IT-Sicherheit und zeigen, wie sich konkrete
-				Probleme im Betrieb mit Open-Source-Werkzeugen und einfachen, verständlichen Lösungen
-				meistern lassen.
+				Auf nyxta.dev bauen Cedric und Tom eine offene Wissenssammlung für Security-Spezialisten
+				auf. Im Mittelpunkt stehen SIEM-Regeln, Ingest-Pipelines, dokumentierte Use Cases,
+				Sicherheitsprozesse sowie allgemeine Security-Tipps und Vorlagen aus der eigenen Arbeit.
 			</p>
 			<p>
-				Statt überkomplexer Enterprise-Setups dokumentieren wir hier Ansätze, die in der Praxis
-				standhalten — inklusive vollständiger Konfigurationen und der typischen Stolpersteine.
+				Gute Security lebt vom Austausch. Alle Beiträge enthalten nachvollziehbare Setups,
+				vollständige Konfigurationen und die Stolpersteine aus dem Alltag. Wer an ähnlichen Fragen
+				arbeitet oder sich im Unternehmen austauschen möchte, erreicht uns direkt über die
+				<a href="/kontakt">Kontaktseite</a>.
 			</p>
 			<h2>Technik hinter diesem Blog</h2>
 			<p>

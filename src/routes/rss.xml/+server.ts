@@ -34,7 +34,7 @@ export const GET: RequestHandler = async () => {
   <channel>
     <title>nyxta.dev</title>
     <link>${escapeXml(siteUrl)}</link>
-    <description>Security-Themen, Open-Source-Werkzeuge und einfache Lösungen für reale Probleme im eigenen Betrieb.</description>
+    <description>Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM, SOC, Erkennungsregeln, Ingest-Pipelines, Use Cases und Sicherheitsprozesse.</description>
     <language>de</language>
     <atom:link href="${escapeXml(siteUrl)}/rss.xml" rel="self" type="application/rss+xml" />
 ${items}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { getLegalConfig } from './legal';
+import { getContactConfig, getLegalConfig } from './legal';
 
 const KEYS = [
 	'IMPRINT_NAME',
@@ -7,7 +7,8 @@ const KEYS = [
 	'IMPRINT_CITY',
 	'IMPRINT_COUNTRY',
 	'IMPRINT_EMAIL',
-	'IMPRINT_PHONE'
+	'IMPRINT_PHONE',
+	'CONTACT_EMAIL'
 ] as const;
 
 const saved: Partial<Record<(typeof KEYS)[number], string | undefined>> = {};
@@ -37,5 +38,18 @@ describe('getLegalConfig', () => {
 			email: 'info@example.com',
 			phone: ''
 		});
+	});
+});
+
+describe('getContactConfig', () => {
+	it('prefers CONTACT_EMAIL and falls back to IMPRINT_EMAIL', () => {
+		process.env.IMPRINT_EMAIL = ' imprint@example.com ';
+		delete process.env.CONTACT_EMAIL;
+
+		expect(getContactConfig().email).toBe('imprint@example.com');
+
+		process.env.CONTACT_EMAIL = ' austausch@example.com ';
+		expect(getContactConfig().email).toBe('austausch@example.com');
+		expect(getContactConfig().profiles).toHaveLength(2);
 	});
 });

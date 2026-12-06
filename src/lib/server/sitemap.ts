@@ -40,6 +40,7 @@ export function buildSitemapXml(siteUrl: string, posts: Post[]): string {
 	const entries: Array<{ loc: string; lastmod?: string | null; changefreq: string; priority: string }> = [
 		{ loc: `${base}/`, lastmod: latestIso, changefreq: 'weekly', priority: '1.0' },
 		{ loc: `${base}/about`, changefreq: 'monthly', priority: '0.6' },
+		{ loc: `${base}/kontakt`, changefreq: 'monthly', priority: '0.6' },
 		{ loc: `${base}/impressum`, changefreq: 'yearly', priority: '0.3' },
 		{ loc: `${base}/datenschutz`, changefreq: 'yearly', priority: '0.3' }
 	];

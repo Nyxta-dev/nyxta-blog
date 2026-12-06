@@ -64,7 +64,7 @@ export function formatLlmsIndex(posts: Post[], siteUrl = getPublicSiteUrl()): st
 	const lines = [
 		'# nyxta.dev',
 		'',
-		'> Security-Blog von Cedric und Tom: Open-Source-Werkzeuge und einfache, praxisnahe Lösungen für Sicherheits- und Betriebsprobleme. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
+		'> Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM, SOC, Erkennungsregeln, Ingest-Pipelines, Use Cases und Sicherheitsprozesse. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
 		'',
 		'## Endpunkte für Agenten',
 		'',
