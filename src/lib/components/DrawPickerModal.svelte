@@ -13,12 +13,14 @@
 		targetLabel = 'In Beitrag einfügen',
 		onClose,
 		onImportSnapshot,
+		onOpenCrop,
 		onOpenEmbed
 	}: {
 		drawPublicUrl: string;
 		targetLabel?: string;
 		onClose: () => void;
 		onImportSnapshot: (snapshot: DrawSnapshotResponse) => void;
+		onOpenCrop: (drawing: DrawDrawingItem) => void;
 		onOpenEmbed: (drawing: DrawDrawingItem) => void;
 	} = $props();
 
@@ -391,22 +393,60 @@
 									</div>
 								</div>
 								<div class="dp-card-actions">
-									<button
-										type="button"
-										class="dp-card-btn dp-card-btn--primary"
-										disabled={importingId !== null}
-										onclick={() => void importDrawingDirectly(drawing)}
-									>
-										{importingId === drawing.id ? 'Exportiert …' : 'Übernehmen'}
-									</button>
-									<button
-										type="button"
-										class="dp-card-btn"
-										disabled={importingId !== null}
-										onclick={() => onOpenEmbed(drawing)}
-									>
-										Bearbeiten
-									</button>
+									{#if emptyPreviewIds.has(drawing.id)}
+										<button
+											type="button"
+											class="dp-card-btn dp-card-btn--primary dp-card-btn--span"
+											disabled={importingId !== null}
+											onclick={() => onOpenEmbed(drawing)}
+										>
+											In Draw zeichnen
+										</button>
+									{:else}
+										<button
+											type="button"
+											class="dp-card-btn dp-card-btn--primary"
+											disabled={importingId !== null}
+											onclick={() => void importDrawingDirectly(drawing)}
+										>
+											{importingId === drawing.id ? 'Exportiert …' : 'Übernehmen'}
+										</button>
+										<button
+											type="button"
+											class="dp-card-btn dp-card-btn--crop"
+											disabled={importingId !== null}
+											onclick={() => onOpenCrop(drawing)}
+											title="Bestimmten Ausschnitt aus diesem Drawing zuschneiden"
+										>
+											<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+												<path
+													d="M4.5 1.75v9.75h9.75M1.75 4.5H11.5v9.75"
+													stroke="currentColor"
+													stroke-width="1.45"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+											<span>Ausschnitt</span>
+										</button>
+										<button
+											type="button"
+											class="dp-card-btn dp-card-btn--icon"
+											disabled={importingId !== null}
+											onclick={() => onOpenEmbed(drawing)}
+											aria-label="In Draw bearbeiten"
+											title="In Draw bearbeiten"
+										>
+											<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+												<path
+													d="M11.5 2.5l2 2-7.5 7.5-3 .75.75-3L11.5 2.5Z"
+													stroke="currentColor"
+													stroke-width="1.45"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+									{/if}
 								</div>
 							</article>
 						{/each}
@@ -853,13 +893,18 @@
 
 	.dp-card-actions {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 8px;
+		grid-template-columns: 1fr auto auto;
+		gap: 6px;
 		padding: 0 12px 12px;
 	}
 
 	.dp-card-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
 		height: 32px;
+		padding: 0 10px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
@@ -867,6 +912,22 @@
 		font-weight: 500;
 		color: var(--ink-primary);
 		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.dp-card-btn--span {
+		grid-column: 1 / -1;
+	}
+
+	.dp-card-btn--crop {
+		border-color: var(--line-control);
+		background-color: var(--bg-page);
+	}
+
+	.dp-card-btn--icon {
+		width: 32px;
+		padding: 0;
+		color: var(--ink-secondary);
 	}
 
 	.dp-card-btn:hover:not(:disabled) {

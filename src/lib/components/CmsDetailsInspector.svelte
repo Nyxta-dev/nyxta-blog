@@ -29,6 +29,7 @@
 		onUploadCoverFile,
 		onPickCoverFromDraw,
 		onEditCoverDrawing,
+		onCropCoverDrawing,
 		onRefreshCoverDrawing,
 		onUnlinkCoverDrawing,
 		onRequestUnpublish,
@@ -64,6 +65,7 @@
 		onUploadCoverFile: (file: File) => void;
 		onPickCoverFromDraw: () => void;
 		onEditCoverDrawing: (meta: DrawUploadMetaClient) => void;
+		onCropCoverDrawing: (meta: DrawUploadMetaClient) => void;
 		onRefreshCoverDrawing: (meta: DrawUploadMetaClient) => void;
 		onUnlinkCoverDrawing: (meta: DrawUploadMetaClient) => void;
 		onRequestUnpublish: () => void;
@@ -191,6 +193,9 @@
 							<span class="cover-draw-space">
 								{coverDrawingMeta.draw_space === 'team' ? 'Team' : 'Private'}
 							</span>
+							{#if coverDrawingMeta.draw_crop}
+								<span class="cover-draw-crop">Ausschnitt</span>
+							{/if}
 						</div>
 						<div class="cover-draw-btns">
 							{#if drawConfigured}
@@ -201,6 +206,14 @@
 									onclick={() => coverDrawingMeta && onEditCoverDrawing(coverDrawingMeta)}
 								>
 									Bearbeiten
+								</button>
+								<button
+									type="button"
+									class="ins-btn"
+									disabled={refreshingDrawUrl === coverImage}
+									onclick={() => coverDrawingMeta && onCropCoverDrawing(coverDrawingMeta)}
+								>
+									{coverDrawingMeta.draw_crop ? 'Ausschnitt' : 'Zuschneiden'}
 								</button>
 								<button
 									type="button"
@@ -676,6 +689,17 @@
 		background-color: var(--bg-subtle);
 		font-size: 12px;
 		color: var(--ink-muted);
+	}
+
+	.cover-draw-crop {
+		flex: none;
+		padding: 2px 6px;
+		border-radius: var(--radius-xs);
+		background-color: var(--accent-soft);
+		border: 1px solid var(--accent);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--accent);
 	}
 
 	.cover-draw-btns {

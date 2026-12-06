@@ -14,8 +14,10 @@
 	import FolderTreeBranch from '#lib/components/FolderTreeBranch.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
+	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
 	import DrawEmbedModal from '#lib/components/DrawEmbedModal.svelte';
 	import type {
+		DrawCropRect,
 		DrawDrawingItem,
 		DrawSnapshotResponse,
 		DrawSpace,
@@ -96,10 +98,19 @@
 		| { kind: 'cover-replace'; oldUrl: string; uploadId: string };
 
 	let drawPickerTarget = $state<DrawFlowTarget | null>(null);
+	let drawCropSession = $state<{
+		drawingId: string;
+		drawingName: string;
+		drawingSpace: DrawSpace;
+		initialCrop: DrawCropRect | null;
+		target: DrawFlowTarget;
+		fromPicker: boolean;
+	} | null>(null);
 	let drawEmbedSession = $state<{
 		drawingId: string;
 		drawingName: string;
 		drawingSpace: DrawSpace;
+		activeCrop: DrawCropRect | null;
 		target: DrawFlowTarget;
 	} | null>(null);
 	let refreshingDrawUrl = $state<string | null>(null);
@@ -708,7 +719,8 @@
 				draw_drawing_id: snapshot.drawingId,
 				draw_drawing_name: snapshot.drawingName,
 				draw_space: snapshot.drawingSpace,
-				draw_exported_at: snapshot.exportedAt
+				draw_exported_at: snapshot.exportedAt,
+				draw_crop: snapshot.crop ?? null
 			}
 		};
 	}
@@ -718,23 +730,26 @@
 		brokenDrawMeta = null;
 		errorNotice = '';
 
+		const cropLabel = snapshot.crop ? 'Ausschnitt' : 'Drawing-Snapshot';
 		if (target.kind === 'editor-insert') {
 			if (editorMode === 'editor' && notionEditorRef) {
 				notionEditorRef.insertImage({ src: snapshot.url, alt: snapshot.drawingName });
 			} else {
 				insertRawMarkdownSnippet(`\n![${snapshot.drawingName}](${snapshot.url})\n`);
 			}
-			statusNotice = `Drawing-Snapshot eingefügt (${snapshot.drawingName})`;
+			statusNotice = `${cropLabel} eingefügt (${snapshot.drawingName})`;
 		} else if (target.kind === 'raw-insert') {
 			insertRawMarkdownSnippet(`\n![${snapshot.drawingName}](${snapshot.url})\n`);
-			statusNotice = `Drawing-Snapshot eingefügt (${snapshot.drawingName})`;
+			statusNotice = `${cropLabel} eingefügt (${snapshot.drawingName})`;
 		} else if (target.kind === 'cover-insert') {
 			coverImage = snapshot.url;
 			if (!coverCaption.trim()) {
 				coverCaption = snapshot.drawingName;
 			}
 			dirty = true;
-			statusNotice = `Drawing als Titelbild gesetzt (${snapshot.drawingName})`;
+			statusNotice = snapshot.crop
+				? `Drawing-Ausschnitt als Titelbild gesetzt (${snapshot.drawingName})`
+				: `Drawing als Titelbild gesetzt (${snapshot.drawingName})`;
 		} else if (target.kind === 'editor-replace') {
 			const replacedInEditor =
 				editorMode === 'editor' && notionEditorRef
@@ -747,15 +762,47 @@
 				onBodyChange(bodyMd.split(target.oldUrl).join(snapshot.url));
 			}
 			dirty = true;
-			statusNotice = `Drawing-Snapshot aktualisiert (${snapshot.drawingName})`;
+			statusNotice = `${cropLabel} aktualisiert (${snapshot.drawingName})`;
 		} else if (target.kind === 'cover-replace') {
 			coverImage = snapshot.url;
 			dirty = true;
-			statusNotice = `Titelbild-Snapshot aktualisiert (${snapshot.drawingName})`;
+			statusNotice = snapshot.crop
+				? `Titelbild-Ausschnitt aktualisiert (${snapshot.drawingName})`
+				: `Titelbild-Snapshot aktualisiert (${snapshot.drawingName})`;
 		}
 
 		drawPickerTarget = null;
+		drawCropSession = null;
 		drawEmbedSession = null;
+	}
+
+	function openDrawCropFromPicker(drawing: DrawDrawingItem) {
+		const target = drawPickerTarget ?? { kind: 'editor-insert' as const };
+		drawPickerTarget = null;
+		drawCropSession = {
+			drawingId: drawing.id,
+			drawingName: drawing.name,
+			drawingSpace: drawing.space,
+			initialCrop: null,
+			target,
+			fromPicker: true
+		};
+	}
+
+	function openDrawCropForExisting(
+		meta: DrawUploadMetaClient,
+		kind: 'editor-replace' | 'cover-replace'
+	) {
+		if (!meta.draw_drawing_id) return;
+		brokenDrawMeta = null;
+		drawCropSession = {
+			drawingId: meta.draw_drawing_id,
+			drawingName: meta.draw_drawing_name || 'Drawing',
+			drawingSpace: meta.draw_space || 'private',
+			initialCrop: meta.draw_crop ?? null,
+			target: { kind, oldUrl: meta.url, uploadId: meta.id },
+			fromPicker: false
+		};
 	}
 
 	function openDrawEmbedForNewOrPick(drawing: DrawDrawingItem) {
@@ -765,6 +812,7 @@
 			drawingId: drawing.id,
 			drawingName: drawing.name,
 			drawingSpace: drawing.space,
+			activeCrop: null,
 			target
 		};
 	}
@@ -779,6 +827,7 @@
 			drawingId: meta.draw_drawing_id,
 			drawingName: meta.draw_drawing_name || 'Drawing',
 			drawingSpace: meta.draw_space || 'private',
+			activeCrop: meta.draw_crop ?? null,
 			target: { kind, oldUrl: meta.url, uploadId: meta.id }
 		};
 	}
@@ -794,7 +843,11 @@
 		try {
 			const res = await fetch(
 				`/api/draw/drawings/${encodeURIComponent(meta.draw_drawing_id)}/snapshot`,
-				{ method: 'POST' }
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ crop: meta.draw_crop ?? null })
+				}
 			);
 			const body = (await res.json().catch(() => ({}))) as DrawSnapshotResponse & {
 				error?: string;
@@ -832,12 +885,14 @@
 					draw_drawing_id: null,
 					draw_drawing_name: null,
 					draw_space: null,
-					draw_exported_at: null
+					draw_exported_at: null,
+					draw_crop: null
 				}
 			};
 			if (brokenDrawMeta?.meta.id === meta.id) {
 				brokenDrawMeta = null;
 			}
+			drawCropSession = null;
 			drawEmbedSession = null;
 			statusNotice = 'Verknüpfung zu Draw gelöst (Snapshot bleibt erhalten)';
 		} catch (e) {
@@ -1918,6 +1973,7 @@
 										onUploadImage={uploadImageFile}
 										onOpenDrawPicker={() => (drawPickerTarget = { kind: 'editor-insert' })}
 										onEditDrawing={(meta) => openDrawEmbedForExisting(meta, 'editor-replace')}
+										onCropDrawing={(meta) => openDrawCropForExisting(meta, 'editor-replace')}
 										onRefreshDrawing={(meta) => void refreshDrawingSnapshot(meta, 'editor-replace')}
 										onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
 									/>
@@ -2062,6 +2118,7 @@
 							onUploadCoverFile={(f) => void uploadCoverImage(f)}
 							onPickCoverFromDraw={() => (drawPickerTarget = { kind: 'cover-insert' })}
 							onEditCoverDrawing={(meta) => openDrawEmbedForExisting(meta, 'cover-replace')}
+							onCropCoverDrawing={(meta) => openDrawCropForExisting(meta, 'cover-replace')}
 							onRefreshCoverDrawing={(meta) => void refreshDrawingSnapshot(meta, 'cover-replace')}
 							onUnlinkCoverDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
 							onRequestUnpublish={() => {
@@ -2119,7 +2176,43 @@
 		targetLabel={drawTargetLabel(drawPickerTarget)}
 		onClose={() => (drawPickerTarget = null)}
 		onImportSnapshot={(snapshot) => drawPickerTarget && applyDrawingSnapshot(drawPickerTarget, snapshot)}
+		onOpenCrop={openDrawCropFromPicker}
 		onOpenEmbed={openDrawEmbedForNewOrPick}
+	/>
+{/if}
+
+{#if drawCropSession && drawStatus.configured && drawStatus.publicUrl}
+	<DrawCropModal
+		drawingId={drawCropSession.drawingId}
+		drawingName={drawCropSession.drawingName}
+		drawingSpace={drawCropSession.drawingSpace}
+		initialCrop={drawCropSession.initialCrop}
+		isCover={drawCropSession.target.kind === 'cover-insert' ||
+			drawCropSession.target.kind === 'cover-replace'}
+		isReplace={drawCropSession.target.kind === 'editor-replace' ||
+			drawCropSession.target.kind === 'cover-replace'}
+		onClose={() => (drawCropSession = null)}
+		onBack={drawCropSession.fromPicker
+			? () => {
+					if (!drawCropSession) return;
+					drawPickerTarget = drawCropSession.target;
+					drawCropSession = null;
+				}
+			: undefined}
+		onEditInDraw={() => {
+			if (!drawCropSession) return;
+			const session = drawCropSession;
+			drawCropSession = null;
+			drawEmbedSession = {
+				drawingId: session.drawingId,
+				drawingName: session.drawingName,
+				drawingSpace: session.drawingSpace,
+				activeCrop: session.initialCrop,
+				target: session.target
+			};
+		}}
+		onSnapshotSaved={(snapshot) =>
+			drawCropSession && applyDrawingSnapshot(drawCropSession.target, snapshot)}
 	/>
 {/if}
 
@@ -2129,10 +2222,24 @@
 		drawingId={drawEmbedSession.drawingId}
 		drawingName={drawEmbedSession.drawingName}
 		drawingSpace={drawEmbedSession.drawingSpace}
+		activeCrop={drawEmbedSession.activeCrop}
 		confirmLabel={drawEmbedConfirmLabel(drawEmbedSession.target)}
 		canUnlink={drawEmbedSession.target.kind === 'editor-replace' ||
 			drawEmbedSession.target.kind === 'cover-replace'}
 		onClose={() => (drawEmbedSession = null)}
+		onChooseCrop={() => {
+			if (!drawEmbedSession) return;
+			const session = drawEmbedSession;
+			drawEmbedSession = null;
+			drawCropSession = {
+				drawingId: session.drawingId,
+				drawingName: session.drawingName,
+				drawingSpace: session.drawingSpace,
+				initialCrop: session.activeCrop,
+				target: session.target,
+				fromPicker: false
+			};
+		}}
 		onSnapshotSaved={(snapshot) =>
 			drawEmbedSession && applyDrawingSnapshot(drawEmbedSession.target, snapshot)}
 		onUnlink={() => {

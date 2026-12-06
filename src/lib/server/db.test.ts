@@ -38,7 +38,8 @@ describe('db drawing snapshot uploads (local store)', () => {
 				draw_drawing_id: 'drawing-123',
 				draw_drawing_name: 'WAF Diagramm',
 				draw_space: 'private',
-				draw_exported_at: '2026-12-06T19:00:00.000Z'
+				draw_exported_at: '2026-12-06T19:00:00.000Z',
+				draw_crop: { x: 100.126, y: -40.5, width: 320, height: 180 }
 			}
 		);
 
@@ -47,10 +48,12 @@ describe('db drawing snapshot uploads (local store)', () => {
 		expect(saved?.draw_drawing_id).toBe('drawing-123');
 		expect(saved?.draw_drawing_name).toBe('WAF Diagramm');
 		expect(saved?.draw_space).toBe('private');
+		expect(saved?.draw_crop).toEqual({ x: 100.13, y: -40.5, width: 320, height: 180 });
 
 		const summariesBefore = await listDrawingUploadSummaries();
 		expect(summariesBefore.map((s) => s.id)).toEqual([drawId]);
 		expect(summariesBefore.map((s) => s.id)).not.toContain(regularId);
+		expect(summariesBefore[0]?.draw_crop).toEqual({ x: 100.13, y: -40.5, width: 320, height: 180 });
 
 		const unlinked = await unlinkDrawingUpload(drawId);
 		expect(unlinked).toBe(true);
@@ -59,6 +62,7 @@ describe('db drawing snapshot uploads (local store)', () => {
 		expect(afterUnlink?.source_kind).toBe('draw_snapshot');
 		expect(afterUnlink?.draw_drawing_id).toBeNull();
 		expect(afterUnlink?.draw_drawing_name).toBeNull();
+		expect(afterUnlink?.draw_crop).toBeNull();
 
 		// Still listed as draw_snapshot so public blog framing + dark mode remain intact
 		const summariesAfter = await listDrawingUploadSummaries();

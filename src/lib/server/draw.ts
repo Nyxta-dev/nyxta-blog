@@ -1,4 +1,10 @@
-import type { DrawDrawingItem, DrawFolderItem, DrawSpace } from '#lib/drawTypes';
+import type {
+	DrawCropRect,
+	DrawDrawingItem,
+	DrawFolderItem,
+	DrawFrameSummary,
+	DrawSpace
+} from '#lib/drawTypes';
 
 export const DRAW_USER_EMAIL_HEADER = 'x-nyxta-user-email';
 
@@ -19,8 +25,10 @@ export type DrawErrorCode =
 	| 'no_draw_account'
 	| 'team_access_required'
 	| 'invalid_folder'
+	| 'invalid_crop'
 	| 'not_found'
 	| 'empty'
+	| 'crop_empty'
 	| 'corrupt'
 	| 'upstream_error';
 
@@ -110,6 +118,14 @@ async function mapErrorResponse(res: Response): Promise<DrawResult<never>> {
 			message: 'Der ausgewählte Ordner existiert in diesem Space nicht.'
 		};
 	}
+	if (res.status === 400 && errCode === 'invalid_crop') {
+		return {
+			ok: false,
+			code: 'invalid_crop',
+			status: 400,
+			message: 'Der ausgewählte Ausschnitt ist ungültig.'
+		};
+	}
 	if (res.status === 404) {
 		return {
 			ok: false,
@@ -124,6 +140,14 @@ async function mapErrorResponse(res: Response): Promise<DrawResult<never>> {
 			code: 'empty',
 			status: 422,
 			message: 'Das Drawing ist noch leer. Zeichne mindestens ein Element, bevor du es übernimmst.'
+		};
+	}
+	if (res.status === 422 && errCode === 'crop_empty') {
+		return {
+			ok: false,
+			code: 'crop_empty',
+			status: 422,
+			message: 'Im ausgewählten Ausschnitt liegen keine Elemente. Wähle einen anderen Bereich.'
 		};
 	}
 	if (res.status === 422 && errCode === 'drawing_corrupt') {
@@ -273,6 +297,118 @@ export interface DrawExportedSvg {
 	drawingSpace: DrawSpace;
 	width: number | null;
 	height: number | null;
+	originX: number | null;
+	originY: number | null;
+	sceneWidth: number | null;
+	sceneHeight: number | null;
+	cropped: boolean;
+	frames: DrawFrameSummary[];
+}
+
+function parseOptionalNumber(raw: string | null): number | null {
+	if (raw === null || raw.trim() === '') return null;
+	const n = Number(raw);
+	return Number.isFinite(n) ? n : null;
+}
+
+function parseFramesHeader(raw: string | null): DrawFrameSummary[] {
+	if (!raw) return [];
+	try {
+		const decoded = JSON.parse(decodeURIComponent(raw)) as unknown;
+		if (!Array.isArray(decoded)) return [];
+		const out: DrawFrameSummary[] = [];
+		for (const item of decoded) {
+			if (!item || typeof item !== 'object') continue;
+			const rec = item as Record<string, unknown>;
+			const id = typeof rec.id === 'string' ? rec.id : '';
+			const name = typeof rec.name === 'string' ? rec.name : 'Frame';
+			const x = Number(rec.x);
+			const y = Number(rec.y);
+			const width = Number(rec.width);
+			const height = Number(rec.height);
+			if (
+				id &&
+				Number.isFinite(x) &&
+				Number.isFinite(y) &&
+				Number.isFinite(width) &&
+				Number.isFinite(height) &&
+				width > 0 &&
+				height > 0
+			) {
+				out.push({ id, name, x, y, width, height });
+			}
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Fallback SVG viewBox cropper used only if an older Nyxcalidraw deployment
+ * ignores crop query parameters (i.e. does not respond with X-Drawing-Cropped: 1).
+ */
+export function cropSvgBufferFallback(
+	svgBuffer: Buffer,
+	crop: DrawCropRect,
+	originX: number | null,
+	originY: number | null
+): Buffer {
+	const text = svgBuffer.toString('utf-8');
+	const tagMatch = text.match(/<svg\b[^>]*>/i);
+	if (!tagMatch || tagMatch.index === undefined) return svgBuffer;
+
+	const openTag = tagMatch[0];
+	const viewBoxMatch = openTag.match(/\bviewBox\s*=\s*"([^"]+)"/i);
+	let baseX = 0;
+	let baseY = 0;
+	if (viewBoxMatch) {
+		const nums = viewBoxMatch[1]
+			.trim()
+			.split(/[\s,]+/)
+			.map(Number);
+		if (nums.length === 4 && nums.every(Number.isFinite)) {
+			baseX = nums[0];
+			baseY = nums[1];
+		}
+	}
+
+	const nextX = Math.round((baseX + (crop.x - (originX ?? 0))) * 100) / 100;
+	const nextY = Math.round((baseY + (crop.y - (originY ?? 0))) * 100) / 100;
+	const nextW = Math.round(crop.width * 100) / 100;
+	const nextH = Math.round(crop.height * 100) / 100;
+
+	let updatedTag = openTag;
+	if (/\bviewBox\s*=\s*"[^"]*"/i.test(updatedTag)) {
+		updatedTag = updatedTag.replace(
+			/\bviewBox\s*=\s*"[^"]*"/i,
+			`viewBox="${nextX} ${nextY} ${nextW} ${nextH}"`
+		);
+	} else {
+		updatedTag = updatedTag.replace(
+			/<svg\b/i,
+			`<svg viewBox="${nextX} ${nextY} ${nextW} ${nextH}"`
+		);
+	}
+	if (/\bwidth\s*=\s*"[^"]*"/i.test(updatedTag)) {
+		updatedTag = updatedTag.replace(/\bwidth\s*=\s*"[^"]*"/i, `width="${nextW}"`);
+	} else {
+		updatedTag = updatedTag.replace(/<svg\b/i, `<svg width="${nextW}"`);
+	}
+	if (/\bheight\s*=\s*"[^"]*"/i.test(updatedTag)) {
+		updatedTag = updatedTag.replace(/\bheight\s*=\s*"[^"]*"/i, `height="${nextH}"`);
+	} else {
+		updatedTag = updatedTag.replace(/<svg\b/i, `<svg height="${nextH}"`);
+	}
+	if (!/\boverflow\s*=\s*"[^"]*"/i.test(updatedTag)) {
+		updatedTag = updatedTag.replace(/<svg\b/i, `<svg overflow="hidden"`);
+	}
+
+	const result =
+		text.slice(0, tagMatch.index) +
+		updatedTag +
+		text.slice(tagMatch.index + openTag.length);
+	return Buffer.from(result, 'utf-8');
 }
 
 export async function exportDrawDrawingSvg(
@@ -280,6 +416,7 @@ export async function exportDrawDrawingSvg(
 	drawingId: string,
 	options: {
 		preview?: boolean;
+		crop?: DrawCropRect | null;
 		fetchImpl?: typeof fetch;
 		config?: DrawConfig | null;
 	} = {}
@@ -303,8 +440,18 @@ export async function exportDrawDrawingSvg(
 	}
 
 	const fetchImpl = options.fetchImpl ?? fetch;
-	const qs = options.preview ? '?preview=1' : '';
-	const url = `${cfg.internalUrl}/api/internal/blog/drawings/${encodeURIComponent(drawingId)}/export${qs}`;
+	const params = new URLSearchParams();
+	if (options.preview) {
+		params.set('preview', '1');
+	}
+	if (options.crop) {
+		params.set('cropX', String(options.crop.x));
+		params.set('cropY', String(options.crop.y));
+		params.set('cropW', String(options.crop.width));
+		params.set('cropH', String(options.crop.height));
+	}
+	const qs = params.toString();
+	const url = `${cfg.internalUrl}/api/internal/blog/drawings/${encodeURIComponent(drawingId)}/export${qs ? `?${qs}` : ''}`;
 
 	try {
 		const res = await fetchImpl(url, {
@@ -322,13 +469,19 @@ export async function exportDrawDrawingSvg(
 					drawingName: '',
 					drawingSpace: 'private',
 					width: null,
-					height: null
+					height: null,
+					originX: null,
+					originY: null,
+					sceneWidth: null,
+					sceneHeight: null,
+					cropped: false,
+					frames: []
 				}
 			};
 		}
 		if (!res.ok) return mapErrorResponse(res);
 
-		const buf = Buffer.from(await res.arrayBuffer());
+		let buf: Buffer = Buffer.from(await res.arrayBuffer());
 		const rawName = res.headers.get('x-drawing-name') || '';
 		let drawingName = drawingId;
 		try {
@@ -338,8 +491,24 @@ export async function exportDrawDrawingSvg(
 		}
 		const rawSpace = res.headers.get('x-drawing-space');
 		const drawingSpace: DrawSpace = rawSpace === 'team' ? 'team' : 'private';
-		const width = Number.parseInt(res.headers.get('x-drawing-width') || '', 10);
-		const height = Number.parseInt(res.headers.get('x-drawing-height') || '', 10);
+		let width = parseOptionalNumber(res.headers.get('x-drawing-width'));
+		let height = parseOptionalNumber(res.headers.get('x-drawing-height'));
+		let originX = parseOptionalNumber(res.headers.get('x-drawing-origin-x'));
+		let originY = parseOptionalNumber(res.headers.get('x-drawing-origin-y'));
+		let sceneWidth = parseOptionalNumber(res.headers.get('x-drawing-scene-width')) ?? width;
+		let sceneHeight = parseOptionalNumber(res.headers.get('x-drawing-scene-height')) ?? height;
+		const upstreamCropped = res.headers.get('x-drawing-cropped') === '1';
+		const frames = parseFramesHeader(res.headers.get('x-drawing-frames'));
+
+		if (options.crop && !upstreamCropped) {
+			buf = cropSvgBufferFallback(buf, options.crop, originX, originY);
+			width = Math.round(options.crop.width);
+			height = Math.round(options.crop.height);
+			originX = options.crop.x;
+			originY = options.crop.y;
+			sceneWidth = options.crop.width;
+			sceneHeight = options.crop.height;
+		}
 
 		return {
 			ok: true,
@@ -349,8 +518,14 @@ export async function exportDrawDrawingSvg(
 				drawingId: res.headers.get('x-drawing-id') || drawingId,
 				drawingName,
 				drawingSpace,
-				width: Number.isFinite(width) ? width : null,
-				height: Number.isFinite(height) ? height : null
+				width: width !== null ? Math.round(width) : null,
+				height: height !== null ? Math.round(height) : null,
+				originX,
+				originY,
+				sceneWidth,
+				sceneHeight,
+				cropped: Boolean(options.crop),
+				frames
 			}
 		};
 	} catch {

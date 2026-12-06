@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import {
 		DRAW_EMBED_MESSAGES,
+		type DrawCropRect,
 		type DrawSnapshotResponse,
 		type DrawSpace
 	} from '#lib/drawTypes';
@@ -11,9 +12,11 @@
 		drawingId,
 		drawingName,
 		drawingSpace = 'private',
+		activeCrop = null,
 		confirmLabel = 'In Beitrag übernehmen',
 		canUnlink = false,
 		onClose,
+		onChooseCrop,
 		onSnapshotSaved,
 		onUnlink
 	}: {
@@ -21,9 +24,11 @@
 		drawingId: string;
 		drawingName: string;
 		drawingSpace?: DrawSpace;
+		activeCrop?: DrawCropRect | null;
 		confirmLabel?: string;
 		canUnlink?: boolean;
 		onClose: () => void;
+		onChooseCrop?: () => void;
 		onSnapshotSaved: (snapshot: DrawSnapshotResponse) => void;
 		onUnlink?: () => void;
 	} = $props();
@@ -86,6 +91,27 @@
 		});
 	}
 
+	async function flushAndChooseCrop() {
+		if (!onChooseCrop || saving) return;
+		saving = true;
+		errorMessage = '';
+		try {
+			const flush = await requestIframeFlush();
+			if (!flush.ok) {
+				errorMessage = flush.error || 'Änderungen konnten nicht gespeichert werden.';
+				return;
+			}
+			if (flush.empty) {
+				errorMessage =
+					'Zeichne mindestens ein Element, bevor du einen Ausschnitt wählst.';
+				return;
+			}
+			onChooseCrop();
+		} finally {
+			saving = false;
+		}
+	}
+
 	async function takeSnapshot() {
 		saving = true;
 		errorMessage = '';
@@ -102,7 +128,9 @@
 			}
 
 			const res = await fetch(`/api/draw/drawings/${encodeURIComponent(drawingId)}/snapshot`, {
-				method: 'POST'
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ crop: activeCrop ?? null })
 			});
 			const body = (await res.json().catch(() => ({}))) as DrawSnapshotResponse & {
 				error?: string;
@@ -195,6 +223,11 @@
 				<span class="em-space" class:em-space--team={drawingSpace === 'team'}>
 					{drawingSpace === 'team' ? 'Team' : 'Private'}
 				</span>
+				{#if activeCrop}
+					<span class="em-crop-badge" title="Gespeicherter Ausschnitt bleibt beim Aktualisieren erhalten">
+						Ausschnitt aktiv
+					</span>
+				{/if}
 			</div>
 			<div class="em-head-right">
 				<a
@@ -211,6 +244,16 @@
 				<button type="button" class="em-btn" disabled={saving} onclick={onClose}>
 					Abbrechen
 				</button>
+				{#if onChooseCrop}
+					<button
+						type="button"
+						class="em-btn"
+						disabled={saving || unavailableReason !== null}
+						onclick={() => void flushAndChooseCrop()}
+					>
+						{activeCrop ? 'Ausschnitt anpassen' : 'Ausschnitt wählen'}
+					</button>
+				{/if}
 				<button
 					type="button"
 					class="em-btn em-btn--primary"
@@ -327,6 +370,17 @@
 		border-color: var(--accent);
 		background-color: var(--accent-soft);
 		color: var(--accent);
+	}
+
+	.em-crop-badge {
+		padding: 2px 7px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--accent);
+		background-color: var(--accent-soft);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--accent);
+		white-space: nowrap;
 	}
 
 	.em-head-right {

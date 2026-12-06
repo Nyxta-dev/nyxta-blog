@@ -48,6 +48,7 @@
 		onUploadImage,
 		onOpenDrawPicker,
 		onEditDrawing,
+		onCropDrawing,
 		onRefreshDrawing,
 		onUnlinkDrawing
 	}: {
@@ -61,6 +62,7 @@
 		onUploadImage: (file: File) => Promise<{ url: string; filename: string } | null>;
 		onOpenDrawPicker?: () => void;
 		onEditDrawing?: (meta: DrawUploadMetaClient) => void;
+		onCropDrawing?: (meta: DrawUploadMetaClient) => void;
 		onRefreshDrawing?: (meta: DrawUploadMetaClient) => void;
 		onUnlinkDrawing?: (meta: DrawUploadMetaClient) => void;
 	} = $props();
@@ -1015,6 +1017,9 @@
 						<span class="draw-ctx-space">
 							{selectedDrawingMeta.draw_space === 'team' ? 'Team' : 'Private'}
 						</span>
+						{#if selectedDrawingMeta.draw_crop}
+							<span class="draw-ctx-crop">Ausschnitt</span>
+						{/if}
 					</div>
 					<div class="draw-ctx-actions">
 						{#if drawEnabled}
@@ -1025,6 +1030,14 @@
 								onclick={() => selectedDrawingMeta && onEditDrawing?.(selectedDrawingMeta)}
 							>
 								In Draw bearbeiten
+							</button>
+							<button
+								type="button"
+								class="ctx-chip"
+								disabled={refreshingUrl === activeState.imageSrc}
+								onclick={() => selectedDrawingMeta && onCropDrawing?.(selectedDrawingMeta)}
+							>
+								{selectedDrawingMeta.draw_crop ? 'Ausschnitt anpassen' : 'Zuschneiden'}
 							</button>
 							<button
 								type="button"
@@ -1589,6 +1602,16 @@
 		border: 1px solid var(--line-hairline);
 		font-size: 12px;
 		color: var(--ink-muted);
+	}
+
+	.draw-ctx-crop {
+		padding: 2px 6px;
+		border-radius: var(--radius-xs);
+		background-color: var(--accent-soft);
+		border: 1px solid var(--accent);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--accent);
 	}
 
 	.draw-ctx-actions {

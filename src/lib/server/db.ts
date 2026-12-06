@@ -5,6 +5,7 @@ import pg from 'pg';
 import { INITIAL_SEED_POSTS } from './seed';
 import { isValidSlug, slugify } from '#lib/slug';
 import { wouldCreateFolderCycle, type Folder } from '#lib/folders';
+import { normalizeDrawCrop, type DrawCropRect } from '#lib/drawTypes';
 
 export type { Folder };
 
@@ -57,6 +58,7 @@ export interface DrawingUploadMeta {
 	draw_drawing_name?: string | null;
 	draw_space?: DrawSpace | null;
 	draw_exported_at?: string | null;
+	draw_crop?: DrawCropRect | null;
 }
 
 export interface DrawingUploadSummary {
@@ -68,6 +70,7 @@ export interface DrawingUploadSummary {
 	draw_drawing_name: string | null;
 	draw_space: DrawSpace | null;
 	draw_exported_at: string | null;
+	draw_crop: DrawCropRect | null;
 	created_at: string;
 }
 
@@ -83,6 +86,7 @@ export interface UploadRecord {
 	draw_drawing_name: string | null;
 	draw_space: DrawSpace | null;
 	draw_exported_at: string | null;
+	draw_crop: DrawCropRect | null;
 }
 
 export interface SessionRecord {
@@ -108,7 +112,13 @@ interface LocalStoreFile {
 	uploads: Array<
 		Omit<
 			UploadRecord,
-			'data' | 'source_kind' | 'draw_drawing_id' | 'draw_drawing_name' | 'draw_space' | 'draw_exported_at'
+			| 'data'
+			| 'source_kind'
+			| 'draw_drawing_id'
+			| 'draw_drawing_name'
+			| 'draw_space'
+			| 'draw_exported_at'
+			| 'draw_crop'
 		> & {
 			data_base64: string;
 			source_kind?: UploadSourceKind;
@@ -116,6 +126,7 @@ interface LocalStoreFile {
 			draw_drawing_name?: string | null;
 			draw_space?: DrawSpace | null;
 			draw_exported_at?: string | null;
+			draw_crop?: DrawCropRect | null;
 		}
 	>;
 	sessions: SessionRecord[];
@@ -259,6 +270,7 @@ async function ensureInitialized(): Promise<void> {
 				draw_drawing_name TEXT,
 				draw_space TEXT,
 				draw_exported_at TIMESTAMPTZ,
+				draw_crop JSONB,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 
@@ -267,6 +279,7 @@ async function ensureInitialized(): Promise<void> {
 			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_drawing_name TEXT;
 			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_space TEXT;
 			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_exported_at TIMESTAMPTZ;
+			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_crop JSONB;
 
 			CREATE TABLE IF NOT EXISTS sessions (
 				id TEXT PRIMARY KEY,
@@ -813,6 +826,7 @@ export async function saveUpload(
 	const drawDrawingName = meta.draw_drawing_name?.trim() || null;
 	const drawSpace = normalizeDrawSpace(meta.draw_space);
 	const drawExportedAt = meta.draw_exported_at || (drawDrawingId ? now : null);
+	const drawCrop = normalizeDrawCrop(meta.draw_crop);
 
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
@@ -827,7 +841,8 @@ export async function saveUpload(
 			draw_drawing_id: drawDrawingId,
 			draw_drawing_name: drawDrawingName,
 			draw_space: drawSpace,
-			draw_exported_at: drawExportedAt
+			draw_exported_at: drawExportedAt,
+			draw_crop: drawCrop
 		});
 		writeLocalStore(store);
 		return id;
@@ -835,8 +850,8 @@ export async function saveUpload(
 
 	await getPool().query(
 		`INSERT INTO uploads
-			(id, filename, mime_type, data, created_by, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			(id, filename, mime_type, data, created_by, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at, draw_crop)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`,
 		[
 			id,
 			filename,
@@ -847,7 +862,8 @@ export async function saveUpload(
 			drawDrawingId,
 			drawDrawingName,
 			drawSpace,
-			drawExportedAt
+			drawExportedAt,
+			drawCrop ? JSON.stringify(drawCrop) : null
 		]
 	);
 	return id;
@@ -869,7 +885,8 @@ export async function getUpload(id: string): Promise<UploadRecord | null> {
 			draw_drawing_id: found.draw_drawing_id ?? null,
 			draw_drawing_name: found.draw_drawing_name ?? null,
 			draw_space: normalizeDrawSpace(found.draw_space),
-			draw_exported_at: found.draw_exported_at ?? null
+			draw_exported_at: found.draw_exported_at ?? null,
+			draw_crop: normalizeDrawCrop(found.draw_crop)
 		};
 	}
 
@@ -887,7 +904,8 @@ export async function getUpload(id: string): Promise<UploadRecord | null> {
 		draw_drawing_id: row.draw_drawing_id ? String(row.draw_drawing_id) : null,
 		draw_drawing_name: row.draw_drawing_name ? String(row.draw_drawing_name) : null,
 		draw_space: normalizeDrawSpace(row.draw_space),
-		draw_exported_at: row.draw_exported_at ? new Date(String(row.draw_exported_at)).toISOString() : null
+		draw_exported_at: row.draw_exported_at ? new Date(String(row.draw_exported_at)).toISOString() : null,
+		draw_crop: normalizeDrawCrop(row.draw_crop)
 	};
 }
 
@@ -905,12 +923,13 @@ export async function listDrawingUploadSummaries(): Promise<DrawingUploadSummary
 				draw_drawing_name: u.draw_drawing_name ?? null,
 				draw_space: normalizeDrawSpace(u.draw_space),
 				draw_exported_at: u.draw_exported_at ?? null,
+				draw_crop: normalizeDrawCrop(u.draw_crop),
 				created_at: u.created_at
 			}));
 	}
 
 	const res = await getPool().query(
-		`SELECT id, filename, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at, created_at
+		`SELECT id, filename, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at, draw_crop, created_at
 		 FROM uploads
 		 WHERE source_kind = 'draw_snapshot' OR draw_drawing_id IS NOT NULL`
 	);
@@ -923,6 +942,7 @@ export async function listDrawingUploadSummaries(): Promise<DrawingUploadSummary
 		draw_drawing_name: row.draw_drawing_name ? String(row.draw_drawing_name) : null,
 		draw_space: normalizeDrawSpace(row.draw_space),
 		draw_exported_at: row.draw_exported_at ? new Date(String(row.draw_exported_at)).toISOString() : null,
+		draw_crop: normalizeDrawCrop(row.draw_crop),
 		created_at: new Date(String(row.created_at)).toISOString()
 	}));
 }
@@ -938,7 +958,8 @@ export async function unlinkDrawingUpload(id: string): Promise<boolean> {
 			draw_drawing_id: null,
 			draw_drawing_name: null,
 			draw_space: null,
-			draw_exported_at: null
+			draw_exported_at: null,
+			draw_crop: null
 		};
 		writeLocalStore(store);
 		return true;
@@ -946,7 +967,7 @@ export async function unlinkDrawingUpload(id: string): Promise<boolean> {
 
 	const res = await getPool().query(
 		`UPDATE uploads
-		 SET draw_drawing_id = NULL, draw_drawing_name = NULL, draw_space = NULL, draw_exported_at = NULL
+		 SET draw_drawing_id = NULL, draw_drawing_name = NULL, draw_space = NULL, draw_exported_at = NULL, draw_crop = NULL
 		 WHERE id = $1`,
 		[id]
 	);
