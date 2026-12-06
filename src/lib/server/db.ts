@@ -6,6 +6,7 @@ import { INITIAL_SEED_POSTS } from './seed';
 import { isValidSlug, slugify } from '#lib/slug';
 import { wouldCreateFolderCycle, type Folder } from '#lib/folders';
 import { normalizeDrawCrop, type DrawCropRect } from '#lib/drawTypes';
+import { normalizeTags } from '#lib/tags';
 
 export type { Folder };
 
@@ -19,6 +20,7 @@ export interface Post {
 	excerpt: string;
 	body_md: string;
 	topic: string;
+	tags: string[];
 	folder_id: number | null;
 	cover_image: string | null;
 	cover_caption: string | null;
@@ -36,6 +38,7 @@ export interface PostInput {
 	excerpt: string;
 	body_md: string;
 	topic: string;
+	tags?: string[];
 	folder_id?: number | null;
 	cover_image?: string | null;
 	cover_caption?: string | null;
@@ -103,6 +106,11 @@ export interface TopicCount {
 	count: number;
 }
 
+export interface TagCount {
+	tag: string;
+	count: number;
+}
+
 interface LocalStoreFile {
 	nextPostId: number;
 	nextIssueNumber: number;
@@ -156,6 +164,7 @@ function readLocalStore(): LocalStoreFile {
 			excerpt: p.excerpt,
 			body_md: p.body_md,
 			topic: p.topic,
+			tags: normalizeTags(p.tags),
 			folder_id: null,
 			cover_image: p.cover_image,
 			cover_caption: p.cover_caption,
@@ -183,6 +192,7 @@ function readLocalStore(): LocalStoreFile {
 	const maxFolderId = folders.reduce((m, f) => Math.max(m, f.id), 0);
 	const posts: Post[] = (parsed.posts ?? []).map((p) => ({
 		...p,
+		tags: normalizeTags(p.tags),
 		folder_id: typeof p.folder_id === 'number' ? p.folder_id : null
 	}));
 	return {
@@ -246,6 +256,7 @@ async function ensureInitialized(): Promise<void> {
 				excerpt TEXT NOT NULL DEFAULT '',
 				body_md TEXT NOT NULL DEFAULT '',
 				topic TEXT NOT NULL DEFAULT 'Notizen',
+				tags TEXT[] NOT NULL DEFAULT '{}',
 				folder_id INT REFERENCES folders(id) ON DELETE SET NULL,
 				cover_image TEXT,
 				cover_caption TEXT,
@@ -258,6 +269,7 @@ async function ensureInitialized(): Promise<void> {
 			);
 
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS folder_id INT REFERENCES folders(id) ON DELETE SET NULL;
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}';
 
 			CREATE TABLE IF NOT EXISTS uploads (
 				id TEXT PRIMARY KEY,
@@ -292,6 +304,7 @@ async function ensureInitialized(): Promise<void> {
 
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
 			CREATE INDEX IF NOT EXISTS idx_posts_folder_id ON posts (folder_id);
+			CREATE INDEX IF NOT EXISTS idx_posts_tags ON posts USING GIN (tags);
 			CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders (parent_id);
 			CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 		`);
@@ -301,8 +314,8 @@ async function ensureInitialized(): Promise<void> {
 			for (const p of INITIAL_SEED_POSTS) {
 				await db.query(
 					`INSERT INTO posts
-						(issue_number, slug, title, excerpt, body_md, topic, cover_image, cover_caption, author_name, author_handle, status, published_at)
-					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+						(issue_number, slug, title, excerpt, body_md, topic, tags, cover_image, cover_caption, author_name, author_handle, status, published_at)
+					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 					 ON CONFLICT (slug) DO NOTHING`,
 					[
 						p.issue_number,
@@ -311,6 +324,7 @@ async function ensureInitialized(): Promise<void> {
 						p.excerpt,
 						p.body_md,
 						p.topic,
+						normalizeTags(p.tags),
 						p.cover_image,
 						p.cover_caption,
 						p.author_name,
@@ -352,6 +366,7 @@ function mapPgPost(row: Record<string, unknown>): Post {
 		excerpt: String(row.excerpt ?? ''),
 		body_md: String(row.body_md ?? ''),
 		topic: String(row.topic ?? 'Notizen'),
+		tags: normalizeTags(row.tags),
 		folder_id: row.folder_id === null || row.folder_id === undefined ? null : Number(row.folder_id),
 		cover_image: row.cover_image ? String(row.cover_image) : null,
 		cover_caption: row.cover_caption ? String(row.cover_caption) : null,
@@ -544,23 +559,43 @@ async function normalizeFolderId(folderId: number | null | undefined): Promise<n
 	return exists ? exists.id : null;
 }
 
-export async function listPublishedPosts(topic?: string): Promise<Post[]> {
+export async function listPublishedPosts(
+	filter?: string | { topic?: string; tag?: string }
+): Promise<Post[]> {
 	await ensureInitialized();
+	const topic = typeof filter === 'string' ? filter : filter?.topic;
+	const tag = typeof filter === 'string' ? undefined : filter?.tag;
+	const cleanTopic = topic?.trim() || undefined;
+	const cleanTag = tag?.trim() || undefined;
+
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
+		const tagLower = cleanTag?.toLowerCase();
 		return store.posts
-			.filter((p) => p.status === 'published' && (!topic || p.topic === topic))
+			.filter(
+				(p) =>
+					p.status === 'published' &&
+					(!cleanTopic || p.topic === cleanTopic) &&
+					(!tagLower || p.tags.some((t) => t.toLowerCase() === tagLower))
+			)
 			.sort((a, b) => (b.issue_number ?? 0) - (a.issue_number ?? 0));
 	}
 
-	const res = topic
-		? await getPool().query(
-				`SELECT * FROM posts WHERE status = 'published' AND topic = $1 ORDER BY issue_number DESC NULLS LAST, published_at DESC`,
-				[topic]
-			)
-		: await getPool().query(
-				`SELECT * FROM posts WHERE status = 'published' ORDER BY issue_number DESC NULLS LAST, published_at DESC`
-			);
+	const conditions = [`status = 'published'`];
+	const values: unknown[] = [];
+	if (cleanTopic) {
+		values.push(cleanTopic);
+		conditions.push(`topic = $${values.length}`);
+	}
+	if (cleanTag) {
+		values.push(cleanTag.toLowerCase());
+		conditions.push(`EXISTS (SELECT 1 FROM unnest(tags) AS t WHERE LOWER(t) = $${values.length})`);
+	}
+
+	const res = await getPool().query(
+		`SELECT * FROM posts WHERE ${conditions.join(' AND ')} ORDER BY issue_number DESC NULLS LAST, published_at DESC`,
+		values
+	);
 	return res.rows.map(mapPgPost);
 }
 
@@ -623,10 +658,34 @@ export async function listTopics(): Promise<TopicCount[]> {
 	return res.rows.map((r) => ({ topic: r.topic, count: Number(r.count) }));
 }
 
+export async function listTags(): Promise<TagCount[]> {
+	await ensureInitialized();
+	const posts = await listPublishedPosts();
+	const counts = new Map<string, { label: string; count: number }>();
+	for (const p of posts) {
+		const seenInPost = new Set<string>();
+		for (const rawTag of p.tags) {
+			const key = rawTag.toLowerCase();
+			if (seenInPost.has(key)) continue;
+			seenInPost.add(key);
+			const existing = counts.get(key);
+			if (existing) {
+				existing.count += 1;
+			} else {
+				counts.set(key, { label: rawTag, count: 1 });
+			}
+		}
+	}
+	return [...counts.values()]
+		.map(({ label, count }) => ({ tag: label, count }))
+		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'de', { sensitivity: 'base' }));
+}
+
 export async function createPost(input: PostInput): Promise<Post> {
 	await ensureInitialized();
 	const rawSlug = input.slug?.trim() ? slugify(input.slug) : slugify(input.title);
 	const folderId = await normalizeFolderId(input.folder_id);
+	const tags = normalizeTags(input.tags);
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
@@ -643,6 +702,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 			excerpt: input.excerpt.trim(),
 			body_md: input.body_md,
 			topic: input.topic.trim() || 'Notizen',
+			tags,
 			folder_id: folderId,
 			cover_image: input.cover_image?.trim() || null,
 			cover_caption: input.cover_caption?.trim() || null,
@@ -670,8 +730,8 @@ export async function createPost(input: PostInput): Promise<Post> {
 
 	const res = await db.query(
 		`INSERT INTO posts
-			(issue_number, slug, title, excerpt, body_md, topic, folder_id, cover_image, cover_caption, author_name, author_handle, status, published_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			(issue_number, slug, title, excerpt, body_md, topic, tags, folder_id, cover_image, cover_caption, author_name, author_handle, status, published_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		 RETURNING *`,
 		[
 			issueNumber,
@@ -680,6 +740,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 			input.excerpt.trim(),
 			input.body_md,
 			input.topic.trim() || 'Notizen',
+			tags,
 			folderId,
 			input.cover_image?.trim() || null,
 			input.cover_caption?.trim() || null,
@@ -701,6 +762,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 	const becomingPublished = nextStatus === 'published' && current.status !== 'published';
 	const nextFolderId =
 		input.folder_id !== undefined ? await normalizeFolderId(input.folder_id) : current.folder_id;
+	const nextTags = input.tags !== undefined ? normalizeTags(input.tags) : current.tags;
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
@@ -719,6 +781,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			excerpt: input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
 			body_md: input.body_md !== undefined ? input.body_md : current.body_md,
 			topic: input.topic !== undefined ? input.topic.trim() || 'Notizen' : current.topic,
+			tags: nextTags,
 			folder_id: nextFolderId,
 			cover_image: input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
 			cover_caption: input.cover_caption !== undefined ? input.cover_caption?.trim() || null : current.cover_caption,
@@ -755,16 +818,17 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			excerpt = $3,
 			body_md = $4,
 			topic = $5,
-			folder_id = $6,
-			cover_image = $7,
-			cover_caption = $8,
-			author_name = $9,
-			author_handle = $10,
-			status = $11,
-			issue_number = $12,
-			published_at = $13,
+			tags = $6,
+			folder_id = $7,
+			cover_image = $8,
+			cover_caption = $9,
+			author_name = $10,
+			author_handle = $11,
+			status = $12,
+			issue_number = $13,
+			published_at = $14,
 			updated_at = NOW()
-		 WHERE id = $14
+		 WHERE id = $15
 		 RETURNING *`,
 		[
 			nextSlug,
@@ -772,6 +836,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
 			input.body_md !== undefined ? input.body_md : current.body_md,
 			input.topic !== undefined ? input.topic.trim() || 'Notizen' : current.topic,
+			nextTags,
 			nextFolderId,
 			input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
 			input.cover_caption !== undefined ? input.cover_caption?.trim() || null : current.cover_caption,

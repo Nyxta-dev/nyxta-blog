@@ -5,6 +5,7 @@ export interface SeedPost {
 	excerpt: string;
 	body_md: string;
 	topic: string;
+	tags?: string[];
 	cover_image: string | null;
 	cover_caption: string | null;
 	author_name: string;
@@ -21,6 +22,7 @@ export const INITIAL_SEED_POSTS: SeedPost[] = [
 		excerpt:
 			'Wie man öffentlichen Webverkehr über einen kleinen Hetzner-VPS und WireGuard ins eigene Netz holt — mit CrowdSec als Paketfilter am Eingang und echter WAF vor den Diensten.',
 		topic: 'Sicherheit',
+		tags: ['WAF', 'CrowdSec', 'WireGuard', 'HAProxy'],
 		cover_image: null,
 		cover_caption:
 			'Abb. 01 — Zwei Schutzschichten: bekannte Störer fliegen am Hetzner-Gateway direkt in nftables raus, alles andere prüft CrowdSec AppSec hinter dem WireGuard-Tunnel.',

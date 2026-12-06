@@ -11,6 +11,7 @@ const SAMPLE_POST: Post = {
 	excerpt: 'Kurzfassung',
 	body_md: 'Hallo Welt',
 	topic: 'Netzwerk',
+	tags: ['WireGuard'],
 	folder_id: null,
 	cover_image: null,
 	cover_caption: null,

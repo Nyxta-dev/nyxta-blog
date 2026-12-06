@@ -15,7 +15,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (event.request.method === 'GET' && prefersMarkdown(event.request.headers.get('accept'))) {
 		const path = event.url.pathname;
 		if (path === '/') {
-			const posts = await listPublishedPosts(event.url.searchParams.get('topic') || undefined);
+			const posts = await listPublishedPosts({
+				topic: event.url.searchParams.get('topic') || undefined,
+				tag: event.url.searchParams.get('tag') || undefined
+			});
 			return markdownResponse(formatLlmsIndex(posts), { Vary: 'Accept' });
 		}
 		const match = /^\/posts\/([a-z0-9-]+)$/.exec(path);

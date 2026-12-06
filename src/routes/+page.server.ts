@@ -1,14 +1,21 @@
 import type { PageServerLoad } from './$types';
-import { listPublishedPosts, listTopics } from '#lib/server/db';
+import { listPublishedPosts, listTags, listTopics } from '#lib/server/db';
 import { estimateReadingMinutes } from '#lib/server/markdown';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';
+	const activeTag = url.searchParams.get('tag')?.trim() || '';
 	const initialQuery = url.searchParams.get('q')?.trim() || '';
-	const [posts, topics, allPublished] = await Promise.all([
-		listPublishedPosts(activeTopic || undefined),
+	const hasFilter = Boolean(activeTopic || activeTag);
+
+	const [posts, topics, tags, allPublished] = await Promise.all([
+		listPublishedPosts({
+			topic: activeTopic || undefined,
+			tag: activeTag || undefined
+		}),
 		listTopics(),
-		activeTopic ? listPublishedPosts() : Promise.resolve(null)
+		listTags(),
+		hasFilter ? listPublishedPosts() : Promise.resolve(null)
 	]);
 
 	const enriched = posts.map((p) => ({
@@ -18,10 +25,12 @@ export const load: PageServerLoad = async ({ url }) => {
 
 	return {
 		activeTopic,
+		activeTag,
 		initialQuery,
 		totalPublished: allPublished ? allPublished.length : enriched.length,
 		lead: enriched[0] ?? null,
 		archive: enriched.slice(1),
-		topics
+		topics,
+		tags
 	};
 };

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Post } from '#lib/server/db';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
+	import { MAX_TAGS_PER_POST, normalizeSingleTag, normalizeTags } from '#lib/tags';
 
 	let {
 		post,
@@ -10,6 +11,8 @@
 		folderId,
 		folderOptions,
 		topic,
+		tags,
+		tagSuggestions = [],
 		coverImage,
 		coverCaption,
 		coverDrawingMeta,
@@ -23,6 +26,7 @@
 		onSlugChange,
 		onFolderChange,
 		onTopicChange,
+		onTagsChange,
 		onCoverImageChange,
 		onCoverCaptionChange,
 		onClearCover,
@@ -46,6 +50,8 @@
 		folderId: number | null;
 		folderOptions: { id: number; label: string }[];
 		topic: string;
+		tags: string[];
+		tagSuggestions?: string[];
 		coverImage: string;
 		coverCaption: string;
 		coverDrawingMeta: DrawUploadMetaClient | null;
@@ -59,6 +65,7 @@
 		onSlugChange: (val: string) => void;
 		onFolderChange: (id: number | null) => void;
 		onTopicChange: (val: string) => void;
+		onTagsChange: (next: string[]) => void;
 		onCoverImageChange: (val: string) => void;
 		onCoverCaptionChange: (val: string) => void;
 		onClearCover: () => void;
@@ -78,6 +85,34 @@
 
 	let coverFileInput: HTMLInputElement | undefined = $state();
 	let manualUrlOpen = $state(false);
+	let tagDraft = $state('');
+
+	const availableSuggestions = $derived.by(() => {
+		const activeLower = new Set(tags.map((t) => t.toLowerCase()));
+		return tagSuggestions.filter((t) => !activeLower.has(t.toLowerCase())).slice(0, 10);
+	});
+
+	function addTagValue(raw: string) {
+		const parts = raw.split(/[,;]/);
+		const additions: string[] = [];
+		for (const part of parts) {
+			const clean = normalizeSingleTag(part);
+			if (clean) additions.push(clean);
+		}
+		if (additions.length === 0) return;
+		const next = normalizeTags([...tags, ...additions]);
+		onTagsChange(next);
+	}
+
+	function commitTagDraft() {
+		if (!tagDraft.trim()) return;
+		addTagValue(tagDraft);
+		tagDraft = '';
+	}
+
+	function removeTag(target: string) {
+		onTagsChange(tags.filter((t) => t !== target));
+	}
 </script>
 
 <aside class="inspector" aria-label="Beitragsdetails">
@@ -133,6 +168,56 @@
 					list="nyxta-topics"
 					placeholder="z. B. Sicherheit"
 				/>
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-tags">Tags / Labels</label>
+				<div class="tag-editor-box">
+					{#each tags as tag (tag)}
+						<span class="ins-tag-chip">
+							<span>{tag}</span>
+							<button
+								type="button"
+								class="ins-tag-remove"
+								aria-label="Tag {tag} entfernen"
+								onclick={() => removeTag(tag)}
+							>
+								×
+							</button>
+						</span>
+					{/each}
+					{#if tags.length < MAX_TAGS_PER_POST}
+						<input
+							id="ins-tags"
+							type="text"
+							class="ins-tag-input"
+							bind:value={tagDraft}
+							placeholder={tags.length === 0 ? 'ISMS, SIEM, SOC …' : 'Tag hinzufügen …'}
+							onkeydown={(e) => {
+								if (e.key === 'Enter' || e.key === ',') {
+									e.preventDefault();
+									commitTagDraft();
+								} else if (e.key === 'Backspace' && !tagDraft && tags.length > 0) {
+									removeTag(tags[tags.length - 1]);
+								}
+							}}
+							onblur={commitTagDraft}
+						/>
+					{/if}
+				</div>
+				{#if availableSuggestions.length > 0 && tags.length < MAX_TAGS_PER_POST}
+					<div class="ins-tag-suggestions" aria-label="Tag-Vorschläge">
+						{#each availableSuggestions as suggestion (suggestion)}
+							<button
+								type="button"
+								class="ins-tag-suggest"
+								onclick={() => addTagValue(suggestion)}
+							>
+								+ {suggestion}
+							</button>
+						{/each}
+					</div>
+				{/if}
 			</div>
 
 			<div class="ins-field">
@@ -547,6 +632,99 @@
 	.ins-control--mono {
 		font-family: var(--font-mono);
 		font-size: 12px;
+	}
+
+	.tag-editor-box {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+		min-height: 36px;
+		padding: 5px 8px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+	}
+
+	.tag-editor-box:focus-within {
+		border-color: var(--accent);
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+
+	.ins-tag-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 22px;
+		padding: 0 5px 0 7px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--accent);
+		background-color: var(--accent-soft);
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--accent);
+	}
+
+	.ins-tag-remove {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 15px;
+		height: 15px;
+		border: 0;
+		border-radius: 2px;
+		background: transparent;
+		color: inherit;
+		font-size: 13px;
+		line-height: 1;
+		cursor: pointer;
+	}
+
+	.ins-tag-remove:hover {
+		background-color: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.ins-tag-input {
+		flex: 1 1 80px;
+		min-width: 72px;
+		height: 22px;
+		border: 0;
+		background: transparent;
+		font-size: 12.5px;
+		color: var(--ink-primary);
+		outline: none;
+	}
+
+	.ins-tag-suggestions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		margin-top: 2px;
+	}
+
+	.ins-tag-suggest {
+		height: 22px;
+		padding: 0 7px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+		font-family: var(--font-mono);
+		font-size: 11px;
+		color: var(--ink-muted);
+		cursor: pointer;
+		transition:
+			border-color 120ms var(--ease),
+			color 120ms var(--ease),
+			background-color 120ms var(--ease);
+	}
+
+	.ins-tag-suggest:hover {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
 	}
 
 	.slug-box {

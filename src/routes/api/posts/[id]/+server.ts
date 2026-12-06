@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { deletePost, getPostById, listFolders, updatePost } from '#lib/server/db';
 import { collabHub } from '#lib/server/collab';
 import { sanitizeCoverImageUrl } from '#lib/server/security';
+import { normalizeTags } from '#lib/tags';
 import {
 	buildGitPostPath,
 	deletePostFromGit,
@@ -51,6 +52,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 		excerpt: typeof body.excerpt === 'string' ? body.excerpt : undefined,
 		body_md: typeof body.body_md === 'string' ? body.body_md : undefined,
 		topic: typeof body.topic === 'string' ? body.topic : undefined,
+		tags: 'tags' in body ? normalizeTags(body.tags) : undefined,
 		folder_id: parseOptionalFolderId(body),
 		cover_image: 'cover_image' in body ? sanitizeCoverImageUrl(body.cover_image) : undefined,
 		cover_caption:
@@ -61,10 +63,13 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 	});
 	if (!updated) error(404, 'Beitrag nicht gefunden');
 
-	const gitSync = await syncPostToGit(updated, folders, {
-		previousPath,
-		actor: locals.session.author_handle
-	});
+	const isAutosave = body.autosave === true;
+	const gitSync = isAutosave
+		? { skipped: true, reason: 'autosave' }
+		: await syncPostToGit(updated, folders, {
+				previousPath,
+				actor: locals.session.author_handle
+			});
 	collabHub.notifySaved(updated, locals.session.author_name);
 
 	return json({ post: updated, gitSync, gitSyncStatus: getGitSyncStatus() });

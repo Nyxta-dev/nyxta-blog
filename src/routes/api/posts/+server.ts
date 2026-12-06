@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { createPost, listAllPosts, listFolders } from '#lib/server/db';
 import { sanitizeCoverImageUrl } from '#lib/server/security';
 import { getGitSyncStatus, syncPostToGit } from '#lib/server/gitSync';
+import { normalizeTags } from '#lib/tags';
 
 function parseFolderId(raw: unknown): number | null {
 	if (raw === null || raw === undefined || raw === '') return null;
@@ -29,6 +30,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	const excerpt = String(body.excerpt ?? '');
 	const bodyMd = String(body.body_md ?? '');
 	const topic = String(body.topic ?? 'Notizen');
+	const tags = normalizeTags(body.tags);
 	const folderId = parseFolderId(body.folder_id);
 	const coverImage = sanitizeCoverImageUrl(body.cover_image);
 	const coverCaption = typeof body.cover_caption === 'string' ? body.cover_caption : null;
@@ -40,6 +42,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 		excerpt,
 		body_md: bodyMd,
 		topic,
+		tags,
 		folder_id: folderId,
 		cover_image: coverImage,
 		cover_caption: coverCaption,

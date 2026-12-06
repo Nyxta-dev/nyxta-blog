@@ -62,6 +62,7 @@ describe('gitMarkdown', () => {
 			excerpt: 'Zweistufiger Schutz über Hetzner und WireGuard.',
 			body_md: '## Einstieg\n\nErster Absatz.\n\n> Wichtiger Betriebshinweis.',
 			topic: 'Sicherheit',
+			tags: ['WAF', 'CrowdSec'],
 			folder_id: 2,
 			cover_image: '/uploads/diagram-01.png',
 			cover_caption: 'Abb. 01 – Aufbau im Überblick.',
@@ -83,6 +84,7 @@ describe('gitMarkdown', () => {
 		expect(parsed.excerpt).toBe('Zweistufiger Schutz über Hetzner und WireGuard.');
 		expect(parsed.body_md).toBe(post.body_md);
 		expect(parsed.topic).toBe('Sicherheit');
+		expect(parsed.tags).toEqual(['WAF', 'CrowdSec']);
 		expect(parsed.status).toBe('published');
 		expect(parsed.cover_image).toBe('/uploads/diagram-01.png');
 		expect(parsed.cover_caption).toBe('Abb. 01 – Aufbau im Überblick.');

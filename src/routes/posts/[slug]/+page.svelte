@@ -136,6 +136,9 @@
 	{#if data.post.published_at}
 		<meta property="article:published_time" content={data.post.published_at} />
 	{/if}
+	{#each data.post.tags ?? [] as tag (tag)}
+		<meta property="article:tag" content={tag} />
+	{/each}
 	<link rel="alternate" type="text/markdown" href="/posts/{data.post.slug}.md" />
 </svelte:head>
 
@@ -164,6 +167,16 @@
 
 			{#if data.post.excerpt}
 				<p class="article-deck">{data.post.excerpt}</p>
+			{/if}
+
+			{#if data.post.tags && data.post.tags.length > 0}
+				<div class="article-tags" aria-label="Tags">
+					{#each data.post.tags as tag (tag)}
+						<a href="/?tag={encodeURIComponent(tag)}#themen" class="article-tag-chip">
+							{tag}
+						</a>
+					{/each}
+				</div>
 			{/if}
 
 			<div class="byline-bar">
@@ -756,6 +769,38 @@
 			flex-direction: column;
 			align-items: flex-start;
 		}
+	}
+
+	.article-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: var(--space-3);
+	}
+
+	.article-tag-chip {
+		display: inline-flex;
+		align-items: center;
+		height: 24px;
+		padding: 0 8px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		text-decoration: none;
+		transition:
+			border-color 140ms var(--ease),
+			background-color 140ms var(--ease),
+			color 140ms var(--ease);
+	}
+
+	.article-tag-chip:hover {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
 	}
 
 	@media (pointer: coarse) {

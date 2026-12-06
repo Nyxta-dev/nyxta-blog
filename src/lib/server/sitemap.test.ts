@@ -11,6 +11,7 @@ function makePost(overrides: Partial<Post>): Post {
 		excerpt: 'Kurzfassung',
 		body_md: 'Inhalt',
 		topic: 'Sicherheit',
+		tags: [],
 		folder_id: null,
 		cover_image: null,
 		cover_caption: null,

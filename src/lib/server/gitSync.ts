@@ -11,6 +11,7 @@ import {
 	type PostInput
 } from './db';
 import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
+import { tagsEqual } from '#lib/tags';
 import { slugify } from '#lib/slug';
 import { formatPostAsMarkdown, getPublicSiteUrl } from './agentMarkdown';
 import {
@@ -549,6 +550,7 @@ async function pullPathsFromGit(
 					excerpt: parsed.excerpt,
 					body_md: parsed.body_md,
 					topic: parsed.topic ?? 'Notizen',
+					tags: parsed.hasTagsField ? parsed.tags : [],
 					folder_id: folderId,
 					cover_image: parsed.hasCoverImageField ? parsed.cover_image : null,
 					cover_caption: parsed.hasCoverCaptionField ? parsed.cover_caption : null,
@@ -563,6 +565,7 @@ async function pullPathsFromGit(
 
 			const existing = posts[existingIdx];
 			const nextTopic = parsed.topic ?? existing.topic;
+			const nextTags = parsed.hasTagsField ? parsed.tags : existing.tags;
 			const nextCoverImage = parsed.hasCoverImageField ? parsed.cover_image : existing.cover_image;
 			const nextCoverCaption = parsed.hasCoverCaptionField
 				? parsed.cover_caption
@@ -575,6 +578,7 @@ async function pullPathsFromGit(
 				existing.excerpt.trim() === parsed.excerpt.trim() &&
 				normalizeBodyForCompare(existing.body_md) === normalizeBodyForCompare(parsed.body_md) &&
 				existing.topic.trim() === nextTopic.trim() &&
+				tagsEqual(existing.tags, nextTags) &&
 				existing.folder_id === folderId &&
 				existing.status === parsed.status &&
 				(existing.cover_image || null) === (nextCoverImage || null) &&
@@ -591,6 +595,7 @@ async function pullPathsFromGit(
 				excerpt: parsed.excerpt,
 				body_md: parsed.body_md,
 				topic: nextTopic,
+				tags: nextTags,
 				folder_id: folderId,
 				cover_image: nextCoverImage,
 				cover_caption: nextCoverCaption,

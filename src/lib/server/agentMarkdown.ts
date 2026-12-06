@@ -26,6 +26,9 @@ export function formatPostAsMarkdown(
 		`issue: ${yamlEscape(formatIssueNumber(post.issue_number))}`,
 		`topic: ${yamlEscape(post.topic)}`
 	];
+	if (Array.isArray(post.tags) && post.tags.length > 0) {
+		lines.push(`tags: [${post.tags.map((t) => yamlEscape(t)).join(', ')}]`);
+	}
 	if (options.includeStatus) {
 		lines.push(`status: ${yamlEscape(post.status)}`);
 	}
@@ -80,8 +83,10 @@ export function formatLlmsIndex(posts: Post[], siteUrl = getPublicSiteUrl()): st
 	for (const post of posts) {
 		const date = (post.published_at || post.updated_at).slice(0, 10);
 		const summary = post.excerpt ? `: ${post.excerpt}` : '';
+		const tagSuffix =
+			Array.isArray(post.tags) && post.tags.length > 0 ? ` · ${post.tags.join(', ')}` : '';
 		lines.push(
-			`- [${formatIssueNumber(post.issue_number)} ${post.title}](${siteUrl}/posts/${post.slug}.md) (${post.topic}, ${date})${summary}`
+			`- [${formatIssueNumber(post.issue_number)} ${post.title}](${siteUrl}/posts/${post.slug}.md) (${post.topic}${tagSuffix}, ${date})${summary}`
 		);
 	}
 	lines.push('');

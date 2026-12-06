@@ -33,12 +33,20 @@
 	} from '#lib/collabClient';
 	import { attachCodeCopy } from '#lib/copyCode';
 	import { formatGermanDate, formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
+	import {
+		MAX_TAGS_PER_POST,
+		normalizeSingleTag,
+		normalizeTags,
+		SUGGESTED_TAGS,
+		tagsEqual
+	} from '#lib/tags';
 
 	interface LocalDraftSnapshot {
 		title: string;
 		slug: string;
 		excerpt: string;
 		topic: string;
+		tags?: string[];
 		folderId: number | null;
 		coverImage: string;
 		coverCaption: string;
@@ -191,6 +199,8 @@
 	let slugTouched = $state(false);
 	let excerpt = $state('');
 	let topic = $state('Sicherheit');
+	let tags = $state<string[]>([]);
+	let inlineTagDraft = $state('');
 	let folderId = $state<number | null>(null);
 	let coverImage = $state('');
 	let coverCaption = $state('');
@@ -201,6 +211,8 @@
 	let syncingGit = $state(false);
 	let uploading = $state(false);
 	let dirty = $state(false);
+	let localDirty = $state(false);
+	let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 	let statusNotice = $state('');
 	let errorNotice = $state('');
 	let confirmDelete = $state(false);
@@ -209,8 +221,71 @@
 	let dark = $state(false);
 	let previewLoading = $state(false);
 	let previewError = $state('');
-	let pendingSwitch = $state<null | { type: 'select'; post: Post } | { type: 'new' }>(null);
 	let restorableDraft = $state<LocalDraftSnapshot | null>(null);
+
+	const allTagSuggestions = $derived.by(() => {
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (const p of posts) {
+			for (const t of p.tags ?? []) {
+				const key = t.toLowerCase();
+				if (seen.has(key)) continue;
+				seen.add(key);
+				out.push(t);
+			}
+		}
+		for (const t of SUGGESTED_TAGS) {
+			const key = t.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push(t);
+		}
+		return out;
+	});
+
+	function cancelAutosaveTimer() {
+		if (autosaveTimer !== null) {
+			clearTimeout(autosaveTimer);
+			autosaveTimer = null;
+		}
+	}
+
+	function scheduleAutosave() {
+		cancelAutosaveTimer();
+		if (typeof window === 'undefined') return;
+		autosaveTimer = setTimeout(() => {
+			autosaveTimer = null;
+			if (!localDirty || !selectedPost || saving) return;
+			if (!slugValid || publishedSlugChanged) return;
+			void savePost(undefined, { autosave: true });
+		}, 1000);
+	}
+
+	function markLocalEdit() {
+		dirty = true;
+		localDirty = true;
+		scheduleAutosave();
+	}
+
+	function setTagsValue(next: string[]) {
+		const normalized = normalizeTags(next);
+		if (tagsEqual(tags, normalized)) return;
+		tags = normalized;
+		syncCollabMeta('tags', normalized);
+		markLocalEdit();
+	}
+
+	function commitInlineTagDraft() {
+		if (!inlineTagDraft.trim()) return;
+		const additions = inlineTagDraft
+			.split(/[,;]/)
+			.map((p) => normalizeSingleTag(p))
+			.filter((t): t is string => Boolean(t));
+		inlineTagDraft = '';
+		if (additions.length > 0) {
+			setTagsValue([...tags, ...additions]);
+		}
+	}
 
 	$effect(() => {
 		if (typeof document !== 'undefined') {
@@ -228,9 +303,9 @@
 	}
 
 	beforeNavigate((navigation) => {
-		if (dirty && typeof window !== 'undefined') {
+		if (localDirty && !saving && typeof window !== 'undefined') {
 			const ok = window.confirm(
-				'Du hast ungespeicherte Änderungen im Editor. Seite wirklich verlassen?'
+				'Du hast noch nicht gespeicherte Änderungen. Seite wirklich verlassen?'
 			);
 			if (!ok) {
 				navigation.cancel();
@@ -315,6 +390,7 @@
 			slug,
 			excerpt,
 			topic,
+			tags: [...tags],
 			folderId,
 			coverImage,
 			coverCaption,
@@ -348,7 +424,8 @@
 				p.title.toLowerCase().includes(q) ||
 				p.slug.toLowerCase().includes(q) ||
 				p.topic.toLowerCase().includes(q) ||
-				p.excerpt.toLowerCase().includes(q)
+				p.excerpt.toLowerCase().includes(q) ||
+				(p.tags ?? []).some((t) => t.toLowerCase().includes(q))
 			);
 		});
 	});
@@ -384,24 +461,27 @@
 	}
 
 	function loadPostIntoEditor(post: Post | null, keepPreview = false, updateUrl = true) {
-		pendingSwitch = null;
+		cancelAutosaveTimer();
 		confirmDelete = false;
 		confirmUnpublish = false;
 		errorNotice = '';
 		previewError = '';
 		restorableDraft = null;
+		inlineTagDraft = '';
 		if (!post) {
 			selectedId = null;
 			title = '';
 			slug = '';
 			excerpt = '';
 			topic = 'Notizen';
+			tags = [];
 			folderId = null;
 			coverImage = '';
 			coverCaption = '';
 			bodyMd = '';
 			previewHtml = '';
 			dirty = false;
+			localDirty = false;
 			if (updateUrl) syncUrlPostId(null);
 			return;
 		}
@@ -411,11 +491,13 @@
 		slugTouched = true;
 		excerpt = post.excerpt;
 		topic = post.topic;
+		tags = normalizeTags(post.tags);
 		folderId = post.folder_id;
 		coverImage = post.cover_image || '';
 		coverCaption = post.cover_caption || '';
 		bodyMd = post.body_md;
 		dirty = false;
+		localDirty = false;
 		sidebarOpen = false;
 		if (updateUrl) syncUrlPostId(post.id);
 
@@ -424,7 +506,8 @@
 			savedLocal &&
 			(savedLocal.bodyMd !== post.body_md ||
 				savedLocal.title !== post.title ||
-				savedLocal.excerpt !== post.excerpt)
+				savedLocal.excerpt !== post.excerpt ||
+				!tagsEqual(normalizeTags(savedLocal.tags), normalizeTags(post.tags)))
 		) {
 			restorableDraft = savedLocal;
 		}
@@ -443,6 +526,7 @@
 		slug = restorableDraft.slug;
 		excerpt = restorableDraft.excerpt;
 		topic = restorableDraft.topic;
+		tags = normalizeTags(restorableDraft.tags);
 		folderId = restorableDraft.folderId;
 		coverImage = restorableDraft.coverImage;
 		coverCaption = restorableDraft.coverCaption;
@@ -451,12 +535,13 @@
 		syncCollabMeta('slug', slug);
 		syncCollabMeta('excerpt', excerpt);
 		syncCollabMeta('topic', topic);
+		syncCollabMeta('tags', tags);
 		syncCollabMeta('folderId', folderId);
 		syncCollabMeta('coverImage', coverImage);
 		syncCollabMeta('coverCaption', coverCaption);
 		notionEditorRef?.applyExternalMarkdown(bodyMd);
-		dirty = true;
 		restorableDraft = null;
+		markLocalEdit();
 		statusNotice = 'Lokaler Entwurf wiederhergestellt';
 	}
 
@@ -465,47 +550,36 @@
 		restorableDraft = null;
 	}
 
-	function requestSelectPost(post: Post) {
+	async function flushBeforeSwitch(): Promise<boolean> {
+		cancelAutosaveTimer();
+		if (!localDirty || !selectedPost) return true;
+		if (!slugValid) {
+			detailsOpen = true;
+			errorNotice = 'Ungültiger URL-Slug — bitte zuerst korrigieren.';
+			return false;
+		}
+		if (publishedSlugChanged) {
+			return true;
+		}
+		return savePost(undefined, { autosave: true });
+	}
+
+	async function requestSelectPost(post: Post) {
 		if (post.id === selectedId) {
 			sidebarOpen = false;
 			return;
 		}
-		if (dirty) {
-			pendingSwitch = { type: 'select', post };
-			sidebarOpen = false;
-			return;
-		}
+		sidebarOpen = false;
+		const ok = await flushBeforeSwitch();
+		if (!ok) return;
 		loadPostIntoEditor(post);
 	}
 
-	function requestCreateNewPost() {
-		if (dirty) {
-			pendingSwitch = { type: 'new' };
-			sidebarOpen = false;
-			return;
-		}
-		void createNewPost();
-	}
-
-	async function resolvePendingSwitch(action: 'save' | 'discard' | 'cancel') {
-		const target = pendingSwitch;
-		if (!target || action === 'cancel') {
-			pendingSwitch = null;
-			return;
-		}
-		if (action === 'save') {
-			const ok = await savePost();
-			if (!ok) return;
-		} else {
-			clearLocalDraft(selectedId);
-			dirty = false;
-		}
-		pendingSwitch = null;
-		if (target.type === 'select') {
-			loadPostIntoEditor(target.post);
-		} else {
-			await createNewPost();
-		}
+	async function requestCreateNewPost() {
+		sidebarOpen = false;
+		const ok = await flushBeforeSwitch();
+		if (!ok) return;
+		await createNewPost();
 	}
 
 	if (initialData.selectedId) {
@@ -582,6 +656,9 @@
 				}
 				if (changes.excerpt !== undefined && changes.excerpt !== excerpt) excerpt = changes.excerpt;
 				if (changes.topic !== undefined && changes.topic !== topic) topic = changes.topic;
+				if (changes.tags !== undefined && !tagsEqual(changes.tags, tags)) {
+					tags = normalizeTags(changes.tags);
+				}
 				if (changes.folderId !== undefined && changes.folderId !== folderId) {
 					folderId = changes.folderId;
 				}
@@ -601,9 +678,12 @@
 					if (
 						bodyMd === savedPost.body_md &&
 						title === savedPost.title &&
-						excerpt === savedPost.excerpt
+						excerpt === savedPost.excerpt &&
+						tagsEqual(tags, normalizeTags(savedPost.tags))
 					) {
 						dirty = false;
+						localDirty = false;
+						cancelAutosaveTimer();
 						clearLocalDraft(savedPost.id);
 						restorableDraft = null;
 					}
@@ -659,6 +739,7 @@
 			slug: seed.slug,
 			excerpt: seed.excerpt,
 			topic: seed.topic,
+			tags: normalizeTags(seed.tags),
 			folderId: seed.folder_id,
 			coverImage: seed.cover_image || '',
 			coverCaption: seed.cover_caption || ''
@@ -673,19 +754,21 @@
 			slug = nextSlug;
 			syncCollabMeta('slug', nextSlug);
 		}
-		dirty = true;
+		markLocalEdit();
 	}
 
 	function onBodyChange(nextMd: string, meta?: { isRemote?: boolean }) {
 		bodyMd = nextMd;
-		if (!meta?.isRemote || collabSynced) {
-			dirty = true;
+		if (meta?.isRemote) {
+			if (collabSynced) dirty = true;
+		} else {
+			markLocalEdit();
 		}
 	}
 
 	function onRawBodyInput(nextMd: string) {
 		bodyMd = nextMd;
-		dirty = true;
+		markLocalEdit();
 		if (rawSyncTimer !== null) clearTimeout(rawSyncTimer);
 		rawSyncTimer = setTimeout(() => {
 			rawSyncTimer = null;
@@ -731,32 +814,49 @@
 		}
 	}
 
-	async function savePost(targetStatus?: 'draft' | 'published'): Promise<boolean> {
+	async function savePost(
+		targetStatus?: 'draft' | 'published',
+		options: { autosave?: boolean } = {}
+	): Promise<boolean> {
 		if (!selectedPost || saving) return false;
 		if (slug.trim() && !isValidSlug(slug.trim())) {
-			detailsOpen = true;
-			errorNotice = 'Ungültiger URL-Slug (nur Kleinbuchstaben, Ziffern und Bindestriche).';
+			if (!options.autosave) {
+				detailsOpen = true;
+				errorNotice = 'Ungültiger URL-Slug (nur Kleinbuchstaben, Ziffern und Bindestriche).';
+			}
 			return false;
 		}
+		cancelAutosaveTimer();
 		saving = true;
 		errorNotice = '';
+		const targetPostId = selectedPost.id;
 		const liveBodyMd =
 			editorMode === 'editor' && notionEditorRef ? notionEditorRef.getCurrentMarkdown() : bodyMd;
 		bodyMd = liveBodyMd;
+		const sentTitle = title;
+		const sentExcerpt = excerpt;
+		const sentTopic = topic;
+		const sentTags = [...tags];
+		const sentFolderId = folderId;
+		const sentCoverImage = coverImage;
+		const sentCoverCaption = coverCaption;
+		const sentSlug = slug || slugify(title);
 		try {
-			const res = await fetch(`/api/posts/${selectedPost.id}`, {
+			const res = await fetch(`/api/posts/${targetPostId}`, {
 				method: 'PATCH',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					title,
-					slug: slug || slugify(title),
-					excerpt,
-					topic,
-					folder_id: folderId,
-					cover_image: coverImage || null,
-					cover_caption: coverCaption || null,
+					title: sentTitle,
+					slug: sentSlug,
+					excerpt: sentExcerpt,
+					topic: sentTopic,
+					tags: sentTags,
+					folder_id: sentFolderId,
+					cover_image: sentCoverImage || null,
+					cover_caption: sentCoverCaption || null,
 					body_md: liveBodyMd,
-					status: targetStatus ?? selectedPost.status
+					status: targetStatus ?? selectedPost.status,
+					autosave: Boolean(options.autosave)
 				})
 			});
 			if (!res.ok) {
@@ -772,21 +872,45 @@
 			};
 			posts = posts.map((p) => (p.id === out.post.id ? out.post : p));
 			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
-			slug = out.post.slug;
-			folderId = out.post.folder_id;
-			dirty = false;
-			confirmUnpublish = false;
-			clearLocalDraft(out.post.id);
-			restorableDraft = null;
-			const baseLabel =
-				targetStatus === 'published'
-					? 'Veröffentlicht'
-					: targetStatus === 'draft'
-						? 'Auf Entwurf gesetzt'
-						: 'Gespeichert';
-			statusNotice = `${baseLabel}${formatGitSyncHint(out.gitSync)}`;
-			if (out.gitSync?.error) {
-				errorNotice = `Beitrag gespeichert, aber Git-Sync meldet: ${out.gitSync.error}`;
+
+			if (selectedId === targetPostId) {
+				slug = out.post.slug;
+				folderId = out.post.folder_id;
+				const currentBody =
+					editorMode === 'editor' && notionEditorRef ? notionEditorRef.getCurrentMarkdown() : bodyMd;
+				const changedDuringSave =
+					currentBody !== liveBodyMd ||
+					title !== sentTitle ||
+					excerpt !== sentExcerpt ||
+					topic !== sentTopic ||
+					!tagsEqual(tags, sentTags) ||
+					folderId !== sentFolderId ||
+					coverImage !== sentCoverImage ||
+					coverCaption !== sentCoverCaption;
+
+				if (changedDuringSave) {
+					dirty = true;
+					localDirty = true;
+					scheduleAutosave();
+				} else {
+					dirty = false;
+					localDirty = false;
+					clearLocalDraft(out.post.id);
+					restorableDraft = null;
+				}
+				confirmUnpublish = false;
+				const baseLabel =
+					targetStatus === 'published'
+						? 'Veröffentlicht'
+						: targetStatus === 'draft'
+							? 'Auf Entwurf gesetzt'
+							: options.autosave
+								? 'Automatisch gespeichert'
+								: 'Gespeichert';
+				statusNotice = `${baseLabel}${formatGitSyncHint(out.gitSync)}`;
+				if (out.gitSync?.error) {
+					errorNotice = `Beitrag gespeichert, aber Git-Sync meldet: ${out.gitSync.error}`;
+				}
 			}
 			return true;
 		} catch (e) {
@@ -879,7 +1003,7 @@
 		if (!out) return;
 		coverImage = out.url;
 		syncCollabMeta('coverImage', out.url);
-		dirty = true;
+		markLocalEdit();
 		statusNotice = `Titelbild gesetzt (${out.filename})`;
 	}
 
@@ -943,7 +1067,7 @@
 				coverCaption = snapshot.drawingName;
 				syncCollabMeta('coverCaption', snapshot.drawingName);
 			}
-			dirty = true;
+			markLocalEdit();
 			statusNotice = snapshot.crop
 				? `Drawing-Ausschnitt als Titelbild gesetzt (${snapshot.drawingName})`
 				: `Drawing als Titelbild gesetzt (${snapshot.drawingName})`;
@@ -957,12 +1081,12 @@
 			if (!replacedInEditor && bodyMd.includes(target.oldUrl)) {
 				onRawBodyInput(bodyMd.split(target.oldUrl).join(snapshot.url));
 			}
-			dirty = true;
+			markLocalEdit();
 			statusNotice = `${cropLabel} aktualisiert (${snapshot.drawingName})`;
 		} else if (target.kind === 'cover-replace') {
 			coverImage = snapshot.url;
 			syncCollabMeta('coverImage', snapshot.url);
-			dirty = true;
+			markLocalEdit();
 			statusNotice = snapshot.crop
 				? `Titelbild-Ausschnitt aktualisiert (${snapshot.drawingName})`
 				: `Titelbild-Snapshot aktualisiert (${snapshot.drawingName})`;
@@ -1318,7 +1442,7 @@
 	}
 
 	function handleBeforeUnload(e: BeforeUnloadEvent) {
-		if (dirty) {
+		if (localDirty && !saving) {
 			e.preventDefault();
 			e.returnValue = '';
 		}
@@ -1345,6 +1469,12 @@
 	<option value="Netzwerk"></option>
 	<option value="Web & Tools"></option>
 	<option value="Notizen"></option>
+</datalist>
+
+<datalist id="nyxta-tags">
+	{#each allTagSuggestions as suggestion (suggestion)}
+		<option value={suggestion}></option>
+	{/each}
 </datalist>
 
 <div class="cms-root">
@@ -2034,38 +2164,6 @@
 					</div>
 				</header>
 
-				{#if pendingSwitch}
-					<div class="guard-banner" role="alert">
-						<span>
-							Ungespeicherte Änderungen an <strong>„{title || 'Ohne Titel'}“</strong>.
-						</span>
-						<div class="guard-actions">
-							<button
-								type="button"
-								class="mini-btn mini-btn--primary"
-								disabled={saving}
-								onclick={() => resolvePendingSwitch('save')}
-							>
-								Speichern &amp; wechseln
-							</button>
-							<button
-								type="button"
-								class="mini-btn mini-btn--danger"
-								onclick={() => resolvePendingSwitch('discard')}
-							>
-								Verwerfen
-							</button>
-							<button
-								type="button"
-								class="mini-btn"
-								onclick={() => resolvePendingSwitch('cancel')}
-							>
-								Abbrechen
-							</button>
-						</div>
-					</div>
-				{/if}
-
 				{#if restorableDraft}
 					<div class="guard-banner guard-banner--info" role="status">
 						<span>Ein neuerer lokaler Entwurf wurde gefunden.</span>
@@ -2125,7 +2223,7 @@
 													const next = raw ? Number.parseInt(raw, 10) : null;
 													folderId = next;
 													syncCollabMeta('folderId', next);
-													dirty = true;
+													markLocalEdit();
 												}}
 											>
 												<option value="">Ohne Ordner</option>
@@ -2147,7 +2245,7 @@
 													const val = e.currentTarget.value;
 													topic = val;
 													syncCollabMeta('topic', val);
-													dirty = true;
+													markLocalEdit();
 												}}
 												list="nyxta-topics"
 												placeholder="Thema …"
@@ -2158,6 +2256,41 @@
 									<div class="doc-stats tabular">
 										{wordCount} Wörter, {readingMinutes} Min.
 									</div>
+								</div>
+
+								<div class="doc-tags-row" aria-label="Tags">
+									{#each tags as tag (tag)}
+										<span class="doc-tag-chip">
+											<span>{tag}</span>
+											<button
+												type="button"
+												class="doc-tag-remove"
+												aria-label="Tag {tag} entfernen"
+												onclick={() => setTagsValue(tags.filter((t) => t !== tag))}
+											>
+												×
+											</button>
+										</span>
+									{/each}
+									{#if tags.length < MAX_TAGS_PER_POST}
+										<input
+											type="text"
+											class="doc-tag-input"
+											bind:value={inlineTagDraft}
+											list="nyxta-tags"
+											placeholder={tags.length === 0 ? '+ Tag (z. B. ISMS, SIEM, SOC) …' : '+ Tag …'}
+											aria-label="Tag hinzufügen"
+											onkeydown={(e) => {
+												if (e.key === 'Enter' || e.key === ',') {
+													e.preventDefault();
+													commitInlineTagDraft();
+												} else if (e.key === 'Backspace' && !inlineTagDraft && tags.length > 0) {
+													setTagsValue(tags.slice(0, -1));
+												}
+											}}
+											onblur={commitInlineTagDraft}
+										/>
+									{/if}
 								</div>
 
 								<textarea
@@ -2179,7 +2312,7 @@
 										const val = e.currentTarget.value;
 										excerpt = val;
 										syncCollabMeta('excerpt', val);
-										dirty = true;
+										markLocalEdit();
 									}}
 									placeholder="Kurzbeschreibung für Startseite und RSS …"
 									aria-label="Kurzbeschreibung"
@@ -2289,6 +2422,9 @@
 										</span>
 										<span aria-hidden="true">·</span>
 										<span class="topic-tag">{topic || 'Notizen'}</span>
+										{#each tags as tag (tag)}
+											<span class="preview-tag-chip">{tag}</span>
+										{/each}
 										<span class="preview-badge">Vorschau</span>
 									</div>
 									<h1 class="preview-title">{title || 'Ohne Titel'}</h1>
@@ -2330,6 +2466,8 @@
 							{folderId}
 							{folderOptions}
 							{topic}
+							{tags}
+							tagSuggestions={allTagSuggestions}
 							{coverImage}
 							{coverCaption}
 							{coverDrawingMeta}
@@ -2344,34 +2482,35 @@
 								slug = v;
 								slugTouched = true;
 								syncCollabMeta('slug', v);
-								dirty = true;
+								markLocalEdit();
 							}}
 							onFolderChange={(id) => {
 								folderId = id;
 								syncCollabMeta('folderId', id);
-								dirty = true;
+								markLocalEdit();
 							}}
 							onTopicChange={(v) => {
 								topic = v;
 								syncCollabMeta('topic', v);
-								dirty = true;
+								markLocalEdit();
 							}}
+							onTagsChange={setTagsValue}
 							onCoverImageChange={(v) => {
 								coverImage = v;
 								syncCollabMeta('coverImage', v);
-								dirty = true;
+								markLocalEdit();
 							}}
 							onCoverCaptionChange={(v) => {
 								coverCaption = v;
 								syncCollabMeta('coverCaption', v);
-								dirty = true;
+								markLocalEdit();
 							}}
 							onClearCover={() => {
 								coverImage = '';
 								coverCaption = '';
 								syncCollabMeta('coverImage', '');
 								syncCollabMeta('coverCaption', '');
-								dirty = true;
+								markLocalEdit();
 							}}
 							onUploadCoverFile={(f) => void uploadCoverImage(f)}
 							onPickCoverFromDraw={() => (drawPickerTarget = { kind: 'cover-insert' })}
@@ -4000,6 +4139,86 @@
 		max-width: 110px;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.doc-tags-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-top: -6px;
+		margin-bottom: 14px;
+	}
+
+	.doc-tag-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 24px;
+		padding: 0 5px 0 8px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+	}
+
+	.doc-tag-remove {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 16px;
+		height: 16px;
+		border: 0;
+		border-radius: 2px;
+		background: transparent;
+		color: var(--ink-muted);
+		font-size: 13px;
+		line-height: 1;
+		cursor: pointer;
+	}
+
+	.doc-tag-remove:hover {
+		background-color: var(--bg-raised);
+		color: var(--ink-primary);
+	}
+
+	.doc-tag-input {
+		flex: 1 1 160px;
+		min-width: 120px;
+		height: 24px;
+		padding: 0 4px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		font-family: var(--font-mono);
+		font-size: 12px;
+		color: var(--ink-primary);
+		outline: none;
+	}
+
+	.doc-tag-input::placeholder {
+		color: var(--ink-muted);
+	}
+
+	.doc-tag-input:focus {
+		background-color: var(--bg-subtle);
+	}
+
+	.preview-tag-chip {
+		display: inline-flex;
+		align-items: center;
+		height: 22px;
+		padding: 0 7px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
 	}
 
 	.editor-mode-wrap[hidden] {

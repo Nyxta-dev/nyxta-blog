@@ -31,7 +31,8 @@
 				p.title.toLowerCase().includes(normalizedQuery) ||
 				p.excerpt.toLowerCase().includes(normalizedQuery) ||
 				p.topic.toLowerCase().includes(normalizedQuery) ||
-				p.author_name.toLowerCase().includes(normalizedQuery)
+				p.author_name.toLowerCase().includes(normalizedQuery) ||
+				(p.tags ?? []).some((t) => t.toLowerCase().includes(normalizedQuery))
 		);
 	});
 
@@ -53,7 +54,13 @@
 </script>
 
 <svelte:head>
-	<title>{data.activeTopic ? `${data.activeTopic} — nyxta.dev` : 'nyxta.dev'}</title>
+	<title>
+		{data.activeTag
+			? `${data.activeTag} — nyxta.dev`
+			: data.activeTopic
+				? `${data.activeTopic} — nyxta.dev`
+				: 'nyxta.dev'}
+	</title>
 	<meta
 		name="description"
 		content="Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM-Regeln, Ingest-Pipelines, Use Cases, Security-Tipps, Sicherheitsprozesse und Vorlagen."
@@ -111,10 +118,17 @@
 
 	<section class="editorial-grid" id="themen">
 		<div class="index-col">
-			{#if data.activeTopic}
-				<div class="filter-banner" role="region" aria-label="Aktiver Themenfilter">
+			{#if data.activeTopic || data.activeTag}
+				<div class="filter-banner" role="region" aria-label="Aktiver Filter">
 					<span>
-						Gefiltert nach Thema <strong>„{data.activeTopic}“</strong>
+						{#if data.activeTopic && data.activeTag}
+							Gefiltert nach Thema <strong>„{data.activeTopic}“</strong> &amp; Tag
+							<strong>„{data.activeTag}“</strong>
+						{:else if data.activeTag}
+							Gefiltert nach Tag <strong>„{data.activeTag}“</strong>
+						{:else}
+							Gefiltert nach Thema <strong>„{data.activeTopic}“</strong>
+						{/if}
 					</span>
 					<a href="/" class="filter-clear">Filter aufheben</a>
 				</div>
@@ -125,8 +139,8 @@
 					<a
 						href="/"
 						class="topic-tag"
-						class:topic-tag--active={!data.activeTopic}
-						aria-current={!data.activeTopic ? 'page' : undefined}
+						class:topic-tag--active={!data.activeTopic && !data.activeTag}
+						aria-current={!data.activeTopic && !data.activeTag ? 'page' : undefined}
 					>
 						Alle ({data.totalPublished})
 					</a>
@@ -148,6 +162,8 @@
 					<h2>
 						{#if normalizedQuery}
 							Suche: „{searchQuery.trim()}“
+						{:else if data.activeTag}
+							Tag: {data.activeTag}
 						{:else if data.activeTopic}
 							Thema: {data.activeTopic}
 						{:else}
@@ -169,6 +185,9 @@
 						{#if data.activeTopic}
 							<input type="hidden" name="topic" value={data.activeTopic} />
 						{/if}
+						{#if data.activeTag}
+							<input type="hidden" name="tag" value={data.activeTag} />
+						{/if}
 						<label class="sr-only" for="blog-search">Beiträge durchsuchen</label>
 						<input
 							id="blog-search"
@@ -185,20 +204,22 @@
 			{#if !data.lead}
 				<div class="empty-front">
 					<h3>
-						{data.activeTopic
-							? `Keine Beiträge im Thema „${data.activeTopic}“`
-							: 'Noch keine Beiträge veröffentlicht'}
+						{data.activeTag
+							? `Keine Beiträge mit Tag „${data.activeTag}“`
+							: data.activeTopic
+								? `Keine Beiträge im Thema „${data.activeTopic}“`
+								: 'Noch keine Beiträge veröffentlicht'}
 					</h3>
 					<p class="featured-deck">
-						{#if data.activeTopic}
-							Für dieses Thema liegt aktuell kein veröffentlichter Beitrag vor.
+						{#if data.activeTag || data.activeTopic}
+							Für diesen Filter liegt aktuell kein veröffentlichter Beitrag vor.
 						{:else}
 							Hier erscheinen bald die ersten Beiträge zu SIEM-Regeln, Ingest-Pipelines, Use Cases,
 							Security-Tipps und Sicherheitsprozessen.
 						{/if}
 					</p>
 					<div class="empty-actions">
-						{#if data.activeTopic}
+						{#if data.activeTopic || data.activeTag}
 							<a href="/" class="btn btn--primary">Alle Beiträge zeigen</a>
 						{/if}
 						{#if data.session}
@@ -226,6 +247,13 @@
 										<a href="/?topic={encodeURIComponent(post.topic)}" class="topic-tag">
 											{post.topic}
 										</a>
+										{#if post.tags && post.tags.length > 0}
+											{#each post.tags as tag (tag)}
+												<a href="/?tag={encodeURIComponent(tag)}#themen" class="label-chip">
+													{tag}
+												</a>
+											{/each}
+										{/if}
 										<span class="byline-author">{post.author_name}</span>
 										<time class="mono byline-date" datetime={post.published_at || ''}>
 											{formatGermanDate(post.published_at)}
@@ -265,6 +293,13 @@
 							<a href="/?topic={encodeURIComponent(data.lead.topic)}" class="topic-tag">
 								{data.lead.topic}
 							</a>
+							{#if data.lead.tags && data.lead.tags.length > 0}
+								{#each data.lead.tags as tag (tag)}
+									<a href="/?tag={encodeURIComponent(tag)}#themen" class="label-chip">
+										{tag}
+									</a>
+								{/each}
+							{/if}
 							<span class="byline-author">{data.lead.author_name}</span>
 							<time class="mono byline-date" datetime={data.lead.published_at || ''}>
 								{formatGermanDate(data.lead.published_at)}
@@ -321,6 +356,13 @@
 										<a href="/?topic={encodeURIComponent(post.topic)}" class="topic-tag">
 											{post.topic}
 										</a>
+										{#if post.tags && post.tags.length > 0}
+											{#each post.tags as tag (tag)}
+												<a href="/?tag={encodeURIComponent(tag)}#themen" class="label-chip">
+													{tag}
+												</a>
+											{/each}
+										{/if}
 										<span class="byline-author">{post.author_name}</span>
 										<time class="mono byline-date" datetime={post.published_at || ''}>
 											{formatGermanDate(post.published_at)}
@@ -350,8 +392,8 @@
 						<a
 							href="/"
 							class="topic-row"
-							class:topic-row--active={!data.activeTopic}
-							aria-current={!data.activeTopic ? 'page' : undefined}
+							class:topic-row--active={!data.activeTopic && !data.activeTag}
+							aria-current={!data.activeTopic && !data.activeTag ? 'page' : undefined}
 						>
 							<span>Alle Beiträge</span>
 							<span class="tabular">{data.totalPublished}</span>
@@ -372,6 +414,27 @@
 					{/each}
 				</ul>
 			</div>
+
+			{#if data.tags && data.tags.length > 0}
+				<div class="aside-block">
+					<h2 class="aside-heading">Tags</h2>
+					<div class="aside-tags" aria-label="Tag-Filter">
+						{#each data.tags as item (item.tag)}
+							<a
+								href="/?tag={encodeURIComponent(item.tag)}#themen"
+								class="label-chip label-chip--aside"
+								class:label-chip--active={data.activeTag.toLowerCase() === item.tag.toLowerCase()}
+								aria-current={data.activeTag.toLowerCase() === item.tag.toLowerCase()
+									? 'page'
+									: undefined}
+							>
+								<span>{item.tag}</span>
+								<span class="label-chip-count tabular">{item.count}</span>
+							</a>
+						{/each}
+					</div>
+				</div>
+			{/if}
 
 			<div class="aside-block" id="rss">
 				<h2 class="aside-heading">Abonnieren per RSS</h2>
@@ -997,6 +1060,59 @@
 		.index-search-form {
 			flex: 1 1 100%;
 		}
+	}
+
+	.aside-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.label-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 22px;
+		padding: 0 7px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		text-decoration: none;
+		transition:
+			border-color 140ms var(--ease),
+			color 140ms var(--ease),
+			background-color 140ms var(--ease);
+	}
+
+	.label-chip:hover {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.label-chip--aside {
+		height: 26px;
+		padding: 0 8px;
+		font-size: 12px;
+	}
+
+	.label-chip--active {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.label-chip-count {
+		font-size: 11px;
+		color: var(--ink-muted);
+	}
+
+	.label-chip--active .label-chip-count {
+		color: var(--accent);
 	}
 
 	@media (pointer: coarse) {

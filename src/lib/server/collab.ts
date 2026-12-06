@@ -13,6 +13,7 @@ export interface CollabSeedPost {
 	slug: string;
 	excerpt: string;
 	topic: string;
+	tags: string[];
 	folder_id: number | null;
 	cover_image: string | null;
 	cover_caption: string | null;
@@ -95,6 +96,7 @@ function toSeedPost(post: Post): CollabSeedPost {
 		slug: post.slug,
 		excerpt: post.excerpt,
 		topic: post.topic,
+		tags: Array.isArray(post.tags) ? [...post.tags] : [],
 		folder_id: post.folder_id,
 		cover_image: post.cover_image,
 		cover_caption: post.cover_caption,

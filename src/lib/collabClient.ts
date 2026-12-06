@@ -6,6 +6,7 @@ import {
 	removeAwarenessStates
 } from 'y-protocols/awareness';
 import type { Post } from '#lib/server/db';
+import { normalizeTags, tagsEqual } from '#lib/tags';
 
 export interface CollabPeerInfo {
 	clientId: number;
@@ -19,6 +20,7 @@ export interface CollabSeedPost {
 	slug: string;
 	excerpt: string;
 	topic: string;
+	tags: string[];
 	folder_id: number | null;
 	cover_image: string | null;
 	cover_caption: string | null;
@@ -30,6 +32,7 @@ export interface CollabMetaFields {
 	slug: string;
 	excerpt: string;
 	topic: string;
+	tags: string[];
 	folderId: number | null;
 	coverImage: string;
 	coverCaption: string;
@@ -258,6 +261,7 @@ export class PostCollabSession {
 			this.metaMap.set('slug', meta.slug);
 			this.metaMap.set('excerpt', meta.excerpt);
 			this.metaMap.set('topic', meta.topic);
+			this.metaMap.set('tags', JSON.stringify(normalizeTags(meta.tags)));
 			this.metaMap.set('folderId', meta.folderId);
 			this.metaMap.set('coverImage', meta.coverImage);
 			this.metaMap.set('coverCaption', meta.coverCaption);
@@ -290,6 +294,15 @@ export class PostCollabSession {
 
 	setMetaField<K extends keyof CollabMetaFields>(key: K, value: CollabMetaFields[K]) {
 		if (this.destroyed || !this.synced) return;
+		if (key === 'tags') {
+			const next = normalizeTags(value);
+			const prev = normalizeTags(this.metaMap.get('tags'));
+			if (tagsEqual(prev, next)) return;
+			this.ydoc.transact(() => {
+				this.metaMap.set('tags', JSON.stringify(next));
+			}, 'local-meta');
+			return;
+		}
 		if (this.metaMap.get(key) === value) return;
 		this.ydoc.transact(() => {
 			this.metaMap.set(key, value);
@@ -306,6 +319,8 @@ export class PostCollabSession {
 		if (typeof excerpt === 'string') out.excerpt = excerpt;
 		const topic = this.metaMap.get('topic');
 		if (typeof topic === 'string') out.topic = topic;
+		const rawTags = this.metaMap.get('tags');
+		if (rawTags !== undefined) out.tags = normalizeTags(rawTags);
 		const folderId = this.metaMap.get('folderId');
 		if (folderId === null || typeof folderId === 'number') out.folderId = folderId;
 		const coverImage = this.metaMap.get('coverImage');
@@ -325,6 +340,7 @@ export class PostCollabSession {
 			else if (key === 'slug' && typeof val === 'string') changes.slug = val;
 			else if (key === 'excerpt' && typeof val === 'string') changes.excerpt = val;
 			else if (key === 'topic' && typeof val === 'string') changes.topic = val;
+			else if (key === 'tags') changes.tags = normalizeTags(val);
 			else if (key === 'folderId' && (val === null || typeof val === 'number')) {
 				changes.folderId = val;
 			} else if (key === 'coverImage' && typeof val === 'string') changes.coverImage = val;

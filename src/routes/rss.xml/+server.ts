@@ -18,12 +18,15 @@ export const GET: RequestHandler = async () => {
 		.map((post) => {
 			const link = `${siteUrl}/posts/${post.slug}`;
 			const pubDate = new Date(post.published_at || post.created_at).toUTCString();
+			const extraCategories = (post.tags || [])
+				.map((tag) => `\n      <category>${escapeXml(tag)}</category>`)
+				.join('');
 			return `    <item>
       <title>${escapeXml(post.title)}</title>
       <link>${escapeXml(link)}</link>
       <guid isPermaLink="true">${escapeXml(link)}</guid>
       <pubDate>${pubDate}</pubDate>
-      <category>${escapeXml(post.topic)}</category>
+      <category>${escapeXml(post.topic)}</category>${extraCategories}
       <description>${escapeXml(post.excerpt || post.title)}</description>
     </item>`;
 		})

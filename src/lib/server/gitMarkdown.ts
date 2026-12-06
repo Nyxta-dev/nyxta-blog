@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { isValidSlug, slugify } from '#lib/slug';
+import { normalizeTags } from '#lib/tags';
 import { sanitizeCoverImageUrl } from './security';
 
 export interface ParsedFolderSegment {
@@ -14,6 +15,8 @@ export interface ParsedGitPost {
 	excerpt: string;
 	body_md: string;
 	topic?: string;
+	tags: string[];
+	hasTagsField: boolean;
 	status: 'draft' | 'published';
 	folderSegments: ParsedFolderSegment[];
 	author_name?: string;
@@ -134,6 +137,24 @@ function splitFrontmatter(raw: string): { fields: Map<string, string>; body: str
 			continue;
 		}
 
+		// Basic YAML sequence (`key:\n  - a\n  - b`) support for tags/lists
+		if (rest === '' && i + 1 < fmLines.length && /^\s*-\s+/.test(fmLines[i + 1])) {
+			const listItems: string[] = [];
+			while (i + 1 < fmLines.length && /^\s*-\s+/.test(fmLines[i + 1])) {
+				i += 1;
+				const rawItem = fmLines[i].replace(/^\s*-\s+/, '');
+				const scalar = parseYamlScalar(rawItem);
+				if (scalar) listItems.push(scalar);
+			}
+			fields.set(key, JSON.stringify(listItems));
+			continue;
+		}
+
+		if (rest.startsWith('[') && rest.endsWith(']')) {
+			fields.set(key, rest);
+			continue;
+		}
+
 		fields.set(key, parseYamlScalar(rest));
 	}
 
@@ -244,6 +265,8 @@ export function parseGitMarkdownFile(
 	}
 
 	const topic = fields.has('topic') ? fields.get('topic')?.trim() || 'Notizen' : undefined;
+	const hasTagsField = fields.has('tags');
+	const tags = hasTagsField ? normalizeTags(fields.get('tags')) : [];
 	const authorName = fields.get('author')?.trim() || undefined;
 	const authorHandle = fields.get('author_handle')?.trim() || undefined;
 
@@ -264,6 +287,8 @@ export function parseGitMarkdownFile(
 		excerpt,
 		body_md: body.trim(),
 		topic,
+		tags,
+		hasTagsField,
 		status: root === 'posts' ? 'published' : 'draft',
 		folderSegments,
 		author_name: authorName,
