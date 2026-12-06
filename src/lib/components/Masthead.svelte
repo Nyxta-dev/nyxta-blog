@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import type { SessionRecord } from '$lib/server/db';
+	import NyxtaLogo from './NyxtaLogo.svelte';
 
 	let { session }: { session: SessionRecord | null } = $props();
 
@@ -31,32 +32,7 @@
 	<div class="sig-rule" aria-hidden="true"></div>
 	<div class="wrap masthead-inner">
 		<a href="/" class="brand" aria-label="nyxta.dev Startseite">
-			<svg
-				class="brand-mark"
-				width="22"
-				height="22"
-				viewBox="0 0 22 22"
-				fill="none"
-				aria-hidden="true"
-			>
-				<rect
-					x="1"
-					y="1"
-					width="20"
-					height="20"
-					rx="2"
-					stroke="currentColor"
-					stroke-width="1.75"
-				/>
-				<path
-					d="M6.5 15.5V6.5L15.5 15.5V6.5"
-					stroke="var(--accent)"
-					stroke-width="2"
-					stroke-linecap="square"
-					stroke-linejoin="miter"
-				/>
-			</svg>
-			<span class="brand-name">nyxta.dev</span>
+			<NyxtaLogo size="sm" decorative />
 			<span class="brand-sep" aria-hidden="true"></span>
 			<span class="brand-sub">Technik-Journal</span>
 		</a>
@@ -142,18 +118,6 @@
 		align-items: center;
 		gap: var(--space-3);
 		min-width: 0;
-	}
-
-	.brand-mark {
-		flex: none;
-		color: var(--ink-primary);
-	}
-
-	.brand-name {
-		font-size: 16px;
-		font-weight: 600;
-		letter-spacing: -0.01em;
-		color: var(--ink-primary);
 	}
 
 	.brand-sep {

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import NyxtaLogo from '$lib/components/NyxtaLogo.svelte';
+
 	let { data, form } = $props();
 
 	const errorMessage = $derived(form?.error || data.errorParam || '');
@@ -13,17 +15,7 @@
 		<div class="login-accent" aria-hidden="true"></div>
 		<div class="login-body">
 			<div class="login-brand">
-				<svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-					<rect x="1" y="1" width="20" height="20" rx="2" stroke="currentColor" stroke-width="1.75" />
-					<path
-						d="M6.5 15.5V6.5L15.5 15.5V6.5"
-						stroke="var(--accent)"
-						stroke-width="2"
-						stroke-linecap="square"
-						stroke-linejoin="miter"
-					/>
-				</svg>
-				<span>nyxta.dev</span>
+				<NyxtaLogo size="sm" />
 			</div>
 
 			<div class="login-head">

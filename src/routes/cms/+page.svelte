@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { Post } from '$lib/server/db';
+	import NyxtaLogo from '$lib/components/NyxtaLogo.svelte';
 	import { attachCodeCopy } from '$lib/copyCode';
 	import { formatGermanDate, formatIssueNumber, slugify } from '$lib/slug';
 
@@ -294,18 +295,8 @@
 		<aside class="cms-sidebar" aria-label="Beitragsliste">
 			<div class="sb-top">
 				<div class="sb-brand">
-					<a href="/" class="sb-brand-link">
-						<svg width="20" height="20" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-							<rect x="1" y="1" width="20" height="20" rx="2" stroke="currentColor" stroke-width="1.75" />
-							<path
-								d="M6.5 15.5V6.5L15.5 15.5V6.5"
-								stroke="var(--accent)"
-								stroke-width="2"
-								stroke-linecap="square"
-								stroke-linejoin="miter"
-							/>
-						</svg>
-						<span class="sb-brand-name">nyxta.dev</span>
+					<a href="/" class="sb-brand-link" aria-label="nyxta.dev Startseite">
+						<NyxtaLogo size="xs" decorative />
 					</a>
 					<span class="sb-brand-tag">Redaktion</span>
 				</div>
@@ -720,11 +711,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
-	}
-
-	.sb-brand-name {
-		font-size: 16px;
-		font-weight: 600;
 	}
 
 	.sb-brand-tag {

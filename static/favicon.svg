@@ -1,5 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="4" fill="#FFFFFF"/>
-  <rect x="2" y="2" width="28" height="28" rx="3" stroke="#101216" stroke-width="2.2"/>
-  <path d="M9.5 22.5V9.5L22.5 22.5V9.5" stroke="#0040C1" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 52 52">
+  <style>
+    .ink { stroke: #101216; }
+    .dot { fill: #101216; }
+    .quarter { stroke: #0040c1; }
+    @media (prefers-color-scheme: dark) {
+      .ink { stroke: #f2f2f2; }
+      .dot { fill: #f2f2f2; }
+      .quarter { stroke: #5a8eff; }
+    }
+  </style>
+  <g fill="none" stroke-width="7.5">
+    <path class="quarter" d="M36.61,12.03 A20.5,20.5 0 0 1 51.97,27.39"/>
+    <path class="ink" d="M51.97,36.61 A20.5,20.5 0 0 1 36.61,51.97"/>
+    <path class="ink" d="M27.39,51.97 A20.5,20.5 0 0 1 12.03,36.61"/>
+    <path class="ink" d="M12.03,27.39 A20.5,20.5 0 0 1 27.39,12.03"/>
+    <circle class="dot" cx="32" cy="32" r="7" stroke="none"/>
+  </g>
 </svg>
