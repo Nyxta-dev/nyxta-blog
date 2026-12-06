@@ -23,6 +23,14 @@
 		DrawSpace,
 		DrawUploadMetaClient
 	} from '#lib/drawTypes';
+	import {
+		collabColorForHandle,
+		PostCollabSession,
+		type CollabConnectionStatus,
+		type CollabMetaFields,
+		type CollabPeerInfo,
+		type CollabSeedPost
+	} from '#lib/collabClient';
 	import { attachCodeCopy } from '#lib/copyCode';
 	import { formatGermanDate, formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
 
@@ -118,7 +126,43 @@
 	let notionEditorRef = $state<{
 		insertImage: (attrs: { src: string; alt?: string; title?: string }) => void;
 		replaceImageSrc: (oldSrc: string, next: { src: string; alt?: string }) => boolean;
+		seedMarkdown: (markdown: string) => void;
+		applyExternalMarkdown: (markdown: string) => void;
+		getCurrentMarkdown: () => string;
 	} | null>(null);
+
+	// Live collaboration (Yjs CRDT + SSE + Awareness)
+	let collabSession = $state.raw<PostCollabSession | null>(null);
+	let collabStatus = $state<CollabConnectionStatus>('offline');
+	let collabSynced = $state(false);
+	let collabPeers = $state<CollabPeerInfo[]>([]);
+	let pendingSeedPost = $state<CollabSeedPost | null>(null);
+	let collabEditorReady = $state(false);
+	let collabResetNonce = $state(0);
+	let rawSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const collabUser = $derived({
+		name: data.session.author_name,
+		color: collabColorForHandle(data.session.author_handle)
+	});
+
+	const otherCollabPeers = $derived.by(() => {
+		const myId = collabSession?.clientId;
+		const seen = new Set<string>();
+		const out: CollabPeerInfo[] = [];
+		for (const p of collabPeers) {
+			if (p.clientId === myId) continue;
+			const key = `${p.handle.toLowerCase()}:${p.name}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push(p);
+		}
+		return out;
+	});
+
+	function syncCollabMeta<K extends keyof CollabMetaFields>(key: K, value: CollabMetaFields[K]) {
+		collabSession?.setMetaField(key, value);
+	}
 
 	let selectedId = $state<number | null>(initialData.selectedId);
 	let selectedFolderId = $state<number | 'all' | 'unfiled'>('all');
@@ -403,6 +447,14 @@
 		coverImage = restorableDraft.coverImage;
 		coverCaption = restorableDraft.coverCaption;
 		bodyMd = restorableDraft.bodyMd;
+		syncCollabMeta('title', title);
+		syncCollabMeta('slug', slug);
+		syncCollabMeta('excerpt', excerpt);
+		syncCollabMeta('topic', topic);
+		syncCollabMeta('folderId', folderId);
+		syncCollabMeta('coverImage', coverImage);
+		syncCollabMeta('coverCaption', coverCaption);
+		notionEditorRef?.applyExternalMarkdown(bodyMd);
 		dirty = true;
 		restorableDraft = null;
 		statusNotice = 'Lokaler Entwurf wiederhergestellt';
@@ -489,17 +541,156 @@
 		}
 	}
 
+	$effect(() => {
+		const postId = selectedId;
+		void collabResetNonce;
+		if (postId === null || typeof window === 'undefined') {
+			collabSession = null;
+			collabSynced = false;
+			collabPeers = [];
+			collabStatus = 'offline';
+			pendingSeedPost = null;
+			return;
+		}
+
+		collabSynced = false;
+		collabEditorReady = false;
+		collabPeers = [];
+		pendingSeedPost = null;
+
+		const session = new PostCollabSession(postId, {
+			onStatusChange: (status) => {
+				collabStatus = status;
+			},
+			onPeersChange: (peers) => {
+				collabPeers = peers;
+				if (peers.length > 1) {
+					restorableDraft = null;
+				}
+			},
+			onSeedRequested: (seedPost) => {
+				pendingSeedPost = seedPost;
+			},
+			onSynced: () => {
+				collabSynced = true;
+			},
+			onMetaChange: (changes) => {
+				if (changes.title !== undefined && changes.title !== title) title = changes.title;
+				if (changes.slug !== undefined && changes.slug !== slug) {
+					slug = changes.slug;
+					slugTouched = true;
+				}
+				if (changes.excerpt !== undefined && changes.excerpt !== excerpt) excerpt = changes.excerpt;
+				if (changes.topic !== undefined && changes.topic !== topic) topic = changes.topic;
+				if (changes.folderId !== undefined && changes.folderId !== folderId) {
+					folderId = changes.folderId;
+				}
+				if (changes.coverImage !== undefined && changes.coverImage !== coverImage) {
+					coverImage = changes.coverImage;
+				}
+				if (changes.coverCaption !== undefined && changes.coverCaption !== coverCaption) {
+					coverCaption = changes.coverCaption;
+				}
+				if (collabSynced) dirty = true;
+			},
+			onSaved: ({ post: savedPost, savedBy }) => {
+				posts = posts.map((p) => (p.id === savedPost.id ? savedPost : p));
+				if (selectedId === savedPost.id) {
+					slug = savedPost.slug;
+					folderId = savedPost.folder_id;
+					if (
+						bodyMd === savedPost.body_md &&
+						title === savedPost.title &&
+						excerpt === savedPost.excerpt
+					) {
+						dirty = false;
+						clearLocalDraft(savedPost.id);
+						restorableDraft = null;
+					}
+					if (savedBy !== data.session.author_name) {
+						statusNotice = `Gespeichert von ${savedBy}`;
+					}
+				}
+			},
+			onExternalReset: (reason) => {
+				if (reason === 'deleted') {
+					errorNotice = 'Dieser Beitrag wurde von einem anderen Redakteur gelöscht.';
+					return;
+				}
+				void (async () => {
+					try {
+						const res = await fetch(`/api/posts/${postId}`);
+						if (!res.ok) return;
+						const out = (await res.json()) as { post?: Post };
+						if (out.post && selectedId === postId) {
+							posts = posts.map((p) => (p.id === out.post!.id ? out.post! : p));
+							loadPostIntoEditor(out.post, false, false);
+							collabResetNonce++;
+							statusNotice = 'Beitrag extern aktualisiert (neu geladen)';
+						}
+					} catch {}
+				})();
+			}
+		});
+
+		collabSession = session;
+
+		return () => {
+			if (rawSyncTimer !== null) {
+				clearTimeout(rawSyncTimer);
+				rawSyncTimer = null;
+			}
+			session.destroy();
+			if (collabSession === session) {
+				collabSession = null;
+			}
+		};
+	});
+
+	$effect(() => {
+		const seed = pendingSeedPost;
+		const session = collabSession;
+		const ed = notionEditorRef;
+		if (!seed || !session || !ed || !collabEditorReady) return;
+		pendingSeedPost = null;
+		ed.seedMarkdown(seed.body_md);
+		void session.commitSeed({
+			title: seed.title,
+			slug: seed.slug,
+			excerpt: seed.excerpt,
+			topic: seed.topic,
+			folderId: seed.folder_id,
+			coverImage: seed.cover_image || '',
+			coverCaption: seed.cover_caption || ''
+		});
+	});
+
 	function onTitleInput(value: string) {
 		title = value;
+		syncCollabMeta('title', value);
 		if (!slugTouched) {
-			slug = slugify(value);
+			const nextSlug = slugify(value);
+			slug = nextSlug;
+			syncCollabMeta('slug', nextSlug);
 		}
 		dirty = true;
 	}
 
-	function onBodyChange(nextMd: string) {
+	function onBodyChange(nextMd: string, meta?: { isRemote?: boolean }) {
+		bodyMd = nextMd;
+		if (!meta?.isRemote || collabSynced) {
+			dirty = true;
+		}
+	}
+
+	function onRawBodyInput(nextMd: string) {
 		bodyMd = nextMd;
 		dirty = true;
+		if (rawSyncTimer !== null) clearTimeout(rawSyncTimer);
+		rawSyncTimer = setTimeout(() => {
+			rawSyncTimer = null;
+			notionEditorRef?.applyExternalMarkdown(nextMd);
+		}, 220);
 	}
 
 	async function createNewPost() {
@@ -549,6 +740,9 @@
 		}
 		saving = true;
 		errorNotice = '';
+		const liveBodyMd =
+			editorMode === 'editor' && notionEditorRef ? notionEditorRef.getCurrentMarkdown() : bodyMd;
+		bodyMd = liveBodyMd;
 		try {
 			const res = await fetch(`/api/posts/${selectedPost.id}`, {
 				method: 'PATCH',
@@ -561,7 +755,7 @@
 					folder_id: folderId,
 					cover_image: coverImage || null,
 					cover_caption: coverCaption || null,
-					body_md: bodyMd,
+					body_md: liveBodyMd,
 					status: targetStatus ?? selectedPost.status
 				})
 			});
@@ -684,6 +878,7 @@
 		const out = await uploadImageFile(file);
 		if (!out) return;
 		coverImage = out.url;
+		syncCollabMeta('coverImage', out.url);
 		dirty = true;
 		statusNotice = `Titelbild gesetzt (${out.filename})`;
 	}
@@ -698,12 +893,12 @@
 	function insertRawMarkdownSnippet(snippet: string) {
 		const el = rawTextareaEl;
 		if (!el) {
-			onBodyChange(bodyMd + snippet);
+			onRawBodyInput(bodyMd + snippet);
 			return;
 		}
 		const start = el.selectionStart;
 		const end = el.selectionEnd;
-		onBodyChange(bodyMd.slice(0, start) + snippet + bodyMd.slice(end));
+		onRawBodyInput(bodyMd.slice(0, start) + snippet + bodyMd.slice(end));
 	}
 
 	const coverDrawingMeta = $derived(coverImage ? (drawingUploads[coverImage] ?? null) : null);
@@ -743,28 +938,30 @@
 			statusNotice = `${cropLabel} eingefügt (${snapshot.drawingName})`;
 		} else if (target.kind === 'cover-insert') {
 			coverImage = snapshot.url;
+			syncCollabMeta('coverImage', snapshot.url);
 			if (!coverCaption.trim()) {
 				coverCaption = snapshot.drawingName;
+				syncCollabMeta('coverCaption', snapshot.drawingName);
 			}
 			dirty = true;
 			statusNotice = snapshot.crop
 				? `Drawing-Ausschnitt als Titelbild gesetzt (${snapshot.drawingName})`
 				: `Drawing als Titelbild gesetzt (${snapshot.drawingName})`;
 		} else if (target.kind === 'editor-replace') {
-			const replacedInEditor =
-				editorMode === 'editor' && notionEditorRef
-					? notionEditorRef.replaceImageSrc(target.oldUrl, {
-							src: snapshot.url,
-							alt: snapshot.drawingName
-						})
-					: false;
+			const replacedInEditor = notionEditorRef
+				? notionEditorRef.replaceImageSrc(target.oldUrl, {
+						src: snapshot.url,
+						alt: snapshot.drawingName
+					})
+				: false;
 			if (!replacedInEditor && bodyMd.includes(target.oldUrl)) {
-				onBodyChange(bodyMd.split(target.oldUrl).join(snapshot.url));
+				onRawBodyInput(bodyMd.split(target.oldUrl).join(snapshot.url));
 			}
 			dirty = true;
 			statusNotice = `${cropLabel} aktualisiert (${snapshot.drawingName})`;
 		} else if (target.kind === 'cover-replace') {
 			coverImage = snapshot.url;
+			syncCollabMeta('coverImage', snapshot.url);
 			dirty = true;
 			statusNotice = snapshot.crop
 				? `Titelbild-Ausschnitt aktualisiert (${snapshot.drawingName})`
@@ -1740,6 +1937,41 @@
 					</div>
 
 					<div class="tb-right">
+						{#if otherCollabPeers.length > 0 || collabStatus === 'connected' || collabStatus === 'reconnecting'}
+							<div
+								class="collab-presence"
+								role="status"
+								aria-label={otherCollabPeers.length > 0
+									? `Live mit ${otherCollabPeers.map((p) => p.name).join(', ')}`
+									: collabStatus === 'reconnecting'
+										? 'Verbindung wird wiederhergestellt'
+										: 'Live-Synchronisation aktiv'}
+							>
+								{#if otherCollabPeers.length > 0}
+									{#each otherCollabPeers as peer (peer.clientId)}
+										<span
+											class="collab-peer-pill"
+											title="{peer.name} bearbeitet diesen Beitrag gerade live"
+										>
+											<span
+												class="collab-peer-dot"
+												style="background-color: {peer.color};"
+												aria-hidden="true"
+											></span>
+											<span class="collab-peer-name">{peer.name}</span>
+										</span>
+									{/each}
+								{:else if collabStatus === 'reconnecting'}
+									<span class="collab-state-pill collab-state-pill--warn">Verbindet …</span>
+								{:else}
+									<span class="collab-state-pill" title="Echtzeit-Synchronisation aktiv">
+										<span class="collab-live-dot" aria-hidden="true"></span>
+										Live
+									</span>
+								{/if}
+							</div>
+						{/if}
+
 						<button
 							type="button"
 							class="tb-btn"
@@ -1890,7 +2122,9 @@
 												value={folderId === null ? '' : String(folderId)}
 												onchange={(e) => {
 													const raw = e.currentTarget.value;
-													folderId = raw ? Number.parseInt(raw, 10) : null;
+													const next = raw ? Number.parseInt(raw, 10) : null;
+													folderId = next;
+													syncCollabMeta('folderId', next);
 													dirty = true;
 												}}
 											>
@@ -1910,7 +2144,9 @@
 												class="meta-chip-input"
 												value={topic}
 												oninput={(e) => {
-													topic = e.currentTarget.value;
+													const val = e.currentTarget.value;
+													topic = val;
+													syncCollabMeta('topic', val);
 													dirty = true;
 												}}
 												list="nyxta-topics"
@@ -1940,7 +2176,9 @@
 									rows="1"
 									value={excerpt}
 									oninput={(e) => {
-										excerpt = e.currentTarget.value;
+										const val = e.currentTarget.value;
+										excerpt = val;
+										syncCollabMeta('excerpt', val);
 										dirty = true;
 									}}
 									placeholder="Kurzbeschreibung für Startseite und RSS …"
@@ -1960,24 +2198,7 @@
 									</div>
 								{/if}
 
-								{#if editorMode === 'editor'}
-									<NotionEditor
-										bind:this={notionEditorRef}
-										value={bodyMd}
-										docKey={selectedPost.id}
-										{uploading}
-										drawEnabled={drawStatus.configured}
-										{drawingUploads}
-										refreshingUrl={refreshingDrawUrl}
-										onchange={onBodyChange}
-										onUploadImage={uploadImageFile}
-										onOpenDrawPicker={() => (drawPickerTarget = { kind: 'editor-insert' })}
-										onEditDrawing={(meta) => openDrawEmbedForExisting(meta, 'editor-replace')}
-										onCropDrawing={(meta) => openDrawCropForExisting(meta, 'editor-replace')}
-										onRefreshDrawing={(meta) => void refreshDrawingSnapshot(meta, 'editor-replace')}
-										onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
-									/>
-								{:else}
+								{#if editorMode === 'markdown'}
 									<div
 										class="raw-pane"
 										ondragover={(e) => e.preventDefault()}
@@ -2022,13 +2243,43 @@
 											bind:this={rawTextareaEl}
 											class="body-textarea"
 											value={bodyMd}
-											oninput={(e) => onBodyChange(e.currentTarget.value)}
+											oninput={(e) => onRawBodyInput(e.currentTarget.value)}
 											placeholder="Markdown schreiben oder Bilder hineinziehen …"
 											aria-label="Artikelinhalt in Markdown"
 										></textarea>
 									</div>
 								{/if}
-							{:else}
+							{/if}
+
+							<div class="editor-mode-wrap" hidden={editorMode !== 'editor'}>
+								{#key collabSession}
+									<NotionEditor
+										bind:this={notionEditorRef}
+										value={bodyMd}
+										docKey={selectedPost.id}
+										{uploading}
+										drawEnabled={drawStatus.configured}
+										{drawingUploads}
+										refreshingUrl={refreshingDrawUrl}
+										collabDoc={collabSession?.ydoc ?? null}
+										collabProvider={collabSession}
+										{collabUser}
+										collabReady={collabSession ? collabSynced : true}
+										onEditorReady={() => {
+											collabEditorReady = true;
+										}}
+										onchange={onBodyChange}
+										onUploadImage={uploadImageFile}
+										onOpenDrawPicker={() => (drawPickerTarget = { kind: 'editor-insert' })}
+										onEditDrawing={(meta) => openDrawEmbedForExisting(meta, 'editor-replace')}
+										onCropDrawing={(meta) => openDrawCropForExisting(meta, 'editor-replace')}
+										onRefreshDrawing={(meta) => void refreshDrawingSnapshot(meta, 'editor-replace')}
+										onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
+									/>
+								{/key}
+							</div>
+
+							{#if editorMode === 'preview'}
 								<div class="preview-view" aria-label="Live-Vorschau">
 									<div class="preview-meta">
 										<span class="tabular preview-issue">
@@ -2092,27 +2343,34 @@
 							onSlugChange={(v) => {
 								slug = v;
 								slugTouched = true;
+								syncCollabMeta('slug', v);
 								dirty = true;
 							}}
 							onFolderChange={(id) => {
 								folderId = id;
+								syncCollabMeta('folderId', id);
 								dirty = true;
 							}}
 							onTopicChange={(v) => {
 								topic = v;
+								syncCollabMeta('topic', v);
 								dirty = true;
 							}}
 							onCoverImageChange={(v) => {
 								coverImage = v;
+								syncCollabMeta('coverImage', v);
 								dirty = true;
 							}}
 							onCoverCaptionChange={(v) => {
 								coverCaption = v;
+								syncCollabMeta('coverCaption', v);
 								dirty = true;
 							}}
 							onClearCover={() => {
 								coverImage = '';
 								coverCaption = '';
+								syncCollabMeta('coverImage', '');
+								syncCollabMeta('coverCaption', '');
 								dirty = true;
 							}}
 							onUploadCoverFile={(f) => void uploadCoverImage(f)}
@@ -3692,6 +3950,60 @@
 		.title-input {
 			font-size: 26px;
 		}
+	}
+
+	.collab-presence {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.collab-peer-pill,
+	.collab-state-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		padding: 0 8px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+	}
+
+	.collab-peer-pill {
+		border-color: var(--line-control);
+		background-color: var(--bg-page);
+		color: var(--ink-primary);
+	}
+
+	.collab-peer-dot,
+	.collab-live-dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 999px;
+		flex: none;
+	}
+
+	.collab-live-dot {
+		background-color: var(--status-live);
+	}
+
+	.collab-state-pill--warn {
+		color: var(--status-draft);
+	}
+
+	.collab-peer-name {
+		max-width: 110px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.editor-mode-wrap[hidden] {
+		display: none;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

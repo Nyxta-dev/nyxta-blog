@@ -1,0 +1,368 @@
+import * as Y from 'yjs';
+import type { Post } from './db';
+
+export interface CollabPeerSummary {
+	clientId: number;
+	name: string;
+	handle: string;
+	color: string;
+}
+
+export interface CollabSeedPost {
+	title: string;
+	slug: string;
+	excerpt: string;
+	topic: string;
+	folder_id: number | null;
+	cover_image: string | null;
+	cover_caption: string | null;
+	body_md: string;
+}
+
+interface ConnectedPeer {
+	clientId: number;
+	sessionId: string;
+	name: string;
+	handle: string;
+	color: string;
+	send: (event: string, data: unknown) => void;
+}
+
+interface CollabRoom {
+	postId: number;
+	ydoc: Y.Doc;
+	seeded: boolean;
+	seederClientId: number | null;
+	seedPost: CollabSeedPost;
+	peers: Map<number, ConnectedPeer>;
+	awarenessByClient: Map<number, string>;
+	emptySince: number | null;
+	lastActivity: number;
+}
+
+const PEER_COLORS = [
+	'#0040C1', // Swiss ultramarine
+	'#157347', // Forest green
+	'#B45309', // Amber ink
+	'#7C3AED', // Deep violet
+	'#BE123C', // Crimson
+	'#0F766E' // Teal
+];
+
+const EMPTY_ROOM_TTL_MS = 15 * 60 * 1000;
+const MAX_UPDATE_BYTES = 512 * 1024;
+const MAX_AWARENESS_BYTES = 16 * 1024;
+
+export function colorForHandle(handle: string): string {
+	const clean = handle.trim().toLowerCase() || 'editor';
+	let hash = 0;
+	for (let i = 0; i < clean.length; i++) {
+		hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+	}
+	return PEER_COLORS[hash % PEER_COLORS.length];
+}
+
+export function isValidClientId(value: unknown): value is number {
+	return (
+		typeof value === 'number' &&
+		Number.isInteger(value) &&
+		value >= 0 &&
+		value <= 0xffffffff
+	);
+}
+
+function decodeBase64Bytes(raw: unknown, maxBytes: number): Uint8Array | null {
+	if (typeof raw !== 'string' || raw.length === 0) return null;
+	// Base64 expands 3 bytes into 4 chars
+	if (raw.length > Math.ceil((maxBytes * 4) / 3) + 8) return null;
+	if (!/^[A-Za-z0-9+/=_-]+$/.test(raw)) return null;
+	try {
+		const buf = Buffer.from(raw, 'base64');
+		if (buf.length === 0 || buf.length > maxBytes) return null;
+		return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+	} catch {
+		return null;
+	}
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+	return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+}
+
+function toSeedPost(post: Post): CollabSeedPost {
+	return {
+		title: post.title,
+		slug: post.slug,
+		excerpt: post.excerpt,
+		topic: post.topic,
+		folder_id: post.folder_id,
+		cover_image: post.cover_image,
+		cover_caption: post.cover_caption,
+		body_md: post.body_md
+	};
+}
+
+class CollabHub {
+	private rooms = new Map<number, CollabRoom>();
+
+	private pruneExpiredRooms() {
+		const now = Date.now();
+		for (const [postId, room] of this.rooms) {
+			if (
+				room.peers.size === 0 &&
+				room.emptySince !== null &&
+				now - room.emptySince > EMPTY_ROOM_TTL_MS
+			) {
+				room.ydoc.destroy();
+				this.rooms.delete(postId);
+			}
+		}
+	}
+
+	private getOrCreateRoom(post: Post): CollabRoom {
+		this.pruneExpiredRooms();
+		const existing = this.rooms.get(post.id);
+		if (existing) {
+			existing.emptySince = null;
+			existing.lastActivity = Date.now();
+			return existing;
+		}
+		const room: CollabRoom = {
+			postId: post.id,
+			ydoc: new Y.Doc(),
+			seeded: false,
+			seederClientId: null,
+			seedPost: toSeedPost(post),
+			peers: new Map(),
+			awarenessByClient: new Map(),
+			emptySince: null,
+			lastActivity: Date.now()
+		};
+		this.rooms.set(post.id, room);
+		return room;
+	}
+
+	private peerSummaries(room: CollabRoom): CollabPeerSummary[] {
+		return Array.from(room.peers.values()).map((p) => ({
+			clientId: p.clientId,
+			name: p.name,
+			handle: p.handle,
+			color: p.color
+		}));
+	}
+
+	private broadcast(
+		room: CollabRoom,
+		event: string,
+		data: unknown,
+		excludeClientId?: number
+	) {
+		for (const peer of room.peers.values()) {
+			if (excludeClientId !== undefined && peer.clientId === excludeClientId) continue;
+			try {
+				peer.send(event, data);
+			} catch {
+				// Stale stream; disconnect handler will clean up
+			}
+		}
+	}
+
+	join(
+		post: Post,
+		peerInput: {
+			clientId: number;
+			sessionId: string;
+			name: string;
+			handle: string;
+			send: (event: string, data: unknown) => void;
+		}
+	): () => void {
+		const room = this.getOrCreateRoom(post);
+		const color = colorForHandle(peerInput.handle);
+		const peer: ConnectedPeer = {
+			clientId: peerInput.clientId,
+			sessionId: peerInput.sessionId,
+			name: peerInput.name,
+			handle: peerInput.handle,
+			color,
+			send: peerInput.send
+		};
+
+		room.peers.set(peer.clientId, peer);
+		room.emptySince = null;
+		room.lastActivity = Date.now();
+
+		// Send peer list to everyone (including self)
+		const peersList = this.peerSummaries(room);
+		this.broadcast(room, 'peers', { peers: peersList });
+
+		// Send initial state or elect seeder
+		if (room.seeded) {
+			const update = encodeBase64(Y.encodeStateAsUpdate(room.ydoc));
+			peer.send('sync', { update });
+			for (const [fromId, aw] of room.awarenessByClient) {
+				if (fromId !== peer.clientId) {
+					peer.send('awareness', { from: fromId, update: aw });
+				}
+			}
+		} else if (room.seederClientId === null) {
+			room.seederClientId = peer.clientId;
+			peer.send('init', { role: 'seed', post: room.seedPost });
+		} else {
+			peer.send('init', { role: 'wait' });
+		}
+
+		let left = false;
+		return () => {
+			if (left) return;
+			left = true;
+			const current = this.rooms.get(post.id);
+			if (!current) return;
+			const registered = current.peers.get(peer.clientId);
+			if (registered !== peer) return;
+
+			current.peers.delete(peer.clientId);
+			current.awarenessByClient.delete(peer.clientId);
+			current.lastActivity = Date.now();
+
+			this.broadcast(current, 'peer-left', { clientId: peer.clientId });
+			this.broadcast(current, 'peers', { peers: this.peerSummaries(current) });
+
+			// If the seeder left before finishing seed, elect the next peer
+			if (!current.seeded && current.seederClientId === peer.clientId) {
+				current.seederClientId = null;
+				const nextPeer = current.peers.values().next().value;
+				if (nextPeer) {
+					current.seederClientId = nextPeer.clientId;
+					try {
+						nextPeer.send('init', { role: 'seed', post: current.seedPost });
+					} catch {}
+				}
+			}
+
+			if (current.peers.size === 0) {
+				if (!current.seeded) {
+					current.ydoc.destroy();
+					this.rooms.delete(post.id);
+				} else {
+					current.emptySince = Date.now();
+				}
+			}
+		};
+	}
+
+	applyClientMessage(
+		postId: number,
+		sessionId: string,
+		payload: {
+			kind: 'seed' | 'update' | 'awareness';
+			clientId: number;
+			update: string;
+		}
+	): { ok: true } | { ok: false; status: number; message: string } {
+		const room = this.rooms.get(postId);
+		if (!room) {
+			return { ok: false, status: 404, message: 'Kollaborations-Sitzung nicht gefunden.' };
+		}
+		const peer = room.peers.get(payload.clientId);
+		if (!peer || peer.sessionId !== sessionId) {
+			return { ok: false, status: 403, message: 'Ungültige Client-Sitzung.' };
+		}
+
+		room.lastActivity = Date.now();
+
+		if (payload.kind === 'awareness') {
+			const bytes = decodeBase64Bytes(payload.update, MAX_AWARENESS_BYTES);
+			if (!bytes) {
+				return { ok: false, status: 400, message: 'Ungültige Awareness-Daten.' };
+			}
+			room.awarenessByClient.set(payload.clientId, payload.update);
+			this.broadcast(
+				room,
+				'awareness',
+				{ from: payload.clientId, update: payload.update },
+				payload.clientId
+			);
+			return { ok: true };
+		}
+
+		const bytes = decodeBase64Bytes(payload.update, MAX_UPDATE_BYTES);
+		if (!bytes) {
+			return { ok: false, status: 400, message: 'Ungültiges Dokument-Update.' };
+		}
+
+		if (payload.kind === 'seed') {
+			if (room.seeded) {
+				// Already seeded; send authoritative state back to this client
+				peer.send('sync', { update: encodeBase64(Y.encodeStateAsUpdate(room.ydoc)) });
+				return { ok: true };
+			}
+			if (room.seederClientId !== payload.clientId) {
+				return { ok: false, status: 409, message: 'Anderer Client initialisiert das Dokument.' };
+			}
+			try {
+				Y.applyUpdate(room.ydoc, bytes, 'client-seed');
+			} catch {
+				return { ok: false, status: 400, message: 'Fehlerhaftes Yjs-Update.' };
+			}
+			room.seeded = true;
+			room.seederClientId = null;
+
+			const fullState = encodeBase64(Y.encodeStateAsUpdate(room.ydoc));
+			this.broadcast(room, 'sync', { update: fullState }, payload.clientId);
+			return { ok: true };
+		}
+
+		// kind === 'update'
+		if (!room.seeded) {
+			return { ok: false, status: 409, message: 'Dokument wird noch initialisiert.' };
+		}
+		try {
+			Y.applyUpdate(room.ydoc, bytes, 'client-update');
+		} catch {
+			return { ok: false, status: 400, message: 'Fehlerhaftes Yjs-Update.' };
+		}
+		this.broadcast(
+			room,
+			'update',
+			{ from: payload.clientId, update: payload.update },
+			payload.clientId
+		);
+		return { ok: true };
+	}
+
+	notifySaved(post: Post, savedBy: string) {
+		const room = this.rooms.get(post.id);
+		if (!room) return;
+		room.seedPost = toSeedPost(post);
+		if (room.peers.size === 0) {
+			room.ydoc.destroy();
+			this.rooms.delete(post.id);
+			return;
+		}
+		this.broadcast(room, 'saved', { post, savedBy });
+	}
+
+	resetRoom(postId: number, reason: 'deleted' | 'external_update') {
+		const room = this.rooms.get(postId);
+		if (!room) return;
+		this.broadcast(room, 'reset', { reason });
+		room.ydoc.destroy();
+		this.rooms.delete(postId);
+	}
+
+	getRoomPeerCount(postId: number): number {
+		return this.rooms.get(postId)?.peers.size ?? 0;
+	}
+
+	/** Test helper to clear all rooms between tests. */
+	clearAll() {
+		for (const room of this.rooms.values()) {
+			room.ydoc.destroy();
+		}
+		this.rooms.clear();
+	}
+}
+
+const globalForCollab = globalThis as unknown as { __nyxtaCollabHub?: CollabHub };
+export const collabHub = (globalForCollab.__nyxtaCollabHub ??= new CollabHub());

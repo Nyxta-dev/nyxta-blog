@@ -7,6 +7,10 @@
 	import Image from '@tiptap/extension-image';
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
+	import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
+	import CollaborationCaret from '@tiptap/extension-collaboration-caret';
+	import type * as Y from 'yjs';
+	import type { Awareness } from 'y-protocols/awareness';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
 
@@ -44,6 +48,11 @@
 		drawEnabled = false,
 		drawingUploads = {},
 		refreshingUrl = null,
+		collabDoc = null,
+		collabProvider = null,
+		collabUser = null,
+		collabReady = true,
+		onEditorReady,
 		onchange,
 		onUploadImage,
 		onOpenDrawPicker,
@@ -58,7 +67,12 @@
 		drawEnabled?: boolean;
 		drawingUploads?: Record<string, DrawUploadMetaClient>;
 		refreshingUrl?: string | null;
-		onchange: (markdown: string) => void;
+		collabDoc?: Y.Doc | null;
+		collabProvider?: { awareness: Awareness } | null;
+		collabUser?: { name: string; color: string } | null;
+		collabReady?: boolean;
+		onEditorReady?: () => void;
+		onchange: (markdown: string, meta?: { isRemote?: boolean }) => void;
 		onUploadImage: (file: File) => Promise<{ url: string; filename: string } | null>;
 		onOpenDrawPicker?: () => void;
 		onEditDrawing?: (meta: DrawUploadMetaClient) => void;
@@ -430,6 +444,28 @@
 		syncActiveState(editor);
 	}
 
+	export function seedMarkdown(markdown: string) {
+		if (!editor) return;
+		const next = markdown || '';
+		editor.commands.setContent(next, { contentType: 'markdown', emitUpdate: false });
+		lastEmittedMd = cleanEditorMarkdown(editor.getMarkdown());
+		syncActiveState(editor);
+	}
+
+	export function applyExternalMarkdown(markdown: string) {
+		if (!editor) return;
+		const next = markdown || '';
+		if (next === lastEmittedMd) return;
+		lastEmittedMd = next;
+		editor.commands.setContent(next, { contentType: 'markdown', emitUpdate: false });
+		syncActiveState(editor);
+	}
+
+	export function getCurrentMarkdown(): string {
+		if (!editor) return lastEmittedMd;
+		return cleanEditorMarkdown(editor.getMarkdown());
+	}
+
 	export function insertImage(attrs: { src: string; alt?: string; title?: string }) {
 		if (!editor) return;
 		const pos = savedInsertPos;
@@ -494,38 +530,54 @@
 		lastEmittedMd = value || '';
 		loadedDocKey = docKey;
 
+		const useCollab = Boolean(collabDoc && collabProvider && collabUser);
+		const extensions = [
+			StarterKit.configure({
+				undoRedo: useCollab ? false : undefined,
+				heading: { levels: [2, 3, 4] },
+				codeBlock: { enableTabIndentation: true, tabSize: 2 },
+				link: {
+					openOnClick: false,
+					autolink: true,
+					HTMLAttributes: {
+						rel: 'noopener noreferrer'
+					}
+				}
+			}),
+			Markdown.configure({
+				markedOptions: { gfm: true }
+			}),
+			Placeholder.configure({
+				placeholder:
+					'Schreibe los oder tippe „/“ für Blöcke (Überschrift, Code, Tabelle, Drawing) …'
+			}),
+			Image.configure({
+				allowBase64: false
+			}),
+			TableKit.configure({
+				table: { resizable: false }
+			}),
+			TaskList,
+			TaskItem.configure({ nested: true }),
+			...(useCollab && collabDoc && collabProvider && collabUser
+				? [
+						Collaboration.configure({
+							document: collabDoc,
+							field: 'default'
+						}),
+						CollaborationCaret.configure({
+							provider: collabProvider,
+							user: collabUser
+						})
+					]
+				: [])
+		];
+
 		const ed = new Editor({
 			element: mountEl,
-			extensions: [
-				StarterKit.configure({
-					heading: { levels: [2, 3, 4] },
-					codeBlock: { enableTabIndentation: true, tabSize: 2 },
-					link: {
-						openOnClick: false,
-						autolink: true,
-						HTMLAttributes: {
-							rel: 'noopener noreferrer'
-						}
-					}
-				}),
-				Markdown.configure({
-					markedOptions: { gfm: true }
-				}),
-				Placeholder.configure({
-					placeholder:
-						'Schreibe los oder tippe „/“ für Blöcke (Überschrift, Code, Tabelle, Drawing) …'
-				}),
-				Image.configure({
-					allowBase64: false
-				}),
-				TableKit.configure({
-					table: { resizable: false }
-				}),
-				TaskList,
-				TaskItem.configure({ nested: true })
-			],
-			content: value || '',
-			contentType: 'markdown',
+			editable: useCollab ? collabReady : true,
+			extensions,
+			...(useCollab ? {} : { content: value || '', contentType: 'markdown' as const }),
 			editorProps: {
 				attributes: {
 					class: 'notion-prose prose',
@@ -588,10 +640,13 @@
 					return false;
 				}
 			},
-			onUpdate: ({ editor: current }) => {
+			onUpdate: ({ editor: current, transaction }) => {
 				const md = cleanEditorMarkdown(current.getMarkdown());
-				lastEmittedMd = md;
-				onchange(md);
+				const isRemote = Boolean(collabDoc && isChangeOrigin(transaction));
+				if (md !== lastEmittedMd) {
+					lastEmittedMd = md;
+					onchange(md, { isRemote });
+				}
 				syncActiveState(current);
 				updateSlashMenu(current);
 				updateBubbleMenu(current);
@@ -610,13 +665,31 @@
 
 		editor = ed;
 		syncActiveState(ed);
+		onEditorReady?.();
+	});
+
+	$effect(() => {
+		const ed = editor;
+		const ready = collabReady;
+		if (!ed || !collabDoc) return;
+		if (ed.isEditable !== ready) {
+			ed.setEditable(ready, false);
+		}
+		if (ready) {
+			const md = cleanEditorMarkdown(ed.getMarkdown());
+			if (md !== lastEmittedMd) {
+				lastEmittedMd = md;
+				onchange(md, { isRemote: true });
+			}
+			syncActiveState(ed);
+		}
 	});
 
 	$effect(() => {
 		const ed = editor;
 		const nextKey = docKey;
 		const nextVal = value || '';
-		if (!ed) return;
+		if (!ed || collabDoc) return;
 
 		if (nextKey !== loadedDocKey || nextVal !== lastEmittedMd) {
 			loadedDocKey = nextKey;
@@ -1947,6 +2020,33 @@
 	.link-input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+
+	.editor-mount :global(.collaboration-carets__caret) {
+		position: relative;
+		margin-left: -1px;
+		margin-right: -1px;
+		border-left: 2px solid;
+		word-break: normal;
+		pointer-events: none;
+	}
+
+	.editor-mount :global(.collaboration-carets__label) {
+		position: absolute;
+		top: -1.4em;
+		left: -2px;
+		padding: 2px 5px;
+		border-radius: 3px 3px 3px 0;
+		font-family: var(--font-sans);
+		font-size: 11px;
+		font-style: normal;
+		font-weight: 600;
+		line-height: 1;
+		color: #ffffff;
+		white-space: nowrap;
+		user-select: none;
+		pointer-events: none;
+		z-index: 5;
 	}
 
 	@media (max-width: 760px) {

@@ -1,6 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { listAllPosts, listFolders } from '#lib/server/db';
+import { collabHub } from '#lib/server/collab';
 import {
 	getGitSyncStatus,
 	pullAllPostsFromGit,
@@ -34,6 +35,11 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 			defaultAuthorHandle: locals.session.author_handle
 		});
 		const [posts, folders] = await Promise.all([listAllPosts(), listFolders()]);
+		if (result.updatedCount > 0 || result.deletedCount > 0) {
+			for (const p of posts) {
+				collabHub.resetRoom(p.id, 'external_update');
+			}
+		}
 		return json({ direction: 'pull', ...result, posts, folders });
 	}
 

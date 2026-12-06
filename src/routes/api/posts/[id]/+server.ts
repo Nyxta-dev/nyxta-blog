@@ -1,6 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { deletePost, getPostById, listFolders, updatePost } from '#lib/server/db';
+import { collabHub } from '#lib/server/collab';
 import { sanitizeCoverImageUrl } from '#lib/server/security';
 import {
 	buildGitPostPath,
@@ -64,6 +65,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 		previousPath,
 		actor: locals.session.author_handle
 	});
+	collabHub.notifySaved(updated, locals.session.author_name);
 
 	return json({ post: updated, gitSync, gitSyncStatus: getGitSyncStatus() });
 };
@@ -76,6 +78,7 @@ export const DELETE: RequestHandler = async ({ locals, params }) => {
 
 	const ok = await deletePost(id);
 	if (!ok) error(404, 'Beitrag nicht gefunden');
+	collabHub.resetRoom(id, 'deleted');
 
 	const gitSync = await deletePostFromGit(before, folders, {
 		actor: locals.session.author_handle
