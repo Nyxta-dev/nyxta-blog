@@ -1,0 +1,933 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import type { PostComment } from '#lib/server/db';
+	import { collabColorForHandle } from '#lib/collabClient';
+
+	let {
+		comments,
+		activeCommentId = null,
+		pendingQuote = '',
+		submitting = false,
+		composerFocusNonce = 0,
+		onClose,
+		onClearQuote,
+		onCreateComment,
+		onReplyComment,
+		onToggleResolve,
+		onDeleteComment,
+		onJumpToQuote
+	}: {
+		comments: PostComment[];
+		activeCommentId?: string | null;
+		pendingQuote?: string;
+		submitting?: boolean;
+		composerFocusNonce?: number;
+		onClose: () => void;
+		onClearQuote: () => void;
+		onCreateComment: (quote: string, body: string) => Promise<boolean>;
+		onReplyComment: (commentId: string, body: string) => Promise<boolean>;
+		onToggleResolve: (commentId: string, resolved: boolean) => Promise<void>;
+		onDeleteComment: (commentId: string) => Promise<void>;
+		onJumpToQuote: (commentId: string) => void;
+	} = $props();
+
+	let filter = $state<'open' | 'resolved'>('open');
+	let draft = $state('');
+	let composerEl: HTMLTextAreaElement | undefined = $state();
+	let listEl: HTMLDivElement | undefined = $state();
+
+	let replyOpenFor = $state<string | null>(null);
+	let replyDraft = $state('');
+	let replyBusy = $state(false);
+	let confirmDeleteFor = $state<string | null>(null);
+
+	const openComments = $derived(comments.filter((c) => !c.resolved));
+	const resolvedComments = $derived(comments.filter((c) => c.resolved));
+	const visibleComments = $derived(filter === 'open' ? openComments : resolvedComments);
+
+	function formatTime(iso: string): string {
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return '';
+		const now = new Date();
+		const sameDay =
+			d.getFullYear() === now.getFullYear() &&
+			d.getMonth() === now.getMonth() &&
+			d.getDate() === now.getDate();
+		const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+		if (sameDay) return `Heute, ${time}`;
+		return `${d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}, ${time}`;
+	}
+
+	async function handleCreateSubmit() {
+		const clean = draft.trim();
+		if (!clean || submitting) return;
+		const ok = await onCreateComment(pendingQuote, clean);
+		if (ok) {
+			draft = '';
+			filter = 'open';
+		}
+	}
+
+	async function handleReplySubmit(commentId: string) {
+		const clean = replyDraft.trim();
+		if (!clean || replyBusy) return;
+		replyBusy = true;
+		try {
+			const ok = await onReplyComment(commentId, clean);
+			if (ok) {
+				replyDraft = '';
+				replyOpenFor = null;
+			}
+		} finally {
+			replyBusy = false;
+		}
+	}
+
+	function openReply(commentId: string) {
+		if (replyOpenFor === commentId) {
+			replyOpenFor = null;
+			replyDraft = '';
+		} else {
+			replyOpenFor = commentId;
+			replyDraft = '';
+			confirmDeleteFor = null;
+		}
+	}
+
+	$effect(() => {
+		const nonce = composerFocusNonce;
+		const quote = pendingQuote;
+		if (nonce > 0 || quote) {
+			void tick().then(() => composerEl?.focus());
+		}
+	});
+
+	$effect(() => {
+		const targetId = activeCommentId;
+		if (!targetId) return;
+		const found = comments.find((c) => c.id === targetId);
+		if (found) {
+			filter = found.resolved ? 'resolved' : 'open';
+		}
+		void tick().then(() => {
+			if (!listEl) return;
+			const escaped =
+				typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+					? CSS.escape(targetId)
+					: targetId.replace(/[^a-zA-Z0-9_-]/g, '');
+			const card = listEl.querySelector<HTMLElement>(`[data-comment-card-id="${escaped}"]`);
+			card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+		});
+	});
+</script>
+
+<aside class="comments-panel" aria-label="Redaktionskommentare">
+	<header class="cm-head">
+		<div class="cm-head-left">
+			<h2 class="cm-title">Kommentare</h2>
+			<span class="cm-internal-pill" title="Nur intern im CMS sichtbar">Intern</span>
+		</div>
+		<button
+			type="button"
+			class="cm-close"
+			aria-label="Kommentare schließen"
+			onclick={onClose}
+		>
+			<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+				<path
+					d="M4 4l8 8M12 4l-8 8"
+					stroke="currentColor"
+					stroke-width="1.6"
+					stroke-linecap="round"
+				/>
+			</svg>
+		</button>
+	</header>
+
+	<div class="cm-tabs" role="tablist" aria-label="Kommentarfilter">
+		<button
+			type="button"
+			role="tab"
+			aria-selected={filter === 'open'}
+			class="cm-tab"
+			class:cm-tab--active={filter === 'open'}
+			onclick={() => (filter = 'open')}
+		>
+			<span>Offen</span>
+			<span class="cm-tab-count">{openComments.length}</span>
+		</button>
+		<button
+			type="button"
+			role="tab"
+			aria-selected={filter === 'resolved'}
+			class="cm-tab"
+			class:cm-tab--active={filter === 'resolved'}
+			onclick={() => (filter = 'resolved')}
+		>
+			<span>Erledigt</span>
+			<span class="cm-tab-count">{resolvedComments.length}</span>
+		</button>
+	</div>
+
+	<form
+		class="cm-composer"
+		onsubmit={(e) => {
+			e.preventDefault();
+			void handleCreateSubmit();
+		}}
+	>
+		{#if pendingQuote}
+			<div class="cm-quote-preview">
+				<span class="cm-quote-preview-text" title={pendingQuote}>„{pendingQuote}“</span>
+				<button
+					type="button"
+					class="cm-quote-clear"
+					aria-label="Markierte Textstelle entfernen"
+					onclick={onClearQuote}
+				>
+					×
+				</button>
+			</div>
+		{/if}
+		<label for="cm-new-body" class="sr-only">Neuer Kommentar</label>
+		<textarea
+			id="cm-new-body"
+			bind:this={composerEl}
+			class="cm-textarea"
+			rows="3"
+			bind:value={draft}
+			placeholder={pendingQuote
+				? 'Anmerkung zur markierten Stelle …'
+				: 'Kommentar für die Redaktion …'}
+			onkeydown={(e) => {
+				if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+					e.preventDefault();
+					void handleCreateSubmit();
+				}
+			}}
+		></textarea>
+		<div class="cm-composer-foot">
+			<span class="cm-shortcut">Strg+Enter</span>
+			<button
+				type="submit"
+				class="cm-submit-btn"
+				disabled={!draft.trim() || submitting}
+			>
+				{submitting ? 'Sendet …' : 'Kommentieren'}
+			</button>
+		</div>
+	</form>
+
+	<div class="cm-scroll" bind:this={listEl}>
+		{#if visibleComments.length === 0}
+			<div class="cm-empty">
+				{#if filter === 'open'}
+					<p class="cm-empty-title">Keine offenen Kommentare</p>
+					<p class="cm-empty-hint">
+						Markiere eine Textstelle im Editor und klicke auf „Kommentar“ (oder Strg+Alt+M), um
+						direkt im Text Feedback zu hinterlassen.
+					</p>
+				{:else}
+					<p class="cm-empty-title">Noch keine erledigten Kommentare</p>
+				{/if}
+			</div>
+		{:else}
+			<div class="cm-list">
+				{#each visibleComments as comment (comment.id)}
+					<article
+						class="cm-card"
+						class:cm-card--active={comment.id === activeCommentId}
+						class:cm-card--resolved={comment.resolved}
+						data-comment-card-id={comment.id}
+					>
+						<div class="cm-card-head">
+							<div class="cm-author">
+								<span
+									class="cm-author-dot"
+									style="background-color: {collabColorForHandle(comment.author_handle)};"
+									aria-hidden="true"
+								></span>
+								<span class="cm-author-name">{comment.author_name}</span>
+								<span class="cm-time">{formatTime(comment.created_at)}</span>
+							</div>
+							<div class="cm-card-icons">
+								<button
+									type="button"
+									class="cm-icon-btn"
+									class:cm-icon-btn--done={comment.resolved}
+									title={comment.resolved ? 'Wieder öffnen' : 'Als erledigt markieren'}
+									aria-label={comment.resolved ? 'Wieder öffnen' : 'Als erledigt markieren'}
+									onclick={() => void onToggleResolve(comment.id, !comment.resolved)}
+								>
+									<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+										<path
+											d="M3.5 8.5l3 3 6-6.5"
+											stroke="currentColor"
+											stroke-width="1.6"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+										/>
+									</svg>
+								</button>
+								{#if confirmDeleteFor === comment.id}
+									<button
+										type="button"
+										class="cm-del-confirm"
+										onclick={() => {
+											confirmDeleteFor = null;
+											void onDeleteComment(comment.id);
+										}}
+									>
+										Löschen
+									</button>
+									<button
+										type="button"
+										class="cm-del-cancel"
+										onclick={() => (confirmDeleteFor = null)}
+									>
+										Nein
+									</button>
+								{:else}
+									<button
+										type="button"
+										class="cm-icon-btn cm-icon-btn--danger"
+										title="Kommentar löschen"
+										aria-label="Kommentar löschen"
+										onclick={() => (confirmDeleteFor = comment.id)}
+									>
+										<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path
+												d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+												stroke="currentColor"
+												stroke-width="1.5"
+												stroke-linecap="round"
+											/>
+										</svg>
+									</button>
+								{/if}
+							</div>
+						</div>
+
+						{#if comment.quote}
+							<button
+								type="button"
+								class="cm-quote-btn"
+								onclick={() => onJumpToQuote(comment.id)}
+								title="Zur Textstelle im Editor springen"
+							>
+								<span class="cm-quote-text">„{comment.quote}“</span>
+							</button>
+						{/if}
+
+						<p class="cm-body">{comment.body}</p>
+
+						{#if comment.resolved && comment.resolved_by}
+							<p class="cm-resolved-meta">Erledigt von {comment.resolved_by}</p>
+						{/if}
+
+						{#if comment.replies.length > 0}
+							<div class="cm-replies">
+								{#each comment.replies as reply (reply.id)}
+									<div class="cm-reply">
+										<div class="cm-reply-head">
+											<span
+												class="cm-author-dot cm-author-dot--sm"
+												style="background-color: {collabColorForHandle(reply.author_handle)};"
+												aria-hidden="true"
+											></span>
+											<span class="cm-author-name">{reply.author_name}</span>
+											<span class="cm-time">{formatTime(reply.created_at)}</span>
+										</div>
+										<p class="cm-reply-body">{reply.body}</p>
+									</div>
+								{/each}
+							</div>
+						{/if}
+
+						{#if replyOpenFor === comment.id}
+							<form
+								class="cm-reply-form"
+								onsubmit={(e) => {
+									e.preventDefault();
+									void handleReplySubmit(comment.id);
+								}}
+							>
+								<label for="cm-reply-{comment.id}" class="sr-only">Antwort schreiben</label>
+								<input
+									id="cm-reply-{comment.id}"
+									type="text"
+									class="cm-reply-input"
+									bind:value={replyDraft}
+									placeholder="Antworten …"
+									disabled={replyBusy}
+									onkeydown={(e) => {
+										if (e.key === 'Escape') {
+											e.preventDefault();
+											replyOpenFor = null;
+											replyDraft = '';
+										}
+									}}
+								/>
+								<button
+									type="submit"
+									class="cm-reply-send"
+									disabled={!replyDraft.trim() || replyBusy}
+								>
+									Senden
+								</button>
+							</form>
+						{:else}
+							<div class="cm-card-foot">
+								<button
+									type="button"
+									class="cm-action-link"
+									onclick={() => openReply(comment.id)}
+								>
+									Antworten
+								</button>
+							</div>
+						{/if}
+					</article>
+				{/each}
+			</div>
+		{/if}
+	</div>
+</aside>
+
+<style>
+	.comments-panel {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		width: 320px;
+		background-color: var(--bg-subtle);
+		border-left: 1px solid var(--line-hairline);
+	}
+
+	.cm-head {
+		flex: none;
+		height: 48px;
+		padding: 0 16px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.cm-head-left {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.cm-title {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-primary);
+	}
+
+	.cm-internal-pill {
+		font-size: 10.5px;
+		font-weight: 500;
+		color: var(--ink-muted);
+		padding: 1px 6px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+	}
+
+	.cm-close {
+		width: 28px;
+		height: 28px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid transparent;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--ink-muted);
+		cursor: pointer;
+		transition:
+			background-color 140ms var(--ease),
+			color 140ms var(--ease);
+	}
+
+	.cm-close:hover {
+		background-color: var(--bg-raised);
+		color: var(--ink-primary);
+	}
+
+	.cm-tabs {
+		flex: none;
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 4px;
+		padding: 8px 12px;
+		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.cm-tab {
+		height: 28px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-muted);
+		cursor: pointer;
+		transition:
+			background-color 140ms var(--ease),
+			color 140ms var(--ease),
+			border-color 140ms var(--ease);
+	}
+
+	.cm-tab:hover {
+		color: var(--ink-primary);
+	}
+
+	.cm-tab--active {
+		background-color: var(--bg-page);
+		border-color: var(--line-control);
+		color: var(--ink-primary);
+		font-weight: 600;
+	}
+
+	.cm-tab-count {
+		font-variant-numeric: tabular-nums;
+		font-size: 11px;
+		color: var(--ink-muted);
+	}
+
+	.cm-composer {
+		flex: none;
+		padding: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		border-bottom: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+	}
+
+	.cm-quote-preview {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 6px;
+		padding: 6px 8px;
+		border-left: 2px solid var(--accent);
+		border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+		background-color: var(--accent-soft);
+	}
+
+	.cm-quote-preview-text {
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--ink-primary);
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.cm-quote-clear {
+		flex: none;
+		width: 18px;
+		height: 18px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--ink-muted);
+		font-size: 14px;
+		line-height: 1;
+		cursor: pointer;
+	}
+
+	.cm-quote-clear:hover {
+		color: var(--ink-primary);
+		background-color: var(--bg-subtle);
+	}
+
+	.cm-textarea {
+		width: 100%;
+		padding: 8px 10px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-sans);
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: var(--ink-primary);
+		resize: vertical;
+		min-height: 64px;
+		max-height: 160px;
+	}
+
+	.cm-textarea::placeholder {
+		color: var(--ink-muted);
+	}
+
+	.cm-textarea:focus {
+		outline: none;
+		border-color: var(--accent);
+		background-color: var(--bg-page);
+	}
+
+	.cm-composer-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	.cm-shortcut {
+		font-family: var(--font-mono);
+		font-size: 10.5px;
+		color: var(--ink-muted);
+	}
+
+	.cm-submit-btn {
+		height: 28px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background-color: var(--accent);
+		color: var(--on-accent);
+		font-size: 12px;
+		font-weight: 500;
+		cursor: pointer;
+		transition: opacity 140ms var(--ease);
+	}
+
+	.cm-submit-btn:hover:not(:disabled) {
+		opacity: 0.92;
+	}
+
+	.cm-submit-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.cm-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--line-hairline) transparent;
+	}
+
+	.cm-empty {
+		padding: 28px 18px;
+		text-align: left;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.cm-empty-title {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	.cm-empty-hint {
+		font-size: 12px;
+		line-height: 1.5;
+		color: var(--ink-muted);
+	}
+
+	.cm-list {
+		padding: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.cm-card {
+		padding: 12px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		transition:
+			border-color 140ms var(--ease),
+			box-shadow 140ms var(--ease);
+	}
+
+	.cm-card--active {
+		border-color: #d97706;
+		box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.25);
+	}
+
+	.cm-card--resolved {
+		opacity: 0.86;
+	}
+
+	.cm-card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+	}
+
+	.cm-author {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.cm-author-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+	}
+
+	.cm-author-dot--sm {
+		width: 6px;
+		height: 6px;
+	}
+
+	.cm-author-name {
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--ink-primary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.cm-time {
+		flex: none;
+		font-size: 11px;
+		color: var(--ink-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.cm-card-icons {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+	}
+
+	.cm-icon-btn {
+		width: 24px;
+		height: 24px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid transparent;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--ink-muted);
+		cursor: pointer;
+	}
+
+	.cm-icon-btn:hover {
+		background-color: var(--bg-subtle);
+		color: var(--ink-primary);
+	}
+
+	.cm-icon-btn--done {
+		color: #157347;
+	}
+
+	.cm-icon-btn--danger:hover {
+		color: var(--status-danger);
+	}
+
+	.cm-del-confirm,
+	.cm-del-cancel {
+		height: 22px;
+		padding: 0 6px;
+		border-radius: var(--radius-xs);
+		font-size: 11px;
+		font-weight: 500;
+		cursor: pointer;
+	}
+
+	.cm-del-confirm {
+		border: 1px solid var(--status-danger);
+		background-color: var(--status-danger);
+		color: #ffffff;
+	}
+
+	.cm-del-cancel {
+		border: 1px solid var(--line-control);
+		background-color: var(--bg-page);
+		color: var(--ink-secondary);
+	}
+
+	.cm-quote-btn {
+		width: 100%;
+		padding: 5px 8px;
+		border: 0;
+		border-left: 2px solid #d97706;
+		border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+		background-color: rgba(217, 119, 6, 0.08);
+		text-align: left;
+		cursor: pointer;
+		transition: background-color 140ms var(--ease);
+	}
+
+	.cm-quote-btn:hover {
+		background-color: rgba(217, 119, 6, 0.15);
+	}
+
+	.cm-quote-text {
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--ink-secondary);
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.cm-body {
+		font-size: 12.5px;
+		line-height: 1.5;
+		color: var(--ink-primary);
+		white-space: pre-wrap;
+		word-break: break-word;
+	}
+
+	.cm-resolved-meta {
+		font-size: 11px;
+		color: var(--ink-muted);
+	}
+
+	.cm-replies {
+		padding-left: 10px;
+		border-left: 1px solid var(--line-hairline);
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-top: 2px;
+	}
+
+	.cm-reply {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+	}
+
+	.cm-reply-head {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+	}
+
+	.cm-reply-body {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--ink-secondary);
+		white-space: pre-wrap;
+		word-break: break-word;
+	}
+
+	.cm-card-foot {
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		padding-top: 2px;
+	}
+
+	.cm-action-link {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-muted);
+		cursor: pointer;
+	}
+
+	.cm-action-link:hover {
+		color: var(--accent);
+	}
+
+	.cm-reply-form {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 2px;
+	}
+
+	.cm-reply-input {
+		flex: 1;
+		min-width: 0;
+		height: 28px;
+		padding: 0 8px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-sans);
+		font-size: 12px;
+		color: var(--ink-primary);
+	}
+
+	.cm-reply-input:focus {
+		outline: none;
+		border-color: var(--accent);
+		background-color: var(--bg-page);
+	}
+
+	.cm-reply-send {
+		flex: none;
+		height: 28px;
+		padding: 0 10px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.cm-reply-send:hover:not(:disabled) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.cm-reply-send:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.cm-close:focus-visible,
+	.cm-tab:focus-visible,
+	.cm-submit-btn:focus-visible,
+	.cm-icon-btn:focus-visible,
+	.cm-quote-btn:focus-visible,
+	.cm-action-link:focus-visible,
+	.cm-reply-send:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	@media (max-width: 1180px) {
+		.comments-panel {
+			position: fixed;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			z-index: 46;
+			width: min(340px, 90vw);
+			box-shadow: var(--shadow-popover);
+		}
+	}
+</style>

@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import type { Post } from './db';
+import type { Post, PostComment } from './db';
 
 export interface CollabPeerSummary {
 	clientId: number;
@@ -343,6 +343,13 @@ class CollabHub {
 			return;
 		}
 		this.broadcast(room, 'saved', { post, savedBy });
+	}
+
+	notifyCommentsChanged(postId: number, comments: PostComment[]) {
+		const room = this.rooms.get(postId);
+		if (!room || room.peers.size === 0) return;
+		room.lastActivity = Date.now();
+		this.broadcast(room, 'comments', { comments });
 	}
 
 	resetRoom(postId: number, reason: 'deleted' | 'external_update') {

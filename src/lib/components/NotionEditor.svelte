@@ -12,7 +12,9 @@
 	import type * as Y from 'yjs';
 	import type { Awareness } from 'y-protocols/awareness';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
+	import { CommentHighlights, updateCommentHighlights } from '#lib/commentHighlights';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
+	import type { PostComment } from '#lib/server/db';
 
 	interface SlashRange {
 		from: number;
@@ -52,6 +54,9 @@
 		collabProvider = null,
 		collabUser = null,
 		collabReady = true,
+		comments = [],
+		activeCommentId = null,
+		pendingCommentQuote = '',
 		onEditorReady,
 		onchange,
 		onUploadImage,
@@ -59,7 +64,9 @@
 		onEditDrawing,
 		onCropDrawing,
 		onRefreshDrawing,
-		onUnlinkDrawing
+		onUnlinkDrawing,
+		onRequestComment,
+		onSelectComment
 	}: {
 		value: string;
 		docKey: string | number;
@@ -71,6 +78,9 @@
 		collabProvider?: { awareness: Awareness } | null;
 		collabUser?: { name: string; color: string } | null;
 		collabReady?: boolean;
+		comments?: PostComment[];
+		activeCommentId?: string | null;
+		pendingCommentQuote?: string;
 		onEditorReady?: () => void;
 		onchange: (markdown: string, meta?: { isRemote?: boolean }) => void;
 		onUploadImage: (file: File) => Promise<{ url: string; filename: string } | null>;
@@ -79,6 +89,8 @@
 		onCropDrawing?: (meta: DrawUploadMetaClient) => void;
 		onRefreshDrawing?: (meta: DrawUploadMetaClient) => void;
 		onUnlinkDrawing?: (meta: DrawUploadMetaClient) => void;
+		onRequestComment?: (quote: string) => void;
+		onSelectComment?: (commentId: string) => void;
 	} = $props();
 
 	let rootEl: HTMLDivElement | undefined = $state();
@@ -354,10 +366,22 @@
 		const rootRect = rootEl.getBoundingClientRect();
 		const center = (start.left + end.right) / 2 - rootRect.left;
 		const top = Math.max(46, Math.min(start.top, end.top) - rootRect.top - 46);
-		const left = clamp(center, 150, Math.max(150, rootRect.width - 150));
+		const halfWidth = Math.min(196, Math.max(120, rootRect.width / 2 - 8));
+		const left = clamp(center, halfWidth, Math.max(halfWidth, rootRect.width - halfWidth));
 
 		bubblePos = { top, left };
 		bubbleOpen = true;
+	}
+
+	function requestCommentFromSelection() {
+		if (!editor || !onRequestComment) return;
+		const { from, to, empty } = editor.state.selection;
+		const quote = empty
+			? ''
+			: editor.state.doc.textBetween(from, to, ' ').replace(/\s+/g, ' ').trim().slice(0, 280);
+		bubbleOpen = false;
+		linkEditOpen = false;
+		onRequestComment(quote);
 	}
 
 	function triggerSlashFromButton() {
@@ -505,6 +529,18 @@
 		return replaced;
 	}
 
+	export function focusCommentHighlight(commentId: string): boolean {
+		if (!mountEl || !commentId) return false;
+		const escaped =
+			typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+				? CSS.escape(commentId)
+				: commentId.replace(/[^a-zA-Z0-9_-]/g, '');
+		const target = mountEl.querySelector<HTMLElement>(`[data-comment-id="${escaped}"]`);
+		if (!target) return false;
+		target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		return true;
+	}
+
 	function syncDrawingSnapshotMarkers() {
 		if (!mountEl) return;
 		for (const img of mountEl.querySelectorAll('img')) {
@@ -559,6 +595,7 @@
 			}),
 			TaskList,
 			TaskItem.configure({ nested: true }),
+			CommentHighlights,
 			...(useCollab && collabDoc && collabProvider && collabUser
 				? [
 						Collaboration.configure({
@@ -584,7 +621,14 @@
 					spellcheck: 'true',
 					'aria-label': 'Artikelinhalt'
 				},
-				handleKeyDown: (_view, event) => {
+				handleKeyDown: (view, event) => {
+					if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === 'm') {
+						if (onRequestComment) {
+							event.preventDefault();
+							requestCommentFromSelection();
+							return true;
+						}
+					}
 					if (!slashOpen) return false;
 					const items = filteredSlashItems;
 					if (event.key === 'ArrowDown') {
@@ -612,6 +656,17 @@
 						slashOpen = false;
 						slashRange = null;
 						return true;
+					}
+					return false;
+				},
+				handleClick: (view, _pos, event) => {
+					if (!onSelectComment || !view.state.selection.empty) return false;
+					const target = event.target instanceof HTMLElement ? event.target : null;
+					const markEl = target?.closest<HTMLElement>('[data-comment-id]');
+					const id = markEl?.dataset.commentId;
+					if (id) {
+						onSelectComment(id);
+						return false;
 					}
 					return false;
 				},
@@ -666,6 +721,17 @@
 		editor = ed;
 		syncActiveState(ed);
 		onEditorReady?.();
+	});
+
+	$effect(() => {
+		const ed = editor;
+		if (!ed) return;
+		const items = comments.map((c) => ({
+			id: c.id,
+			quote: c.quote,
+			resolved: c.resolved
+		}));
+		updateCommentHighlights(ed, items, activeCommentId, pendingCommentQuote);
 	});
 
 	$effect(() => {
@@ -1320,6 +1386,29 @@
 				>
 					H3
 				</button>
+				{#if onRequestComment}
+					<span class="bb-sep" aria-hidden="true"></span>
+					<button
+						type="button"
+						class="bb-btn bb-btn--comment"
+						aria-label="Auswahl kommentieren"
+						onmousedown={(e) => {
+							e.preventDefault();
+							requestCommentFromSelection();
+						}}
+						title="Auswahl kommentieren (Strg+Alt+M)"
+					>
+						<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.5V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"
+								stroke="currentColor"
+								stroke-width="1.35"
+								stroke-linejoin="round"
+							/>
+						</svg>
+						<span>Kommentar</span>
+					</button>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -1880,6 +1969,17 @@
 		color: var(--on-accent);
 	}
 
+	.bb-btn--comment {
+		gap: 5px;
+		padding: 0 9px;
+		color: var(--accent);
+		font-weight: 500;
+	}
+
+	.bb-btn--comment:hover {
+		background-color: var(--accent-soft);
+	}
+
 	.bb-sep {
 		width: 1px;
 		height: 16px;
@@ -2047,6 +2147,37 @@
 		user-select: none;
 		pointer-events: none;
 		z-index: 5;
+	}
+
+	.editor-mount :global(.comment-highlight) {
+		background-color: rgba(217, 119, 6, 0.14);
+		border-bottom: 2px solid rgba(217, 119, 6, 0.58);
+		border-radius: 2px;
+		padding: 0 1px;
+		cursor: pointer;
+		transition:
+			background-color 140ms ease,
+			border-color 140ms ease;
+	}
+
+	.editor-mount :global(.comment-highlight:hover) {
+		background-color: rgba(217, 119, 6, 0.24);
+	}
+
+	.editor-mount :global(.comment-highlight--active) {
+		background-color: rgba(217, 119, 6, 0.28);
+		border-bottom-color: #d97706;
+	}
+
+	.editor-mount :global(.comment-highlight--resolved) {
+		background-color: rgba(113, 113, 122, 0.12);
+		border-bottom-style: dashed;
+		border-bottom-color: var(--ink-muted);
+	}
+
+	.editor-mount :global(.comment-highlight--pending) {
+		background-color: var(--accent-soft);
+		border-bottom: 2px solid var(--accent);
 	}
 
 	@media (max-width: 760px) {

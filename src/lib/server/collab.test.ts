@@ -163,4 +163,51 @@ describe('server collabHub', () => {
 		expect(colorForHandle('cedric')).toMatch(/^#[0-9A-Fa-f]{6}$/);
 		expect(colorForHandle('cedric')).toBe(colorForHandle('Cedric'));
 	});
+
+	it('broadcasts live comment updates to all connected editors in the post room', () => {
+		const cedricEvents: Array<{ event: string; data: unknown }> = [];
+		const tomEvents: Array<{ event: string; data: unknown }> = [];
+
+		const leaveCedric = collabHub.join(SAMPLE_POST, {
+			clientId: 2001,
+			sessionId: 'sess-cedric',
+			name: 'Cedric',
+			handle: 'cedric',
+			send: (event, data) => cedricEvents.push({ event, data })
+		});
+		const leaveTom = collabHub.join(SAMPLE_POST, {
+			clientId: 2002,
+			sessionId: 'sess-tom',
+			name: 'Tom',
+			handle: 'tom',
+			send: (event, data) => tomEvents.push({ event, data })
+		});
+
+		const comments = [
+			{
+				id: 'abcdef123456',
+				post_id: SAMPLE_POST.id,
+				quote: 'Hallo Welt',
+				body: 'Bitte konkretisieren',
+				author_name: 'Cedric',
+				author_handle: 'cedric',
+				resolved: false,
+				resolved_by: null,
+				resolved_at: null,
+				replies: [],
+				created_at: '2026-12-06T12:05:00.000Z',
+				updated_at: '2026-12-06T12:05:00.000Z'
+			}
+		];
+
+		collabHub.notifyCommentsChanged(SAMPLE_POST.id, comments);
+
+		const cedricCommentEv = cedricEvents.find((e) => e.event === 'comments');
+		const tomCommentEv = tomEvents.find((e) => e.event === 'comments');
+		expect(cedricCommentEv?.data).toEqual({ comments });
+		expect(tomCommentEv?.data).toEqual({ comments });
+
+		leaveTom();
+		leaveCedric();
+	});
 });

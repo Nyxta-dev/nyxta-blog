@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { beforeNavigate, replaceState } from '$app/navigation';
-	import type { Folder, Post } from '#lib/server/db';
+	import type { Folder, Post, PostComment } from '#lib/server/db';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
 	import {
 		buildFolderBreadcrumb,
@@ -13,6 +13,7 @@
 	import NotionEditor from '#lib/components/NotionEditor.svelte';
 	import FolderTreeBranch from '#lib/components/FolderTreeBranch.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
+	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
 	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
 	import DrawEmbedModal from '#lib/components/DrawEmbedModal.svelte';
@@ -137,6 +138,7 @@
 		seedMarkdown: (markdown: string) => void;
 		applyExternalMarkdown: (markdown: string) => void;
 		getCurrentMarkdown: () => string;
+		focusCommentHighlight: (commentId: string) => boolean;
 	} | null>(null);
 
 	// Live collaboration (Yjs CRDT + SSE + Awareness)
@@ -178,6 +180,12 @@
 	let searchQuery = $state('');
 	let editorMode = $state<'editor' | 'markdown' | 'preview'>('editor');
 	let detailsOpen = $state(false);
+	let commentsOpen = $state(false);
+	let postComments = $state<PostComment[]>([]);
+	let activeCommentId = $state<string | null>(null);
+	let pendingCommentQuote = $state('');
+	let commentSubmitting = $state(false);
+	let commentComposerNonce = $state(0);
 	let sidebarCollapsed = $state(false);
 	let foldersOpen = $state(true);
 	let gitInfoOpen = $state(false);
@@ -222,6 +230,8 @@
 	let previewLoading = $state(false);
 	let previewError = $state('');
 	let restorableDraft = $state<LocalDraftSnapshot | null>(null);
+
+	const openCommentCount = $derived(postComments.filter((c) => !c.resolved).length);
 
 	const allTagSuggestions = $derived.by(() => {
 		const seen = new Set<string>();
@@ -468,6 +478,9 @@
 		previewError = '';
 		restorableDraft = null;
 		inlineTagDraft = '';
+		postComments = [];
+		activeCommentId = null;
+		pendingCommentQuote = '';
 		if (!post) {
 			selectedId = null;
 			title = '';
@@ -692,6 +705,11 @@
 					}
 				}
 			},
+			onCommentsChange: (nextComments) => {
+				if (selectedId === postId) {
+					postComments = nextComments;
+				}
+			},
 			onExternalReset: (reason) => {
 				if (reason === 'deleted') {
 					errorNotice = 'Dieser Beitrag wurde von einem anderen Redakteur gelöscht.';
@@ -726,6 +744,158 @@
 			}
 		};
 	});
+
+	$effect(() => {
+		const postId = selectedId;
+		if (postId === null || typeof window === 'undefined') {
+			postComments = [];
+			activeCommentId = null;
+			pendingCommentQuote = '';
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const res = await fetch(`/api/posts/${postId}/comments`);
+				if (!res.ok || cancelled) return;
+				const out = (await res.json()) as { comments?: PostComment[] };
+				if (!cancelled && Array.isArray(out.comments)) {
+					postComments = out.comments;
+				}
+			} catch {}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	function toggleDetailsPanel() {
+		detailsOpen = !detailsOpen;
+		if (detailsOpen) commentsOpen = false;
+	}
+
+	function toggleCommentsPanel() {
+		commentsOpen = !commentsOpen;
+		if (commentsOpen) detailsOpen = false;
+	}
+
+	function openCommentsForQuote(quote: string) {
+		detailsOpen = false;
+		commentsOpen = true;
+		pendingCommentQuote = quote;
+		commentComposerNonce += 1;
+	}
+
+	function selectCommentFromEditor(commentId: string) {
+		activeCommentId = commentId;
+		detailsOpen = false;
+		commentsOpen = true;
+	}
+
+	function jumpToCommentQuote(commentId: string) {
+		activeCommentId = commentId;
+		if (editorMode !== 'editor') {
+			editorMode = 'editor';
+		}
+		queueMicrotask(() => {
+			const found = notionEditorRef?.focusCommentHighlight(commentId);
+			if (!found) {
+				statusNotice = 'Textstelle wurde im Text verändert oder entfernt';
+			}
+		});
+	}
+
+	async function createComment(quote: string, body: string): Promise<boolean> {
+		if (!selectedPost) return false;
+		commentSubmitting = true;
+		errorNotice = '';
+		try {
+			const res = await fetch(`/api/posts/${selectedPost.id}/comments`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ quote, body })
+			});
+			if (!res.ok) {
+				const err = (await res.json().catch(() => ({}))) as { message?: string };
+				throw new Error(err.message || 'Kommentar konnte nicht gespeichert werden.');
+			}
+			const out = (await res.json()) as { comment: PostComment; comments: PostComment[] };
+			postComments = out.comments;
+			pendingCommentQuote = '';
+			activeCommentId = out.comment.id;
+			return true;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Kommentar fehlgeschlagen';
+			return false;
+		} finally {
+			commentSubmitting = false;
+		}
+	}
+
+	async function replyToComment(commentId: string, body: string): Promise<boolean> {
+		if (!selectedPost) return false;
+		errorNotice = '';
+		try {
+			const res = await fetch(
+				`/api/posts/${selectedPost.id}/comments/${encodeURIComponent(commentId)}`,
+				{
+					method: 'PATCH',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ action: 'reply', body })
+				}
+			);
+			if (!res.ok) {
+				const err = (await res.json().catch(() => ({}))) as { message?: string };
+				throw new Error(err.message || 'Antwort konnte nicht gespeichert werden.');
+			}
+			const out = (await res.json()) as { comments: PostComment[] };
+			postComments = out.comments;
+			return true;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Antwort fehlgeschlagen';
+			return false;
+		}
+	}
+
+	async function toggleResolveComment(commentId: string, resolved: boolean): Promise<void> {
+		if (!selectedPost) return;
+		errorNotice = '';
+		try {
+			const res = await fetch(
+				`/api/posts/${selectedPost.id}/comments/${encodeURIComponent(commentId)}`,
+				{
+					method: 'PATCH',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ action: resolved ? 'resolve' : 'reopen' })
+				}
+			);
+			if (!res.ok) throw new Error('Status konnte nicht geändert werden.');
+			const out = (await res.json()) as { comments: PostComment[] };
+			postComments = out.comments;
+			if (resolved && activeCommentId === commentId) {
+				activeCommentId = null;
+			}
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Kommentar-Status fehlgeschlagen';
+		}
+	}
+
+	async function removeComment(commentId: string): Promise<void> {
+		if (!selectedPost) return;
+		errorNotice = '';
+		try {
+			const res = await fetch(
+				`/api/posts/${selectedPost.id}/comments/${encodeURIComponent(commentId)}`,
+				{ method: 'DELETE' }
+			);
+			if (!res.ok) throw new Error('Kommentar konnte nicht gelöscht werden.');
+			const out = (await res.json()) as { comments: PostComment[] };
+			postComments = out.comments;
+			if (activeCommentId === commentId) activeCommentId = null;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Löschen fehlgeschlagen';
+		}
+	}
 
 	$effect(() => {
 		const seed = pendingSeedPost;
@@ -1435,8 +1605,13 @@
 		}
 		if (e.key === 'Escape') {
 			if (sidebarOpen) sidebarOpen = false;
-			else if (detailsOpen && typeof window !== 'undefined' && window.innerWidth <= 1180) {
+			else if (
+				(detailsOpen || commentsOpen) &&
+				typeof window !== 'undefined' &&
+				window.innerWidth <= 1180
+			) {
 				detailsOpen = false;
+				commentsOpen = false;
 			}
 		}
 	}
@@ -1489,12 +1664,15 @@
 			></button>
 		{/if}
 
-		{#if detailsOpen}
+		{#if detailsOpen || commentsOpen}
 			<button
 				type="button"
 				class="drawer-backdrop drawer-backdrop--inspector"
-				aria-label="Beitragsdetails schließen"
-				onclick={() => (detailsOpen = false)}
+				aria-label={commentsOpen ? 'Kommentare schließen' : 'Beitragsdetails schließen'}
+				onclick={() => {
+					detailsOpen = false;
+					commentsOpen = false;
+				}}
 			></button>
 		{/if}
 
@@ -2105,9 +2283,33 @@
 						<button
 							type="button"
 							class="tb-btn"
+							class:tb-btn--active={commentsOpen}
+							aria-expanded={commentsOpen}
+							onclick={toggleCommentsPanel}
+							title="Interne Redaktionskommentare öffnen oder schließen"
+						>
+							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<path
+									d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.5V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"
+									stroke="currentColor"
+									stroke-width="1.35"
+									stroke-linejoin="round"
+								/>
+							</svg>
+							<span class="tb-btn-label">Kommentare</span>
+							{#if openCommentCount > 0}
+								<span class="comments-count-badge" aria-label="{openCommentCount} offene Kommentare">
+									{openCommentCount}
+								</span>
+							{/if}
+						</button>
+
+						<button
+							type="button"
+							class="tb-btn"
 							class:tb-btn--active={detailsOpen}
 							aria-expanded={detailsOpen}
-							onclick={() => (detailsOpen = !detailsOpen)}
+							onclick={toggleDetailsPanel}
 							title="Beitragsdetails öffnen oder schließen"
 						>
 							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -2398,6 +2600,9 @@
 										collabProvider={collabSession}
 										{collabUser}
 										collabReady={collabSession ? collabSynced : true}
+										comments={postComments}
+										{activeCommentId}
+										{pendingCommentQuote}
 										onEditorReady={() => {
 											collabEditorReady = true;
 										}}
@@ -2408,6 +2613,8 @@
 										onCropDrawing={(meta) => openDrawCropForExisting(meta, 'editor-replace')}
 										onRefreshDrawing={(meta) => void refreshDrawingSnapshot(meta, 'editor-replace')}
 										onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
+										onRequestComment={openCommentsForQuote}
+										onSelectComment={selectCommentFromEditor}
 									/>
 								{/key}
 							</div>
@@ -2530,6 +2737,21 @@
 							}}
 							onCancelDelete={() => (confirmDelete = false)}
 							onConfirmDelete={() => void removeCurrentPost()}
+						/>
+					{:else if commentsOpen}
+						<CmsCommentsPanel
+							comments={postComments}
+							{activeCommentId}
+							pendingQuote={pendingCommentQuote}
+							submitting={commentSubmitting}
+							composerFocusNonce={commentComposerNonce}
+							onClose={() => (commentsOpen = false)}
+							onClearQuote={() => (pendingCommentQuote = '')}
+							onCreateComment={createComment}
+							onReplyComment={replyToComment}
+							onToggleResolve={toggleResolveComment}
+							onDeleteComment={removeComment}
+							onJumpToQuote={jumpToCommentQuote}
 						/>
 					{/if}
 				</div>
@@ -3579,6 +3801,27 @@
 		height: 6px;
 		border-radius: 50%;
 		background-color: var(--status-draft);
+	}
+
+	.comments-count-badge {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 17px;
+		height: 17px;
+		padding: 0 5px;
+		border-radius: 999px;
+		background-color: rgba(217, 119, 6, 0.16);
+		color: #b45309;
+		font-size: 11px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		line-height: 1;
+	}
+
+	:global([data-theme='dark']) .comments-count-badge {
+		background-color: rgba(245, 158, 11, 0.22);
+		color: #fbbf24;
 	}
 
 	/* Guard Banners */

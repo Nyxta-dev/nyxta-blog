@@ -1,0 +1,199 @@
+import { Extension, type Editor } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
+
+export interface CommentHighlightItem {
+	id: string;
+	quote: string;
+	resolved: boolean;
+}
+
+interface CommentHighlightMeta {
+	comments: CommentHighlightItem[];
+	activeCommentId: string | null;
+	pendingQuote: string;
+}
+
+interface CommentHighlightPluginState extends CommentHighlightMeta {
+	decorations: DecorationSet;
+}
+
+export const COMMENT_HIGHLIGHTS_KEY = new PluginKey<CommentHighlightPluginState>('commentHighlights');
+
+interface NormalizedDocIndex {
+	text: string;
+	lowerText: string;
+	positions: number[];
+}
+
+function buildNormalizedDocIndex(doc: ProseMirrorNode): NormalizedDocIndex {
+	const chars: string[] = [];
+	const positions: number[] = [];
+	let prevWasSpace = true;
+
+	doc.descendants((node, pos) => {
+		if (node.isText && node.text) {
+			for (let i = 0; i < node.text.length; i++) {
+				const ch = node.text[i];
+				if (/\s/.test(ch)) {
+					if (!prevWasSpace) {
+						chars.push(' ');
+						positions.push(pos + i);
+						prevWasSpace = true;
+					}
+				} else {
+					chars.push(ch);
+					positions.push(pos + i);
+					prevWasSpace = false;
+				}
+			}
+			return false;
+		}
+		if (node.isBlock && chars.length > 0 && !prevWasSpace) {
+			chars.push(' ');
+			positions.push(-1);
+			prevWasSpace = true;
+		}
+		return true;
+	});
+
+	const text = chars.join('');
+	return {
+		text,
+		lowerText: text.toLowerCase(),
+		positions
+	};
+}
+
+function findQuoteRange(
+	index: NormalizedDocIndex,
+	rawQuote: string,
+	docSize: number
+): { from: number; to: number } | null {
+	const q = rawQuote.replace(/\s+/g, ' ').trim();
+	if (!q) return null;
+
+	let matchIdx = index.text.indexOf(q);
+	if (matchIdx === -1) {
+		matchIdx = index.lowerText.indexOf(q.toLowerCase());
+	}
+	if (matchIdx === -1) return null;
+
+	let startIdx = matchIdx;
+	const endLimit = matchIdx + q.length - 1;
+	while (startIdx <= endLimit && index.positions[startIdx] < 0) startIdx += 1;
+	let endIdx = endLimit;
+	while (endIdx >= startIdx && index.positions[endIdx] < 0) endIdx -= 1;
+
+	if (startIdx > endIdx) return null;
+	const from = index.positions[startIdx];
+	const to = index.positions[endIdx] + 1;
+	if (from < 0 || to <= from || to > docSize) return null;
+	return { from, to };
+}
+
+function buildDecorations(doc: ProseMirrorNode, state: CommentHighlightMeta): DecorationSet {
+	const visibleComments = state.comments.filter(
+		(c) => c.quote.trim().length > 0 && (!c.resolved || c.id === state.activeCommentId)
+	);
+	const pending = state.pendingQuote.trim();
+	if (visibleComments.length === 0 && !pending) {
+		return DecorationSet.empty;
+	}
+
+	const index = buildNormalizedDocIndex(doc);
+	const docSize = doc.content.size;
+	const decorations: Decoration[] = [];
+
+	for (const comment of visibleComments) {
+		const range = findQuoteRange(index, comment.quote, docSize);
+		if (!range) continue;
+		const isActive = comment.id === state.activeCommentId;
+		const classes = [
+			'comment-highlight',
+			isActive ? 'comment-highlight--active' : '',
+			comment.resolved ? 'comment-highlight--resolved' : ''
+		]
+			.filter(Boolean)
+			.join(' ');
+		decorations.push(
+			Decoration.inline(range.from, range.to, {
+				class: classes,
+				'data-comment-id': comment.id,
+				title: 'Kommentar anzeigen'
+			})
+		);
+	}
+
+	if (pending) {
+		const range = findQuoteRange(index, pending, docSize);
+		if (range) {
+			decorations.push(
+				Decoration.inline(range.from, range.to, {
+					class: 'comment-highlight comment-highlight--pending'
+				})
+			);
+		}
+	}
+
+	return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+}
+
+export const CommentHighlights = Extension.create({
+	name: 'commentHighlights',
+
+	addProseMirrorPlugins() {
+		return [
+			new Plugin<CommentHighlightPluginState>({
+				key: COMMENT_HIGHLIGHTS_KEY,
+				state: {
+					init(): CommentHighlightPluginState {
+						return {
+							comments: [],
+							activeCommentId: null,
+							pendingQuote: '',
+							decorations: DecorationSet.empty
+						};
+					},
+					apply(tr, prev): CommentHighlightPluginState {
+						const meta = tr.getMeta(COMMENT_HIGHLIGHTS_KEY) as CommentHighlightMeta | undefined;
+						if (meta) {
+							return {
+								...meta,
+								decorations: buildDecorations(tr.doc, meta)
+							};
+						}
+						if (tr.docChanged) {
+							return {
+								...prev,
+								decorations: buildDecorations(tr.doc, prev)
+							};
+						}
+						return prev;
+					}
+				},
+				props: {
+					decorations(editorState) {
+						return COMMENT_HIGHLIGHTS_KEY.getState(editorState)?.decorations ?? DecorationSet.empty;
+					}
+				}
+			})
+		];
+	}
+});
+
+export function updateCommentHighlights(
+	editor: Editor,
+	comments: CommentHighlightItem[],
+	activeCommentId: string | null,
+	pendingQuote = ''
+) {
+	if (editor.isDestroyed) return;
+	const tr = editor.state.tr.setMeta(COMMENT_HIGHLIGHTS_KEY, {
+		comments,
+		activeCommentId,
+		pendingQuote
+	} satisfies CommentHighlightMeta);
+	editor.view.dispatch(tr);
+}

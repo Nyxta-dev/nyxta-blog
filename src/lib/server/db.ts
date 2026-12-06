@@ -101,6 +101,29 @@ export interface SessionRecord {
 	expires_at: string;
 }
 
+export interface PostCommentReply {
+	id: string;
+	author_name: string;
+	author_handle: string;
+	body: string;
+	created_at: string;
+}
+
+export interface PostComment {
+	id: string;
+	post_id: number;
+	quote: string;
+	body: string;
+	author_name: string;
+	author_handle: string;
+	resolved: boolean;
+	resolved_by: string | null;
+	resolved_at: string | null;
+	replies: PostCommentReply[];
+	created_at: string;
+	updated_at: string;
+}
+
 export interface TopicCount {
 	topic: string;
 	count: number;
@@ -138,6 +161,7 @@ interface LocalStoreFile {
 		}
 	>;
 	sessions: SessionRecord[];
+	comments?: PostComment[];
 }
 
 let pool: pg.Pool | null = null;
@@ -182,7 +206,8 @@ function readLocalStore(): LocalStoreFile {
 			folders: [],
 			posts: seeded,
 			uploads: [],
-			sessions: []
+			sessions: [],
+			comments: []
 		};
 		writeLocalStore(initial);
 		return initial;
@@ -202,7 +227,8 @@ function readLocalStore(): LocalStoreFile {
 		folders,
 		posts,
 		uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
-		sessions: Array.isArray(parsed.sessions) ? parsed.sessions : []
+		sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+		comments: Array.isArray(parsed.comments) ? parsed.comments : []
 	};
 }
 
@@ -302,11 +328,27 @@ async function ensureInitialized(): Promise<void> {
 				expires_at TIMESTAMPTZ NOT NULL
 			);
 
+			CREATE TABLE IF NOT EXISTS post_comments (
+				id TEXT PRIMARY KEY,
+				post_id INT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+				quote TEXT NOT NULL DEFAULT '',
+				body TEXT NOT NULL,
+				author_name TEXT NOT NULL,
+				author_handle TEXT NOT NULL,
+				resolved BOOLEAN NOT NULL DEFAULT FALSE,
+				resolved_by TEXT,
+				resolved_at TIMESTAMPTZ,
+				replies JSONB NOT NULL DEFAULT '[]'::jsonb,
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
+
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
 			CREATE INDEX IF NOT EXISTS idx_posts_folder_id ON posts (folder_id);
 			CREATE INDEX IF NOT EXISTS idx_posts_tags ON posts USING GIN (tags);
 			CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders (parent_id);
 			CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
+			CREATE INDEX IF NOT EXISTS idx_post_comments_post_id ON post_comments (post_id, created_at ASC);
 		`);
 
 		const countRes = await db.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM posts');
@@ -858,6 +900,7 @@ export async function deletePost(id: number): Promise<boolean> {
 		const before = store.posts.length;
 		store.posts = store.posts.filter((p) => p.id !== id);
 		if (store.posts.length !== before) {
+			store.comments = (store.comments ?? []).filter((c) => c.post_id !== id);
 			writeLocalStore(store);
 			return true;
 		}
@@ -1105,4 +1148,207 @@ export async function deleteSession(hashedId: string): Promise<void> {
 		return;
 	}
 	await getPool().query('DELETE FROM sessions WHERE id = $1', [hashedId]);
+}
+
+function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
+	let list: unknown = raw;
+	if (typeof list === 'string') {
+		try {
+			list = JSON.parse(list);
+		} catch {
+			return [];
+		}
+	}
+	if (!Array.isArray(list)) return [];
+	return list
+		.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+		.map((r) => ({
+			id: String(r.id || ''),
+			author_name: String(r.author_name || 'Redaktion'),
+			author_handle: String(r.author_handle || 'editor'),
+			body: String(r.body || ''),
+			created_at: String(r.created_at || new Date().toISOString())
+		}))
+		.filter((r) => r.id && r.body);
+}
+
+function mapPgComment(row: Record<string, unknown>): PostComment {
+	return {
+		id: String(row.id),
+		post_id: Number(row.post_id),
+		quote: String(row.quote ?? ''),
+		body: String(row.body ?? ''),
+		author_name: String(row.author_name ?? 'Redaktion'),
+		author_handle: String(row.author_handle ?? 'editor'),
+		resolved: Boolean(row.resolved),
+		resolved_by: row.resolved_by ? String(row.resolved_by) : null,
+		resolved_at: row.resolved_at ? new Date(String(row.resolved_at)).toISOString() : null,
+		replies: normalizeCommentReplies(row.replies),
+		created_at: new Date(String(row.created_at)).toISOString(),
+		updated_at: new Date(String(row.updated_at)).toISOString()
+	};
+}
+
+export async function listPostComments(postId: number): Promise<PostComment[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return (readLocalStore().comments ?? [])
+			.filter((c) => c.post_id === postId)
+			.map((c) => ({ ...c, replies: normalizeCommentReplies(c.replies) }))
+			.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+	}
+	const res = await getPool().query(
+		`SELECT * FROM post_comments WHERE post_id = $1 ORDER BY created_at ASC`,
+		[postId]
+	);
+	return res.rows.map(mapPgComment);
+}
+
+export async function createPostComment(input: {
+	post_id: number;
+	quote?: string;
+	body: string;
+	author_name: string;
+	author_handle: string;
+}): Promise<PostComment> {
+	await ensureInitialized();
+	const body = input.body.trim().slice(0, 4000);
+	if (!body) throw new Error('Kommentar darf nicht leer sein');
+	const quote = (input.quote || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+	const id = crypto.randomBytes(10).toString('hex');
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const comment: PostComment = {
+			id,
+			post_id: input.post_id,
+			quote,
+			body,
+			author_name: input.author_name,
+			author_handle: input.author_handle,
+			resolved: false,
+			resolved_by: null,
+			resolved_at: null,
+			replies: [],
+			created_at: now,
+			updated_at: now
+		};
+		store.comments = [...(store.comments ?? []), comment];
+		writeLocalStore(store);
+		return comment;
+	}
+
+	const res = await getPool().query(
+		`INSERT INTO post_comments (id, post_id, quote, body, author_name, author_handle)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING *`,
+		[id, input.post_id, quote, body, input.author_name, input.author_handle]
+	);
+	return mapPgComment(res.rows[0]);
+}
+
+export async function addPostCommentReply(
+	postId: number,
+	commentId: string,
+	input: { body: string; author_name: string; author_handle: string }
+): Promise<PostComment | null> {
+	await ensureInitialized();
+	const body = input.body.trim().slice(0, 4000);
+	if (!body) throw new Error('Antwort darf nicht leer sein');
+	const now = new Date().toISOString();
+	const reply: PostCommentReply = {
+		id: crypto.randomBytes(8).toString('hex'),
+		author_name: input.author_name,
+		author_handle: input.author_handle,
+		body,
+		created_at: now
+	};
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.comments ?? [];
+		const idx = list.findIndex((c) => c.id === commentId && c.post_id === postId);
+		if (idx === -1) return null;
+		const existing = list[idx];
+		const replies = [...normalizeCommentReplies(existing.replies).slice(-99), reply];
+		const updated: PostComment = {
+			...existing,
+			replies,
+			updated_at: now
+		};
+		list[idx] = updated;
+		store.comments = list;
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const db = getPool();
+	const existingRes = await db.query(
+		`SELECT * FROM post_comments WHERE id = $1 AND post_id = $2 LIMIT 1`,
+		[commentId, postId]
+	);
+	if (!existingRes.rows[0]) return null;
+	const existing = mapPgComment(existingRes.rows[0]);
+	const replies = [...existing.replies.slice(-99), reply];
+	const res = await db.query(
+		`UPDATE post_comments SET replies = $1::jsonb, updated_at = NOW() WHERE id = $2 AND post_id = $3 RETURNING *`,
+		[JSON.stringify(replies), commentId, postId]
+	);
+	return res.rows[0] ? mapPgComment(res.rows[0]) : null;
+}
+
+export async function setPostCommentResolved(
+	postId: number,
+	commentId: string,
+	resolved: boolean,
+	actorName: string
+): Promise<PostComment | null> {
+	await ensureInitialized();
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.comments ?? [];
+		const idx = list.findIndex((c) => c.id === commentId && c.post_id === postId);
+		if (idx === -1) return null;
+		const updated: PostComment = {
+			...list[idx],
+			resolved,
+			resolved_by: resolved ? actorName : null,
+			resolved_at: resolved ? now : null,
+			updated_at: now
+		};
+		list[idx] = updated;
+		store.comments = list;
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const res = await getPool().query(
+		`UPDATE post_comments
+		 SET resolved = $1, resolved_by = $2, resolved_at = $3, updated_at = NOW()
+		 WHERE id = $4 AND post_id = $5
+		 RETURNING *`,
+		[resolved, resolved ? actorName : null, resolved ? now : null, commentId, postId]
+	);
+	return res.rows[0] ? mapPgComment(res.rows[0]) : null;
+}
+
+export async function deletePostComment(postId: number, commentId: string): Promise<boolean> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.comments ?? [];
+		const next = list.filter((c) => !(c.id === commentId && c.post_id === postId));
+		if (next.length === list.length) return false;
+		store.comments = next;
+		writeLocalStore(store);
+		return true;
+	}
+	const res = await getPool().query(`DELETE FROM post_comments WHERE id = $1 AND post_id = $2`, [
+		commentId,
+		postId
+	]);
+	return (res.rowCount ?? 0) > 0;
 }

@@ -5,7 +5,7 @@ import {
 	encodeAwarenessUpdate,
 	removeAwarenessStates
 } from 'y-protocols/awareness';
-import type { Post } from '#lib/server/db';
+import type { Post, PostComment } from '#lib/server/db';
 import { normalizeTags, tagsEqual } from '#lib/tags';
 
 export interface CollabPeerInfo {
@@ -76,6 +76,7 @@ export interface PostCollabCallbacks {
 	onSynced: () => void;
 	onMetaChange: (changes: Partial<CollabMetaFields>, isRemote: boolean) => void;
 	onSaved: (payload: { post: Post; savedBy: string }) => void;
+	onCommentsChange?: (comments: PostComment[]) => void;
 	onExternalReset: (reason: string) => void;
 }
 
@@ -238,6 +239,18 @@ export class PostCollabSession {
 						post: parsed.post,
 						savedBy: parsed.savedBy || 'Redaktion'
 					});
+				}
+			} catch {}
+		});
+
+		es.addEventListener('comments', (ev) => {
+			if (this.destroyed) return;
+			try {
+				const parsed = JSON.parse((ev as MessageEvent).data) as {
+					comments?: PostComment[];
+				};
+				if (Array.isArray(parsed.comments)) {
+					this.callbacks.onCommentsChange?.(parsed.comments);
 				}
 			} catch {}
 		});
