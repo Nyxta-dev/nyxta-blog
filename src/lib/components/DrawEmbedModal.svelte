@@ -64,8 +64,6 @@
 	function requestIframeFlush(): Promise<{ ok: boolean; empty?: boolean; error?: string }> {
 		const win = iframeEl?.contentWindow;
 		if (!win || !drawOrigin || !iframeReady) {
-			// If the user edited in a separate tab or iframe hasn't posted ready,
-			// proceed directly to server-side export.
 			return Promise.resolve({ ok: true });
 		}
 		return new Promise((resolve) => {
@@ -188,9 +186,13 @@
 	>
 		<header class="em-head">
 			<div class="em-head-left">
-				<span class="em-badge mono">DRAW</span>
+				<span class="em-icon" aria-hidden="true">
+					<svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+						<path d="M11.5 2.5l2 2-7.5 7.5-3 .75.75-3L11.5 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+					</svg>
+				</span>
 				<h2 id="draw-embed-title" class="em-title">{drawingName || 'Drawing'}</h2>
-				<span class="em-space mono" class:em-space--team={drawingSpace === 'team'}>
+				<span class="em-space" class:em-space--team={drawingSpace === 'team'}>
 					{drawingSpace === 'team' ? 'Team' : 'Private'}
 				</span>
 			</div>
@@ -201,14 +203,17 @@
 					rel="noopener noreferrer"
 					class="em-link"
 				>
-					In neuem Tab öffnen
+					<span>In Draw öffnen</span>
+					<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M6.5 4h-3a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1H11a1 1 0 0 0 1-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
 				</a>
-				<button type="button" class="btn btn--ghost em-btn" disabled={saving} onclick={onClose}>
+				<button type="button" class="em-btn" disabled={saving} onclick={onClose}>
 					Abbrechen
 				</button>
 				<button
 					type="button"
-					class="btn btn--primary em-btn"
+					class="em-btn em-btn--primary"
 					disabled={saving || unavailableReason !== null}
 					onclick={() => void takeSnapshot()}
 				>
@@ -232,7 +237,9 @@
 						aria-label="Hinweis schließen"
 						onclick={() => (errorMessage = '')}
 					>
-						×
+						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+						</svg>
 					</button>
 				</div>
 			</div>
@@ -255,7 +262,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 70;
-		padding: var(--space-4);
+		padding: 16px;
 		background-color: rgba(16, 18, 22, 0.52);
 		display: flex;
 	}
@@ -266,9 +273,9 @@
 		display: flex;
 		flex-direction: column;
 		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
 		color: var(--ink-primary);
+		box-shadow: var(--shadow-popover);
 		overflow: hidden;
 	}
 
@@ -277,8 +284,9 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		padding: 10px var(--space-4);
+		gap: 12px;
+		min-height: 52px;
+		padding: 10px 16px;
 		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
 	}
@@ -286,17 +294,15 @@
 	.em-head-left {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: 8px;
 		min-width: 0;
 	}
 
-	.em-badge {
-		padding: 2px 6px;
-		border-radius: var(--radius-xs);
-		background-color: var(--accent-soft);
+	.em-icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		color: var(--accent);
-		font-size: 10px;
-		font-weight: 600;
 	}
 
 	.em-title {
@@ -309,16 +315,17 @@
 	}
 
 	.em-space {
-		padding: 2px 6px;
+		padding: 2px 7px;
 		border-radius: var(--radius-xs);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--ink-secondary);
 	}
 
 	.em-space--team {
 		border-color: var(--accent);
+		background-color: var(--accent-soft);
 		color: var(--accent);
 	}
 
@@ -326,62 +333,97 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2);
+		gap: 8px;
 	}
 
 	.em-link {
-		font-size: 12px;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 32px;
+		padding: 0 8px;
+		border-radius: var(--radius-sm);
+		font-size: 12.5px;
 		font-weight: 500;
 		color: var(--ink-secondary);
-		padding: 0 var(--space-2);
 	}
 
 	.em-link:hover {
-		color: var(--accent);
-		text-decoration: underline;
-		text-underline-offset: 3px;
+		background-color: var(--bg-raised);
+		color: var(--ink-primary);
 	}
 
 	.em-btn {
 		height: 32px;
-		padding: 0 var(--space-3);
-		font-size: 12px;
+		padding: 0 12px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.em-btn:hover:not(:disabled) {
+		border-color: var(--line-control);
+		background-color: var(--bg-raised);
+	}
+
+	.em-btn--primary {
+		border-color: var(--accent);
+		background-color: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.em-btn--primary:hover:not(:disabled) {
+		border-color: var(--accent-hover);
+		background-color: var(--accent-hover);
+	}
+
+	.em-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	.em-alert {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		padding: var(--space-2) var(--space-4);
+		gap: 12px;
+		padding: 8px 16px;
 		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-size: 12px;
+		font-size: 12.5px;
 		color: var(--status-danger);
 	}
 
 	.em-alert-actions {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: 8px;
 	}
 
 	.mini-unlink-btn {
-		height: 24px;
-		padding: 0 8px;
-		border-radius: var(--radius-xs);
+		height: 26px;
+		padding: 0 10px;
+		border-radius: var(--radius-sm);
 		border: 1px solid var(--status-danger);
 		background-color: var(--bg-page);
 		color: var(--status-danger);
-		font-size: 11px;
+		font-size: 12px;
 		font-weight: 500;
 		cursor: pointer;
 	}
 
 	.em-alert-close {
-		border: none;
+		width: 24px;
+		height: 24px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
 		background: transparent;
-		font-size: 15px;
 		color: inherit;
 		cursor: pointer;
 	}
@@ -396,7 +438,7 @@
 		display: block;
 		width: 100%;
 		height: 100%;
-		border: none;
+		border: 0;
 	}
 
 	.em-link:focus-visible,
@@ -413,7 +455,6 @@
 		}
 		.embed-dialog {
 			border-radius: 0;
-			border: none;
 		}
 	}
 </style>

@@ -66,7 +66,7 @@
 			class="ft-row"
 			class:ft-row--active={isSelected}
 			class:ft-row--drop={isDragTarget}
-			style="padding-left: {8 + node.depth * 14}px;"
+			style="padding-left: {4 + node.depth * 14}px;"
 			role="group"
 			aria-label="Ordner {node.folder.name}"
 			ondragover={(e) => {
@@ -93,12 +93,22 @@
 					onclick={() => onToggleExpand(node.folder.id)}
 					aria-label={isExpanded ? 'Unterordner einklappen' : 'Unterordner ausklappen'}
 				>
-					<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-						{#if isExpanded}
-							<path d="M2 3.5L5 6.8L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" />
-						{:else}
-							<path d="M3.5 2L6.8 5L3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" />
-						{/if}
+					<svg
+						width="12"
+						height="12"
+						viewBox="0 0 12 12"
+						fill="none"
+						class="ft-chevron"
+						class:ft-chevron--open={isExpanded}
+						aria-hidden="true"
+					>
+						<path
+							d="M4.5 2.5L8 6l-3.5 3.5"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						/>
 					</svg>
 				</button>
 			{:else}
@@ -124,7 +134,32 @@
 						}}
 						aria-label="Ordner umbenennen"
 					/>
-					<button type="submit" class="ft-mini-ok">OK</button>
+					<button type="submit" class="ft-mini-ok" aria-label="Speichern">
+						<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M3.5 8.5l3 3 6-6.5"
+								stroke="currentColor"
+								stroke-width="1.8"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+					</button>
+					<button
+						type="button"
+						class="ft-mini-cancel"
+						aria-label="Abbrechen"
+						onclick={onCancelRename}
+					>
+						<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linecap="round"
+							/>
+						</svg>
+					</button>
 				</form>
 			{:else}
 				<button
@@ -133,17 +168,16 @@
 					aria-pressed={isSelected}
 					onclick={() => onSelect(node.folder.id)}
 				>
-					<svg class="ft-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+					<svg class="ft-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 						<path
-							d="M1.5 3.5h4.3l1.4 1.5h7.3v8h-13v-9.5Z"
-							fill="none"
+							d="M1.75 3.75A1 1 0 0 1 2.75 2.75h3.5l1.5 1.5h5.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-10.5a1 1 0 0 1-1-1v-8.5Z"
 							stroke="currentColor"
-							stroke-width="1.3"
+							stroke-width="1.35"
 							stroke-linejoin="round"
 						/>
 					</svg>
 					<span class="ft-name">{node.folder.name}</span>
-					<span class="mono ft-count">{node.totalCount}</span>
+					<span class="tabular ft-count">{node.totalCount}</span>
 				</button>
 
 				<div class="ft-actions">
@@ -154,7 +188,14 @@
 						title="Unterordner anlegen"
 						aria-label="Unterordner in {node.folder.name} anlegen"
 					>
-						+
+						<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M8 3.5v9M3.5 8h9"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linecap="round"
+							/>
+						</svg>
 					</button>
 					<button
 						type="button"
@@ -163,8 +204,13 @@
 						title="Umbenennen"
 						aria-label="{node.folder.name} umbenennen"
 					>
-						<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
-							<path d="M11.2 2.3 13.7 4.8 5.2 13.3 2.2 13.8 2.7 10.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+						<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M11.2 2.3l2.5 2.5-8.5 8.5-3 .5.5-3 8.5-8.5Z"
+								stroke="currentColor"
+								stroke-width="1.4"
+								stroke-linejoin="round"
+							/>
 						</svg>
 					</button>
 					<button
@@ -174,7 +220,15 @@
 						title="Ordner löschen"
 						aria-label="{node.folder.name} löschen"
 					>
-						×
+						<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M3 4.5h10M6 4.5V3a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2"
+								stroke="currentColor"
+								stroke-width="1.4"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
 					</button>
 				</div>
 			{/if}
@@ -201,14 +255,31 @@
 					placeholder="Unterordner …"
 					aria-label="Name des Unterordners"
 				/>
-				<button type="submit" class="ft-mini-ok">OK</button>
+				<button type="submit" class="ft-mini-ok" aria-label="Anlegen">
+					<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path
+							d="M3.5 8.5l3 3 6-6.5"
+							stroke="currentColor"
+							stroke-width="1.8"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						/>
+					</svg>
+				</button>
 				<button
 					type="button"
 					class="ft-mini-cancel"
 					aria-label="Abbrechen"
 					onclick={onCancelCreateChild}
 				>
-					×
+					<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path
+							d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+							stroke="currentColor"
+							stroke-width="1.6"
+							stroke-linecap="round"
+						/>
+					</svg>
 				</button>
 			</form>
 		{/if}
@@ -258,12 +329,12 @@
 	.ft-row {
 		display: flex;
 		align-items: center;
-		gap: 4px;
-		min-height: 29px;
-		padding-right: 6px;
-		border-radius: var(--radius-xs);
+		gap: 2px;
+		min-height: 30px;
+		padding-right: 4px;
+		border-radius: var(--radius-sm);
 		border: 1px solid transparent;
-		transition: background-color 110ms var(--ease);
+		transition: background-color 130ms var(--ease);
 	}
 
 	.ft-row:hover {
@@ -282,7 +353,7 @@
 
 	.ft-caret {
 		flex: none;
-		width: 24px;
+		width: 22px;
 		height: 24px;
 		padding: 0;
 		border: 0;
@@ -299,9 +370,17 @@
 		color: var(--ink-primary);
 	}
 
+	.ft-chevron {
+		transition: transform 140ms var(--ease);
+	}
+
+	.ft-chevron--open {
+		transform: rotate(90deg);
+	}
+
 	.ft-caret-spacer {
 		flex: none;
-		width: 24px;
+		width: 22px;
 	}
 
 	.ft-select {
@@ -309,19 +388,23 @@
 		min-width: 0;
 		display: flex;
 		align-items: center;
-		gap: 6px;
+		gap: 7px;
 		border: 0;
 		padding: 4px 2px;
 		background: transparent;
 		text-align: left;
 		cursor: pointer;
+		color: var(--ink-secondary);
+		font-size: 13px;
+	}
+
+	.ft-row:hover .ft-select {
 		color: var(--ink-primary);
-		font-size: 12.5px;
 	}
 
 	.ft-row--active .ft-select {
 		font-weight: 500;
-		color: var(--accent);
+		color: var(--ink-primary);
 	}
 
 	.ft-icon {
@@ -343,17 +426,18 @@
 
 	.ft-count {
 		flex: none;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--ink-muted);
+		padding-right: 2px;
 	}
 
 	.ft-actions {
 		flex: none;
 		display: inline-flex;
 		align-items: center;
-		gap: 2px;
+		gap: 1px;
 		opacity: 0;
-		transition: opacity 110ms var(--ease);
+		transition: opacity 120ms var(--ease);
 	}
 
 	.ft-row:hover .ft-actions,
@@ -378,8 +462,6 @@
 		border: 0;
 		border-radius: var(--radius-xs);
 		background: transparent;
-		font-size: 13px;
-		line-height: 1;
 		color: var(--ink-muted);
 		cursor: pointer;
 	}
@@ -405,30 +487,43 @@
 	.ft-inline-input {
 		flex: 1;
 		min-width: 0;
-		height: 24px;
-		padding: 0 6px;
+		height: 26px;
+		padding: 0 8px;
 		border: 1px solid var(--accent);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-page);
-		font-size: 12px;
+		font-size: 12.5px;
+		color: var(--ink-primary);
 	}
 
 	.ft-mini-ok,
 	.ft-mini-cancel {
 		flex: none;
-		height: 24px;
-		padding: 0 6px;
+		width: 26px;
+		height: 26px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-page);
-		font-size: 11px;
+		color: var(--ink-secondary);
 		cursor: pointer;
 	}
 
 	.ft-mini-ok {
 		border-color: var(--accent);
 		color: var(--accent);
-		font-weight: 500;
+	}
+
+	.ft-mini-ok:hover {
+		background-color: var(--accent-soft);
+	}
+
+	.ft-mini-cancel:hover {
+		border-color: var(--line-control);
+		color: var(--ink-primary);
 	}
 
 	.ft-caret:focus-visible,

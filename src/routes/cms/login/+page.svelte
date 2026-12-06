@@ -37,7 +37,12 @@
 				</p>
 			{/if}
 
-			<a href="/" class="login-back">Zurück zu nyxta.dev</a>
+			<a href="/" class="login-back">
+				<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M10 3.5L5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+				Zurück zu nyxta.dev
+			</a>
 		</div>
 	</div>
 </main>
@@ -54,7 +59,7 @@
 
 	.login-card {
 		width: 100%;
-		max-width: 420px;
+		max-width: 400px;
 		background-color: var(--bg-page);
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-md);
@@ -77,9 +82,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
-		font-size: 16px;
-		font-weight: 600;
-		color: var(--ink-primary);
 	}
 
 	.login-head {
@@ -91,7 +93,7 @@
 	.login-head h1 {
 		font-size: 24px;
 		font-weight: 600;
-		letter-spacing: -0.015em;
+		letter-spacing: -0.02em;
 	}
 
 	.login-head p {
@@ -108,8 +110,10 @@
 	}
 
 	.login-config-note {
-		padding: 2px 0 2px 12px;
-		border-left: 2px solid var(--line-control);
+		padding: 12px 14px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
 		font-size: 13px;
 		line-height: 1.55;
 		color: var(--ink-secondary);
@@ -122,15 +126,16 @@
 	}
 
 	.login-back {
-		font-size: 12px;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 12.5px;
 		color: var(--ink-muted);
 		align-self: flex-start;
 	}
 
 	.login-back:hover {
 		color: var(--ink-primary);
-		text-decoration: underline;
-		text-underline-offset: 3px;
 	}
 
 	a:focus-visible {

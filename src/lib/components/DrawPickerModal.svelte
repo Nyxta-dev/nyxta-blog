@@ -201,8 +201,13 @@
 	>
 		<header class="dp-head">
 			<div class="dp-head-left">
+				<span class="dp-head-icon" aria-hidden="true">
+					<svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+						<path d="M11.5 2.5l2 2-7.5 7.5-3 .75.75-3L11.5 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+					</svg>
+				</span>
 				<h2 id="draw-picker-title" class="dp-title">Draw · {targetLabel}</h2>
-				<span class="dp-host mono">{drawPublicUrl.replace(/^https?:\/\//, '')}</span>
+				<span class="dp-host">{drawPublicUrl.replace(/^https?:\/\//, '')}</span>
 			</div>
 			<div class="dp-head-right">
 				<div class="dp-tabs" role="tablist" aria-label="Draw-Aktion">
@@ -228,13 +233,27 @@
 						Neu erstellen
 					</button>
 				</div>
-				<button type="button" class="dp-close" aria-label="Schließen" onclick={onClose}>×</button>
+				<button type="button" class="dp-close" aria-label="Schließen" onclick={onClose}>
+					<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+					</svg>
+				</button>
 			</div>
 		</header>
 
 		{#if loading}
-			<div class="dp-state">
-				<p class="dp-muted">Drawings werden geladen …</p>
+			<div class="dp-body" aria-label="Drawings werden geladen">
+				<div class="dp-grid">
+					{#each [1, 2, 3, 4, 5, 6] as n (n)}
+						<div class="dp-skel-card" aria-hidden="true">
+							<div class="dp-skel-thumb"></div>
+							<div class="dp-skel-meta">
+								<span class="dp-skel-line dp-skel-line--title"></span>
+								<span class="dp-skel-line dp-skel-line--sub"></span>
+							</div>
+						</div>
+					{/each}
+				</div>
 			</div>
 		{:else if errorCode}
 			<div class="dp-state" role="alert">
@@ -259,14 +278,20 @@
 			</div>
 		{:else if tab === 'import'}
 			<div class="dp-toolbar">
-				<input
-					bind:this={searchInputEl}
-					type="search"
-					class="dp-search"
-					bind:value={query}
-					placeholder="Drawings nach Name oder Ordner filtern …"
-					aria-label="Drawings filtern"
-				/>
+				<div class="dp-search-box">
+					<svg class="dp-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<circle cx="7.2" cy="7.2" r="4.7" stroke="currentColor" stroke-width="1.5" />
+						<path d="M10.8 10.8L13.8 13.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+					</svg>
+					<input
+						bind:this={searchInputEl}
+						type="search"
+						class="dp-search"
+						bind:value={query}
+						placeholder="Drawings nach Name oder Ordner filtern …"
+						aria-label="Drawings filtern"
+					/>
+				</div>
 				<div class="dp-space-filter" role="group" aria-label="Space filtern">
 					<button
 						type="button"
@@ -275,7 +300,7 @@
 						aria-pressed={spaceFilter === 'all'}
 						onclick={() => (spaceFilter = 'all')}
 					>
-						Alle ({drawings.length})
+						Alle <span class="tabular">{drawings.length}</span>
 					</button>
 					<button
 						type="button"
@@ -284,7 +309,7 @@
 						aria-pressed={spaceFilter === 'private'}
 						onclick={() => (spaceFilter = 'private')}
 					>
-						Private ({drawings.filter((d) => d.space === 'private').length})
+						Private <span class="tabular">{drawings.filter((d) => d.space === 'private').length}</span>
 					</button>
 					{#if canAccessTeam}
 						<button
@@ -294,7 +319,7 @@
 							aria-pressed={spaceFilter === 'team'}
 							onclick={() => (spaceFilter = 'team')}
 						>
-							Team ({drawings.filter((d) => d.space === 'team').length})
+							Team <span class="tabular">{drawings.filter((d) => d.space === 'team').length}</span>
 						</button>
 					{/if}
 				</div>
@@ -303,8 +328,15 @@
 			{#if actionNotice}
 				<div class="dp-banner" role="alert">
 					<span>{actionNotice}</span>
-					<button type="button" class="dp-banner-close" onclick={() => (actionNotice = '')}>
-						×
+					<button
+						type="button"
+						class="dp-banner-close"
+						aria-label="Hinweis schließen"
+						onclick={() => (actionNotice = '')}
+					>
+						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+						</svg>
 					</button>
 				</div>
 			{/if}
@@ -327,7 +359,7 @@
 							<article class="dp-card">
 								<div class="dp-thumb">
 									{#if emptyPreviewIds.has(drawing.id)}
-										<span class="dp-thumb-empty mono">Leeres Drawing</span>
+										<span class="dp-thumb-empty">Leeres Drawing</span>
 									{:else}
 										<img
 											src="/api/draw/drawings/{encodeURIComponent(drawing.id)}/preview"
@@ -342,13 +374,13 @@
 									<div class="dp-card-head">
 										<h3 class="dp-card-title" title={drawing.name}>{drawing.name}</h3>
 										<span
-											class="dp-space-badge mono"
+											class="dp-space-badge"
 											class:dp-space-badge--team={drawing.space === 'team'}
 										>
 											{drawing.space === 'team' ? 'Team' : 'Private'}
 										</span>
 									</div>
-									<div class="dp-card-sub mono">
+									<div class="dp-card-sub tabular">
 										{#if drawing.folderPath}
 											<span class="dp-card-folder" title={drawing.folderPath}>
 												{drawing.folderPath}
@@ -448,10 +480,10 @@
 				{/if}
 
 				<div class="dp-create-footer">
-					<button type="button" class="btn btn--ghost" onclick={onClose}>Abbrechen</button>
+					<button type="button" class="dp-footer-btn" onclick={onClose}>Abbrechen</button>
 					<button
 						type="submit"
-						class="btn btn--primary"
+						class="dp-footer-btn dp-footer-btn--primary"
 						disabled={creating || !createName.trim()}
 					>
 						{creating ? 'Erstellt …' : 'Erstellen & zeichnen'}
@@ -480,9 +512,9 @@
 		display: flex;
 		flex-direction: column;
 		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
 		color: var(--ink-primary);
+		box-shadow: var(--shadow-popover);
 		overflow: hidden;
 	}
 
@@ -491,16 +523,24 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-4);
-		padding: var(--space-3) var(--space-4);
+		min-height: 52px;
+		padding: 10px 16px;
 		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
 	}
 
 	.dp-head-left {
 		display: flex;
-		align-items: baseline;
-		gap: var(--space-3);
+		align-items: center;
+		gap: 8px;
 		min-width: 0;
+	}
+
+	.dp-head-icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--accent);
 	}
 
 	.dp-title {
@@ -511,7 +551,8 @@
 	}
 
 	.dp-host {
-		font-size: 11px;
+		font-family: var(--font-mono);
+		font-size: 12px;
 		color: var(--ink-muted);
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -521,7 +562,7 @@
 	.dp-head-right {
 		display: flex;
 		align-items: center;
-		gap: var(--space-3);
+		gap: 10px;
 	}
 
 	.dp-tabs {
@@ -534,11 +575,11 @@
 
 	.dp-tab {
 		height: 26px;
-		padding: 0 10px;
-		border: none;
+		padding: 0 11px;
+		border: 0;
 		border-radius: var(--radius-xs);
 		background: transparent;
-		font-size: 12px;
+		font-size: 12.5px;
 		font-weight: 500;
 		color: var(--ink-secondary);
 		cursor: pointer;
@@ -560,17 +601,15 @@
 		justify-content: center;
 		width: 28px;
 		height: 28px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
-		background-color: var(--bg-page);
-		color: var(--ink-secondary);
-		font-size: 16px;
-		line-height: 1;
+		background: transparent;
+		color: var(--ink-muted);
 		cursor: pointer;
 	}
 
 	.dp-close:hover {
-		border-color: var(--line-strong);
+		background-color: var(--bg-raised);
 		color: var(--ink-primary);
 	}
 
@@ -579,17 +618,31 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
+		gap: 10px;
+		padding: 12px 16px;
 		border-bottom: 1px solid var(--line-hairline);
 	}
 
-	.dp-search {
+	.dp-search-box {
+		position: relative;
 		flex: 1 1 240px;
+		display: flex;
+		align-items: center;
+	}
+
+	.dp-search-icon {
+		position: absolute;
+		left: 10px;
+		color: var(--ink-muted);
+		pointer-events: none;
+	}
+
+	.dp-search {
+		width: 100%;
 		height: 32px;
-		padding: 0 var(--space-3);
+		padding: 0 12px 0 32px;
 		border-radius: var(--radius-sm);
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		background-color: var(--bg-page);
 		font-size: 13px;
 		color: var(--ink-primary);
@@ -598,18 +651,26 @@
 	.dp-space-filter {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: 6px;
 	}
 
 	.dp-chip {
-		height: 28px;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 32px;
 		padding: 0 10px;
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-size: 12px;
+		font-size: 12.5px;
 		color: var(--ink-secondary);
 		cursor: pointer;
+	}
+
+	.dp-chip:hover {
+		border-color: var(--line-control);
+		color: var(--ink-primary);
 	}
 
 	.dp-chip--active {
@@ -623,18 +684,22 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		padding: var(--space-2) var(--space-4);
+		gap: 12px;
+		padding: 8px 16px;
 		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-size: 12px;
+		font-size: 12.5px;
 		color: var(--status-danger);
 	}
 
 	.dp-banner-close {
-		border: none;
+		width: 24px;
+		height: 24px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
 		background: transparent;
-		font-size: 15px;
 		cursor: pointer;
 		color: inherit;
 	}
@@ -642,32 +707,78 @@
 	.dp-body {
 		flex: 1 1 auto;
 		overflow-y: auto;
-		padding: var(--space-4);
+		padding: 16px;
+		scrollbar-width: thin;
+		scrollbar-color: var(--line-hairline) transparent;
 	}
 
 	.dp-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-		gap: var(--space-4);
+		gap: 16px;
 	}
 
-	.dp-card {
+	.dp-card,
+	.dp-skel-card {
 		display: flex;
 		flex-direction: column;
 		border-radius: var(--radius-md);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
 		overflow: hidden;
+		transition: border-color 140ms var(--ease);
 	}
 
-	.dp-thumb {
+	.dp-card:hover {
+		border-color: var(--line-control);
+	}
+
+	.dp-thumb,
+	.dp-skel-thumb {
 		height: 140px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		padding: var(--space-3);
+		padding: 12px;
 		background-color: var(--bg-subtle);
 		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.dp-skel-thumb {
+		animation: dp-pulse 1.4s ease-in-out infinite;
+	}
+
+	.dp-skel-meta {
+		padding: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.dp-skel-line {
+		display: block;
+		height: 12px;
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-subtle);
+		animation: dp-pulse 1.4s ease-in-out infinite;
+	}
+
+	.dp-skel-line--title {
+		width: 68%;
+	}
+
+	.dp-skel-line--sub {
+		width: 44%;
+	}
+
+	@keyframes dp-pulse {
+		0%,
+		100% {
+			opacity: 0.55;
+		}
+		50% {
+			opacity: 1;
+		}
 	}
 
 	.dp-thumb-img {
@@ -681,12 +792,12 @@
 	}
 
 	.dp-thumb-empty {
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--ink-muted);
 	}
 
 	.dp-card-meta {
-		padding: var(--space-3);
+		padding: 12px;
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
@@ -697,7 +808,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
+		gap: 8px;
 	}
 
 	.dp-card-title {
@@ -711,11 +822,11 @@
 
 	.dp-space-badge {
 		flex-shrink: 0;
-		padding: 2px 6px;
+		padding: 2px 7px;
 		border-radius: var(--radius-xs);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-size: 10px;
+		font-size: 12px;
 		color: var(--ink-secondary);
 	}
 
@@ -729,7 +840,7 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--ink-muted);
 		min-width: 0;
 	}
@@ -743,23 +854,24 @@
 	.dp-card-actions {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: var(--space-2);
-		padding: 0 var(--space-3) var(--space-3);
+		gap: 8px;
+		padding: 0 12px 12px;
 	}
 
 	.dp-card-btn {
-		height: 30px;
+		height: 32px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-size: 12px;
+		font-size: 12.5px;
 		font-weight: 500;
 		color: var(--ink-primary);
 		cursor: pointer;
 	}
 
 	.dp-card-btn:hover:not(:disabled) {
-		border-color: var(--line-strong);
+		border-color: var(--line-control);
+		background-color: var(--bg-raised);
 	}
 
 	.dp-card-btn--primary {
@@ -774,30 +886,27 @@
 	}
 
 	.dp-card-btn:disabled {
-		opacity: 0.5;
+		opacity: 0.45;
 		cursor: not-allowed;
 	}
 
 	.dp-state,
 	.dp-empty {
-		padding: var(--space-10) var(--space-6);
+		padding: 40px 24px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
 		text-align: center;
-		gap: var(--space-4);
+		gap: 14px;
+		font-size: 13.5px;
+		color: var(--ink-secondary);
 	}
 
 	.dp-state-actions {
 		display: flex;
 		align-items: center;
-		gap: var(--space-3);
-	}
-
-	.dp-muted {
-		font-size: 13px;
-		color: var(--ink-muted);
+		gap: 10px;
 	}
 
 	.dp-err {
@@ -806,32 +915,32 @@
 	}
 
 	.dp-create-form {
-		padding: var(--space-6);
+		padding: 24px;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
+		gap: 18px;
 		max-width: 560px;
 	}
 
 	.dp-field {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: 6px;
 	}
 
 	.dp-field label,
 	.dp-field-label {
-		font-size: 12px;
+		font-size: 12.5px;
 		font-weight: 600;
 		color: var(--ink-secondary);
 	}
 
 	.dp-input,
 	.dp-select {
-		height: 36px;
-		padding: 0 var(--space-3);
+		height: 34px;
+		padding: 0 12px;
 		border-radius: var(--radius-sm);
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		background-color: var(--bg-page);
 		font-size: 13px;
 		color: var(--ink-primary);
@@ -840,7 +949,7 @@
 	.dp-space-choices {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: var(--space-3);
+		gap: 10px;
 	}
 
 	.dp-space-option {
@@ -848,12 +957,16 @@
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 4px;
-		padding: var(--space-3);
+		padding: 12px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
 		text-align: left;
 		cursor: pointer;
+	}
+
+	.dp-space-option:hover {
+		border-color: var(--line-control);
 	}
 
 	.dp-space-option--active {
@@ -876,8 +989,41 @@
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
-		gap: var(--space-3);
-		padding-top: var(--space-2);
+		gap: 8px;
+		padding-top: 6px;
+	}
+
+	.dp-footer-btn {
+		height: 32px;
+		padding: 0 14px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.dp-footer-btn:hover:not(:disabled) {
+		border-color: var(--line-control);
+		background-color: var(--bg-subtle);
+	}
+
+	.dp-footer-btn--primary {
+		border-color: var(--accent);
+		background-color: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.dp-footer-btn--primary:hover:not(:disabled) {
+		border-color: var(--accent-hover);
+		background-color: var(--accent-hover);
+	}
+
+	.dp-footer-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	button:focus-visible,
@@ -886,5 +1032,12 @@
 	select:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.dp-skel-thumb,
+		.dp-skel-line {
+			animation: none;
+		}
 	}
 </style>

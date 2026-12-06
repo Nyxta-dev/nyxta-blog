@@ -15,9 +15,22 @@
 		to: number;
 	}
 
+	type SlashIconId =
+		| 'h2'
+		| 'h3'
+		| 'h4'
+		| 'bullet'
+		| 'ordered'
+		| 'todo'
+		| 'code'
+		| 'quote'
+		| 'table'
+		| 'divider'
+		| 'image'
+		| 'drawing';
+
 	interface SlashItem {
-		id: string;
-		badge: string;
+		id: SlashIconId;
 		label: string;
 		description: string;
 		keywords: string[];
@@ -106,7 +119,6 @@
 	const slashItems: SlashItem[] = [
 		{
 			id: 'h2',
-			badge: 'H2',
 			label: 'Überschrift 2',
 			description: 'Großer Abschnitts-Titel',
 			keywords: ['h2', 'heading', 'titel', 'ueberschrift', 'abschnitt'],
@@ -114,7 +126,6 @@
 		},
 		{
 			id: 'h3',
-			badge: 'H3',
 			label: 'Überschrift 3',
 			description: 'Unterabschnitt',
 			keywords: ['h3', 'heading', 'untertitel', 'ueberschrift'],
@@ -122,7 +133,6 @@
 		},
 		{
 			id: 'h4',
-			badge: 'H4',
 			label: 'Überschrift 4',
 			description: 'Kleiner Zwischentitel',
 			keywords: ['h4', 'heading', 'ueberschrift'],
@@ -130,7 +140,6 @@
 		},
 		{
 			id: 'bullet',
-			badge: '•',
 			label: 'Aufzählung',
 			description: 'Einfache Stichpunktliste',
 			keywords: ['liste', 'bullet', 'ul', 'punkte'],
@@ -138,7 +147,6 @@
 		},
 		{
 			id: 'ordered',
-			badge: '1.',
 			label: 'Nummerierte Liste',
 			description: 'Schritt-für-Schritt-Reihenfolge',
 			keywords: ['nummer', 'ordered', 'ol', 'schritte', '1'],
@@ -146,7 +154,6 @@
 		},
 		{
 			id: 'todo',
-			badge: '[ ]',
 			label: 'Checkliste',
 			description: 'Aufgaben mit abhakbaren Kästchen',
 			keywords: ['todo', 'check', 'task', 'aufgaben', 'checkbox'],
@@ -154,7 +161,6 @@
 		},
 		{
 			id: 'code',
-			badge: '</>',
 			label: 'Codeblock',
 			description: 'Konfiguration oder Shell-Befehle mit Kopier-Button',
 			keywords: ['code', 'pre', 'bash', 'yaml', 'config', 'snippet'],
@@ -163,7 +169,6 @@
 		},
 		{
 			id: 'quote',
-			badge: '»',
 			label: 'Zitat / Hinweis',
 			description: 'Hervorgehobener Absatz mit Akzentlinie',
 			keywords: ['zitat', 'quote', 'blockquote', 'hinweis', 'callout'],
@@ -171,7 +176,6 @@
 		},
 		{
 			id: 'table',
-			badge: 'TBL',
 			label: 'Tabelle',
 			description: '3×3-Tabelle mit Kopfzeile',
 			keywords: ['tabelle', 'table', 'grid', 'matrix'],
@@ -185,7 +189,6 @@
 		},
 		{
 			id: 'divider',
-			badge: '—',
 			label: 'Trennlinie',
 			description: 'Horizontale Linie zwischen Abschnitten',
 			keywords: ['linie', 'hr', 'divider', 'trenner'],
@@ -193,7 +196,6 @@
 		},
 		{
 			id: 'image',
-			badge: 'IMG',
 			label: 'Bild hochladen',
 			description: 'PNG, JPG, WebP oder GIF direkt einfügen',
 			keywords: ['bild', 'image', 'foto', 'screenshot', 'upload'],
@@ -204,7 +206,6 @@
 		},
 		{
 			id: 'drawing',
-			badge: 'DRW',
 			label: 'Drawing aus Draw',
 			description: 'Bestehendes Drawing importieren oder neu zeichnen',
 			keywords: ['draw', 'drawing', 'excalidraw', 'diagramm', 'skizze', 'zeichnung', 'nyxcalidraw'],
@@ -299,8 +300,8 @@
 		const coords = ed.view.coordsAtPos(fromPos.pos);
 		const rootRect = rootEl.getBoundingClientRect();
 
-		const menuWidth = 280;
-		const menuEstHeight = 320;
+		const menuWidth = 300;
+		const menuEstHeight = 330;
 		const maxLeft = Math.max(8, rootRect.width - menuWidth - 8);
 		const left = clamp(coords.left - rootRect.left, 8, maxLeft);
 		const spaceBelow = typeof window !== 'undefined' ? window.innerHeight - coords.bottom : 400;
@@ -336,11 +337,16 @@
 		const end = ed.view.coordsAtPos(selection.to);
 		const rootRect = rootEl.getBoundingClientRect();
 		const center = (start.left + end.right) / 2 - rootRect.left;
-		const top = Math.max(46, Math.min(start.top, end.top) - rootRect.top - 44);
+		const top = Math.max(46, Math.min(start.top, end.top) - rootRect.top - 46);
 		const left = clamp(center, 150, Math.max(150, rootRect.width - 150));
 
 		bubblePos = { top, left };
 		bubbleOpen = true;
+	}
+
+	function triggerSlashFromButton() {
+		if (!editor) return;
+		editor.chain().focus().insertContent('/').run();
 	}
 
 	function executeSlashItem(item: SlashItem) {
@@ -369,7 +375,7 @@
 			const end = editor.view.coordsAtPos(selection.to);
 			const rootRect = rootEl.getBoundingClientRect();
 			const center = (start.left + end.right) / 2 - rootRect.left;
-			const top = Math.max(48, Math.min(start.top, end.top) - rootRect.top - 44);
+			const top = Math.max(48, Math.min(start.top, end.top) - rootRect.top - 46);
 			const halfWidth = Math.min(180, Math.max(120, rootRect.width / 2 - 12));
 			const left = clamp(center, halfWidth, Math.max(halfWidth, rootRect.width - halfWidth));
 			bubblePos = { top, left };
@@ -504,7 +510,8 @@
 					markedOptions: { gfm: true }
 				}),
 				Placeholder.configure({
-					placeholder: 'Schreibe los oder tippe „/“ für Blöcke (Überschrift, Code, Tabelle, Checkliste) …'
+					placeholder:
+						'Schreibe los oder tippe „/“ für Blöcke (Überschrift, Code, Tabelle, Drawing) …'
 				}),
 				Image.configure({
 					allowBase64: false
@@ -630,7 +637,7 @@
 		<div class="ribbon-group">
 			<button
 				type="button"
-				class="rb-btn"
+				class="rb-btn rb-btn--heading"
 				class:rb-btn--active={activeState.h2}
 				aria-pressed={activeState.h2}
 				aria-label="Überschrift 2"
@@ -642,7 +649,7 @@
 			</button>
 			<button
 				type="button"
-				class="rb-btn"
+				class="rb-btn rb-btn--heading"
 				class:rb-btn--active={activeState.h3}
 				aria-pressed={activeState.h3}
 				aria-label="Überschrift 3"
@@ -654,7 +661,7 @@
 			</button>
 			<button
 				type="button"
-				class="rb-btn"
+				class="rb-btn rb-btn--heading"
 				class:rb-btn--active={activeState.h4}
 				aria-pressed={activeState.h4}
 				aria-label="Überschrift 4"
@@ -671,7 +678,7 @@
 		<div class="ribbon-group">
 			<button
 				type="button"
-				class="rb-btn rb-btn--strong"
+				class="rb-btn"
 				class:rb-btn--active={activeState.bold}
 				aria-pressed={activeState.bold}
 				aria-label="Fett"
@@ -679,11 +686,13 @@
 				onclick={() => editor?.chain().focus().toggleBold().run()}
 				title="Fett (Strg+B)"
 			>
-				B
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M4.5 3h4a2.5 2.5 0 0 1 0 5h-4V3Zm0 5h4.75a2.5 2.5 0 0 1 0 5H4.5V8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+				</svg>
 			</button>
 			<button
 				type="button"
-				class="rb-btn rb-btn--italic"
+				class="rb-btn"
 				class:rb-btn--active={activeState.italic}
 				aria-pressed={activeState.italic}
 				aria-label="Kursiv"
@@ -691,11 +700,13 @@
 				onclick={() => editor?.chain().focus().toggleItalic().run()}
 				title="Kursiv (Strg+I)"
 			>
-				I
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+				</svg>
 			</button>
 			<button
 				type="button"
-				class="rb-btn rb-btn--strike"
+				class="rb-btn"
 				class:rb-btn--active={activeState.strike}
 				aria-pressed={activeState.strike}
 				aria-label="Durchgestrichen"
@@ -703,11 +714,13 @@
 				onclick={() => editor?.chain().focus().toggleStrike().run()}
 				title="Durchgestrichen"
 			>
-				S
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M2.5 8h11M10.8 5.2C10.5 3.9 9.4 3.2 7.8 3.2c-1.5 0-2.6.8-2.6 2 0 .7.3 1.2.9 1.6M5.2 10.7c.3 1.3 1.4 2.1 3 2.1 1.7 0 2.8-.8 2.8-2.1 0-.7-.3-1.2-.8-1.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+				</svg>
 			</button>
 			<button
 				type="button"
-				class="rb-btn mono"
+				class="rb-btn"
 				class:rb-btn--active={activeState.code}
 				aria-pressed={activeState.code}
 				aria-label="Inline-Code"
@@ -715,7 +728,9 @@
 				onclick={() => editor?.chain().focus().toggleCode().run()}
 				title="Inline-Code"
 			>
-				&lt;/&gt;
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
 			</button>
 			<button
 				type="button"
@@ -727,9 +742,11 @@
 					e.preventDefault();
 					void openLinkEditor();
 				}}
-				title="Link"
+				title="Link setzen"
 			>
-				Link
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M6.8 9.2a3 3 0 0 0 4.2.2l1.8-1.8a3 3 0 0 0-4.2-4.2L7.5 4.5M9.2 6.8a3 3 0 0 0-4.2-.2L3.2 8.4a3 3 0 0 0 4.2 4.2l1.1-1.1" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+				</svg>
 			</button>
 		</div>
 
@@ -741,33 +758,107 @@
 				class="rb-btn"
 				class:rb-btn--active={activeState.bulletList}
 				aria-pressed={activeState.bulletList}
+				aria-label="Aufzählung"
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleBulletList().run()}
 				title="Aufzählung"
 			>
-				Liste
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<circle cx="3" cy="4.2" r="1" fill="currentColor" />
+					<circle cx="3" cy="8" r="1" fill="currentColor" />
+					<circle cx="3" cy="11.8" r="1" fill="currentColor" />
+					<path d="M6 4.2h7.5M6 8h7.5M6 11.8h7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+				</svg>
 			</button>
 			<button
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.orderedList}
 				aria-pressed={activeState.orderedList}
+				aria-label="Nummerierte Liste"
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleOrderedList().run()}
 				title="Nummerierte Liste"
 			>
-				1. Liste
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M2.5 4.2h1v-2M2.5 8h1.5L2.5 10h1.5M2.5 11.8h1.5v2H2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+					<path d="M6.5 4.2h7M6.5 8h7M6.5 11.8h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+				</svg>
 			</button>
 			<button
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.taskList}
 				aria-pressed={activeState.taskList}
+				aria-label="Checkliste"
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleTaskList().run()}
 				title="Checkliste"
 			>
-				Checkliste
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<rect x="2" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.35" />
+					<path d="M3.2 4.7l.8.8 1.5-1.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+					<rect x="2" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.35" />
+					<path d="M8.8 4.8h5M8.8 11.2h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+				</svg>
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.blockquote}
+				aria-pressed={activeState.blockquote}
+				aria-label="Zitat"
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => editor?.chain().focus().toggleBlockquote().run()}
+				title="Zitat / Hinweis"
+			>
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M3 3.5v9M6.5 5h7M6.5 8h7M6.5 11h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+				</svg>
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.codeBlock}
+				aria-pressed={activeState.codeBlock}
+				aria-label="Codeblock"
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => editor?.chain().focus().toggleCodeBlock({ language: 'bash' }).run()}
+				title="Codeblock"
+			>
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<rect x="2" y="2.5" width="12" height="11" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+					<path d="M5.5 6.2L4 8l1.5 1.8M10.5 6.2L12 8l-1.5 1.8M8.6 5.8L7.4 10.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.table}
+				aria-pressed={activeState.table}
+				aria-label="Tabelle einfügen"
+				disabled={activeState.table}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() =>
+					editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+				title="Tabelle einfügen"
+			>
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35" />
+					<path d="M2 6.2h12M2 9.8h12M6.2 2.5v11M10.2 2.5v11" stroke="currentColor" stroke-width="1.25" />
+				</svg>
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				aria-label="Trennlinie"
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => editor?.chain().focus().setHorizontalRule().run()}
+				title="Trennlinie"
+			>
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M2.5 8h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+				</svg>
 			</button>
 		</div>
 
@@ -777,56 +868,17 @@
 			<button
 				type="button"
 				class="rb-btn"
-				class:rb-btn--active={activeState.blockquote}
-				aria-pressed={activeState.blockquote}
-				onmousedown={(e) => e.preventDefault()}
-				onclick={() => editor?.chain().focus().toggleBlockquote().run()}
-				title="Zitat"
-			>
-				Zitat
-			</button>
-			<button
-				type="button"
-				class="rb-btn"
-				class:rb-btn--active={activeState.codeBlock}
-				aria-pressed={activeState.codeBlock}
-				onmousedown={(e) => e.preventDefault()}
-				onclick={() => editor?.chain().focus().toggleCodeBlock({ language: 'bash' }).run()}
-				title="Codeblock"
-			>
-				Code
-			</button>
-			<button
-				type="button"
-				class="rb-btn"
-				class:rb-btn--active={activeState.table}
-				aria-pressed={activeState.table}
-				disabled={activeState.table}
-				onmousedown={(e) => e.preventDefault()}
-				onclick={() =>
-					editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-				title="Tabelle einfügen"
-			>
-				Tabelle
-			</button>
-			<button
-				type="button"
-				class="rb-btn"
-				onmousedown={(e) => e.preventDefault()}
-				onclick={() => editor?.chain().focus().setHorizontalRule().run()}
-				title="Trennlinie"
-			>
-				Linie
-			</button>
-			<button
-				type="button"
-				class="rb-btn"
+				aria-label="Bild hochladen"
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => fileInputEl?.click()}
 				disabled={uploading}
 				title="Bild hochladen"
 			>
-				{uploading ? 'Lädt …' : 'Bild'}
+				<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<rect x="2" y="2.8" width="12" height="10.4" rx="1.6" stroke="currentColor" stroke-width="1.35" />
+					<circle cx="5.6" cy="6.2" r="1.1" fill="currentColor" />
+					<path d="M2.8 11.4l3.2-3.2 2.5 2.5 1.8-1.8 2.9 2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
 			</button>
 			{#if drawEnabled}
 				<button
@@ -839,13 +891,25 @@
 					}}
 					title="Drawing aus Draw einfügen oder neu erstellen"
 				>
-					Drawing
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M11.5 2.5l2 2-7.5 7.5-3 .75.75-3L11.5 2.5Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
+					</svg>
+					<span>Draw</span>
 				</button>
 			{/if}
 		</div>
 
 		<div class="ribbon-right">
-			<span class="slash-hint mono">/ Blöcke</span>
+			<button
+				type="button"
+				class="rb-slash-btn"
+				onmousedown={(e) => e.preventDefault()}
+				onclick={triggerSlashFromButton}
+				title="Block-Menü öffnen (oder „/“ tippen)"
+				aria-label="Block-Menü öffnen"
+			>
+				/
+			</button>
 			<button
 				type="button"
 				class="rb-btn"
@@ -855,8 +919,8 @@
 				title="Rückgängig (Strg+Z)"
 				aria-label="Rückgängig"
 			>
-				<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-					<path d="M5.5 4.5 2.5 7.5l3 3M3 7.5h7a3.5 3.5 0 1 1 0 7H7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+				<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M5.5 4.5L2.5 7.5l3 3M3 7.5h7a3.25 3.25 0 1 1 0 6.5H7.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
 				</svg>
 			</button>
 			<button
@@ -868,8 +932,8 @@
 				title="Wiederherstellen (Strg+Y)"
 				aria-label="Wiederherstellen"
 			>
-				<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-					<path d="M10.5 4.5 13.5 7.5l-3 3M13 7.5H6a3.5 3.5 0 1 0 0 7h2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+				<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<path d="M10.5 4.5l3 3-3 3M13 7.5H6a3.25 3.25 0 1 0 0 6.5h2.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
 				</svg>
 			</button>
 		</div>
@@ -878,20 +942,20 @@
 	{#if activeState.codeBlock}
 		<div class="context-bar" role="region" aria-label="Codeblock-Einstellungen">
 			<label class="context-field">
-				<span>Sprache / Dateiname</span>
+				<span>Sprache / Datei</span>
 				<input
 					type="text"
-					class="mono context-input"
+					class="context-input context-input--mono"
 					value={activeState.codeLang}
 					oninput={(e) => updateCodeBlockLanguage(e.currentTarget.value)}
-					placeholder="z. B. bash oder haproxy:/etc/haproxy/haproxy.cfg"
+					placeholder="z. B. bash oder nginx:/etc/nginx.conf"
 				/>
 			</label>
 			<div class="context-presets">
 				{#each CODE_LANG_PRESETS as lang}
 					<button
 						type="button"
-						class="ctx-chip mono"
+						class="ctx-chip ctx-chip--mono"
 						class:ctx-chip--active={activeState.codeLang === lang}
 						onclick={() => updateCodeBlockLanguage(lang)}
 					>
@@ -943,9 +1007,15 @@
 		<div class="context-bar context-bar--image" role="region" aria-label="Bild- und Drawing-Werkzeuge">
 			{#if selectedDrawingMeta?.draw_drawing_id}
 				<div class="draw-ctx-row">
-					<span class="draw-ctx-badge mono">
-						Draw · {selectedDrawingMeta.draw_drawing_name || 'Drawing'} · {selectedDrawingMeta.draw_space === 'team' ? 'Team' : 'Private'}
-					</span>
+					<div class="draw-ctx-meta">
+						<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path d="M11.5 2.5l2 2-7.5 7.5-3 .75.75-3L11.5 2.5Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
+						</svg>
+						<span class="draw-ctx-name">{selectedDrawingMeta.draw_drawing_name || 'Drawing'}</span>
+						<span class="draw-ctx-space">
+							{selectedDrawingMeta.draw_space === 'team' ? 'Team' : 'Private'}
+						</span>
+					</div>
 					<div class="draw-ctx-actions">
 						{#if drawEnabled}
 							<button
@@ -1033,7 +1103,7 @@
 					<input
 						bind:this={linkInputEl}
 						type="url"
-						class="link-input mono"
+						class="link-input"
 						bind:value={linkDraft}
 						onkeydown={(e) => {
 							if (e.key === 'Escape') {
@@ -1049,13 +1119,15 @@
 						<button type="button" class="bb-btn" onclick={removeLink}>Lösen</button>
 					{/if}
 					<button type="button" class="bb-btn" aria-label="Schließen" onclick={closeLinkEditor}>
-						×
+						<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+						</svg>
 					</button>
 				</form>
 			{:else}
 				<button
 					type="button"
-					class="bb-btn rb-btn--strong"
+					class="bb-btn"
 					class:bb-btn--active={activeState.bold}
 					aria-pressed={activeState.bold}
 					aria-label="Fett"
@@ -1065,11 +1137,13 @@
 					}}
 					title="Fett"
 				>
-					B
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M4.5 3h4a2.5 2.5 0 0 1 0 5h-4V3Zm0 5h4.75a2.5 2.5 0 0 1 0 5H4.5V8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+					</svg>
 				</button>
 				<button
 					type="button"
-					class="bb-btn rb-btn--italic"
+					class="bb-btn"
 					class:bb-btn--active={activeState.italic}
 					aria-pressed={activeState.italic}
 					aria-label="Kursiv"
@@ -1079,11 +1153,13 @@
 					}}
 					title="Kursiv"
 				>
-					I
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+					</svg>
 				</button>
 				<button
 					type="button"
-					class="bb-btn rb-btn--strike"
+					class="bb-btn"
 					class:bb-btn--active={activeState.strike}
 					aria-pressed={activeState.strike}
 					aria-label="Durchgestrichen"
@@ -1093,11 +1169,13 @@
 					}}
 					title="Durchgestrichen"
 				>
-					S
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M2.5 8h11M10.8 5.2C10.5 3.9 9.4 3.2 7.8 3.2c-1.5 0-2.6.8-2.6 2 0 .7.3 1.2.9 1.6M5.2 10.7c.3 1.3 1.4 2.1 3 2.1 1.7 0 2.8-.8 2.8-2.1 0-.7-.3-1.2-.8-1.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+					</svg>
 				</button>
 				<button
 					type="button"
-					class="bb-btn mono"
+					class="bb-btn"
 					class:bb-btn--active={activeState.code}
 					aria-pressed={activeState.code}
 					aria-label="Inline-Code"
@@ -1107,7 +1185,9 @@
 					}}
 					title="Inline-Code"
 				>
-					&lt;/&gt;
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
 				</button>
 				<span class="bb-sep" aria-hidden="true"></span>
 				<button
@@ -1122,11 +1202,13 @@
 					}}
 					title="Link setzen"
 				>
-					Link
+					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M6.8 9.2a3 3 0 0 0 4.2.2l1.8-1.8a3 3 0 0 0-4.2-4.2L7.5 4.5M9.2 6.8a3 3 0 0 0-4.2-.2L3.2 8.4a3 3 0 0 0 4.2 4.2l1.1-1.1" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+					</svg>
 				</button>
 				<button
 					type="button"
-					class="bb-btn"
+					class="bb-btn bb-btn--text"
 					class:bb-btn--active={activeState.h2}
 					aria-pressed={activeState.h2}
 					aria-label="Überschrift 2"
@@ -1140,7 +1222,7 @@
 				</button>
 				<button
 					type="button"
-					class="bb-btn"
+					class="bb-btn bb-btn--text"
 					class:bb-btn--active={activeState.h3}
 					aria-pressed={activeState.h3}
 					aria-label="Überschrift 3"
@@ -1166,7 +1248,7 @@
 			<div class="slash-head">
 				<span>Block einfügen</span>
 				{#if slashQuery}
-					<span class="mono slash-q">/{slashQuery}</span>
+					<span class="slash-q">/{slashQuery}</span>
 				{/if}
 			</div>
 			{#if filteredSlashItems.length === 0}
@@ -1187,7 +1269,61 @@
 									executeSlashItem(item);
 								}}
 							>
-								<span class="slash-badge mono">{item.badge}</span>
+								<span class="slash-icon">
+									{#if item.id === 'h2'}
+										<span class="slash-h">H2</span>
+									{:else if item.id === 'h3'}
+										<span class="slash-h">H3</span>
+									{:else if item.id === 'h4'}
+										<span class="slash-h">H4</span>
+									{:else if item.id === 'bullet'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<circle cx="3" cy="4.2" r="1" fill="currentColor" />
+											<circle cx="3" cy="8" r="1" fill="currentColor" />
+											<circle cx="3" cy="11.8" r="1" fill="currentColor" />
+											<path d="M6 4.2h7.5M6 8h7.5M6 11.8h7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+										</svg>
+									{:else if item.id === 'ordered'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path d="M2.5 4.2h1v-2M2.5 8h1.5L2.5 10h1.5M2.5 11.8h1.5v2H2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+											<path d="M6.5 4.2h7M6.5 8h7M6.5 11.8h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+										</svg>
+									{:else if item.id === 'todo'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<rect x="2" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.35" />
+											<path d="M3.2 4.7l.8.8 1.5-1.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+											<rect x="2" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.35" />
+											<path d="M8.8 4.8h5M8.8 11.2h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+										</svg>
+									{:else if item.id === 'code'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+										</svg>
+									{:else if item.id === 'quote'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path d="M3 3.5v9M6.5 5h7M6.5 8h7M6.5 11h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+										</svg>
+									{:else if item.id === 'table'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35" />
+											<path d="M2 6.2h12M2 9.8h12M6.2 2.5v11M10.2 2.5v11" stroke="currentColor" stroke-width="1.25" />
+										</svg>
+									{:else if item.id === 'divider'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path d="M2.5 8h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+										</svg>
+									{:else if item.id === 'image'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<rect x="2" y="2.8" width="12" height="10.4" rx="1.6" stroke="currentColor" stroke-width="1.35" />
+											<circle cx="5.6" cy="6.2" r="1.1" fill="currentColor" />
+											<path d="M2.8 11.4l3.2-3.2 2.5 2.5 1.8-1.8 2.9 2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+										</svg>
+									{:else if item.id === 'drawing'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path d="M11.5 2.5l2 2-7.5 7.5-3 .75.75-3L11.5 2.5Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
+										</svg>
+									{/if}
+								</span>
 								<span class="slash-copy">
 									<span class="slash-label">{item.label}</span>
 									<span class="slash-desc">{item.description}</span>
@@ -1217,16 +1353,17 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 2px;
-		padding: 7px 0;
-		margin-bottom: var(--space-4);
+		padding: 6px 0;
+		margin-bottom: 18px;
 		background-color: var(--bg-page);
+		border-top: 1px solid var(--line-hairline);
 		border-bottom: 1px solid var(--line-hairline);
 	}
 
 	.ribbon-group {
 		display: inline-flex;
 		align-items: center;
-		gap: 2px;
+		gap: 1px;
 	}
 
 	.ribbon-right {
@@ -1236,21 +1373,10 @@
 		gap: 2px;
 	}
 
-	.slash-hint {
-		font-size: 10.5px;
-		color: var(--ink-muted);
-		padding: 2px 6px;
-		border-radius: var(--radius-xs);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-subtle);
-		margin-right: 2px;
-		white-space: nowrap;
-	}
-
 	.rb-sep {
 		width: 1px;
 		height: 16px;
-		margin: 0 3px;
+		margin: 0 4px;
 		background-color: var(--line-hairline);
 		flex: none;
 	}
@@ -1259,13 +1385,14 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+		gap: 5px;
 		min-width: 28px;
 		height: 28px;
-		padding: 0 7px;
+		padding: 0 6px;
 		border: 1px solid transparent;
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		background: transparent;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		white-space: nowrap;
 		color: var(--ink-secondary);
@@ -1274,6 +1401,11 @@
 			background-color 120ms var(--ease),
 			color 120ms var(--ease),
 			border-color 120ms var(--ease);
+	}
+
+	.rb-btn--heading {
+		font-weight: 600;
+		letter-spacing: -0.02em;
 	}
 
 	.rb-btn:hover:not(:disabled) {
@@ -1288,33 +1420,61 @@
 
 	.rb-btn--active {
 		background-color: var(--accent-soft);
-		border-color: var(--accent);
 		color: var(--accent);
 	}
 
-	.rb-btn--strong {
-		font-weight: 600;
+	.rb-btn--draw {
+		padding: 0 8px;
+		color: var(--accent);
 	}
 
-	.rb-btn--italic {
-		font-style: italic;
-		font-family: var(--font-serif);
+	.rb-btn--draw:hover:not(:disabled) {
+		background-color: var(--accent-soft);
+		color: var(--accent);
 	}
 
-	.rb-btn--strike {
-		text-decoration: line-through;
+	.rb-slash-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 26px;
+		height: 26px;
+		margin-right: 2px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-mono);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-muted);
+		cursor: pointer;
+		transition:
+			border-color 120ms var(--ease),
+			color 120ms var(--ease);
 	}
 
+	.rb-slash-btn:hover {
+		border-color: var(--line-control);
+		color: var(--ink-primary);
+	}
+
+	/* Contextual Block Bar */
 	.context-bar {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2);
-		padding: 8px 12px;
-		margin-bottom: var(--space-4);
+		gap: 8px;
+		padding: 10px 12px;
+		margin-bottom: 16px;
 		border: 1px solid var(--line-hairline);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-md);
 		background-color: var(--bg-subtle);
+	}
+
+	.context-bar--image {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
 	}
 
 	.context-label {
@@ -1329,19 +1489,25 @@
 		align-items: center;
 		gap: 8px;
 		font-size: 12px;
-		color: var(--ink-muted);
+		font-weight: 500;
+		color: var(--ink-secondary);
 	}
 
 	.context-input {
-		width: 260px;
+		width: 240px;
 		max-width: 100%;
-		height: 28px;
-		padding: 0 8px;
+		height: 30px;
+		padding: 0 9px;
 		border: 1px solid var(--line-control);
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
-		font-size: 12px;
+		font-size: 12.5px;
 		color: var(--ink-primary);
+	}
+
+	.context-input--mono {
+		font-family: var(--font-mono);
+		font-size: 12px;
 	}
 
 	.context-presets {
@@ -1351,19 +1517,34 @@
 	}
 
 	.ctx-chip {
-		height: 26px;
-		padding: 0 8px;
+		height: 28px;
+		padding: 0 9px;
 		border: 1px solid var(--line-hairline);
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
-		font-size: 11px;
+		font-size: 12px;
+		font-weight: 500;
 		color: var(--ink-secondary);
 		cursor: pointer;
+		transition:
+			border-color 120ms var(--ease),
+			color 120ms var(--ease),
+			background-color 120ms var(--ease);
 	}
 
-	.ctx-chip:hover {
-		border-color: var(--ink-muted);
+	.ctx-chip--mono {
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+	}
+
+	.ctx-chip:hover:not(:disabled) {
+		border-color: var(--line-control);
 		color: var(--ink-primary);
+	}
+
+	.ctx-chip:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	.ctx-chip--active {
@@ -1374,26 +1555,73 @@
 
 	.ctx-chip--danger {
 		color: var(--status-danger);
-		border-color: var(--line-hairline);
 	}
 
-	.ctx-chip--danger:hover {
+	.ctx-chip--danger:hover:not(:disabled) {
 		border-color: var(--status-danger);
 	}
 
-	.editor-mount {
-		flex: 1;
-		min-height: 460px;
-		border-radius: var(--radius-xs);
+	.draw-ctx-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 	}
 
-	.editor-mount:focus-within {
-		box-shadow: -2px 0 0 0 var(--accent-soft);
+	.draw-ctx-meta {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12.5px;
+		color: var(--accent);
+	}
+
+	.draw-ctx-name {
+		font-weight: 600;
+		color: var(--ink-primary);
+	}
+
+	.draw-ctx-space {
+		padding: 2px 6px;
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		border: 1px solid var(--line-hairline);
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.draw-ctx-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.img-ctx-fields {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+
+	.img-ctx-fields .context-field {
+		flex: 1 1 220px;
+	}
+
+	.img-ctx-fields .context-input {
+		flex: 1;
+		width: auto;
+	}
+
+	/* Editor Surface */
+	.editor-mount {
+		flex: 1;
+		min-height: 480px;
 	}
 
 	.editor-mount :global(.notion-prose) {
-		min-height: 460px;
-		padding: 4px 0 120px;
+		min-height: 480px;
+		padding: 2px 0 140px;
 		outline: none;
 		overflow-x: auto;
 	}
@@ -1408,7 +1636,7 @@
 
 	.editor-mount :global(.notion-prose pre) {
 		padding: 14px 16px;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-md);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
 		overflow-x: auto;
@@ -1421,7 +1649,7 @@
 		background: none;
 		font-family: var(--font-mono);
 		font-size: 13px;
-		line-height: 1.6;
+		line-height: 1.62;
 	}
 
 	.editor-mount :global(.notion-prose img) {
@@ -1431,6 +1659,24 @@
 		margin: var(--space-4) 0;
 		border-radius: var(--radius-md);
 		border: 1px solid var(--line-hairline);
+		cursor: pointer;
+	}
+
+	.editor-mount :global(.notion-prose img.ProseMirror-selectednode) {
+		outline: 2px solid var(--accent);
+		outline-offset: 3px;
+	}
+
+	.editor-mount :global(img[data-drawing-snapshot='true']) {
+		padding: 16px;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--line-hairline);
+		background-color: transparent;
+	}
+
+	:global(:root[data-theme='dark']) .editor-mount :global(img[data-drawing-snapshot='true']) {
+		border-color: var(--line-hairline);
+		filter: invert(93%) hue-rotate(180deg);
 	}
 
 	.editor-mount :global(.notion-prose ul[data-type='taskList']) {
@@ -1499,23 +1745,29 @@
 		align-items: center;
 		gap: 2px;
 		padding: 4px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-md);
 		background-color: var(--bg-page);
 		box-shadow: var(--shadow-popover);
 	}
 
 	.bb-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		min-width: 28px;
 		height: 28px;
-		padding: 0 8px;
+		padding: 0 7px;
 		border: 0;
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		background: transparent;
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-primary);
 		cursor: pointer;
+	}
+
+	.bb-btn--text {
+		font-weight: 600;
 	}
 
 	.bb-btn:hover {
@@ -1551,8 +1803,9 @@
 		height: 28px;
 		padding: 0 8px;
 		border: 1px solid var(--line-control);
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		background-color: var(--bg-subtle);
+		font-family: var(--font-mono);
 		font-size: 12px;
 	}
 
@@ -1560,27 +1813,29 @@
 	.slash-menu {
 		position: absolute;
 		z-index: 35;
-		width: min(280px, calc(100vw - 32px));
-		max-height: 330px;
+		width: min(300px, calc(100vw - 32px));
+		max-height: 340px;
 		overflow-y: auto;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-md);
 		background-color: var(--bg-page);
 		box-shadow: var(--shadow-popover);
+		scrollbar-width: thin;
+		scrollbar-color: var(--line-hairline) transparent;
 	}
 
 	.slash-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 7px 10px;
+		padding: 8px 12px;
 		border-bottom: 1px solid var(--line-hairline);
-		font-size: 11px;
-		font-weight: 500;
+		font-size: 12px;
+		font-weight: 600;
 		color: var(--ink-muted);
 	}
 
 	.slash-q {
+		font-family: var(--font-mono);
 		color: var(--accent);
 	}
 
@@ -1597,7 +1852,7 @@
 		gap: 10px;
 		padding: 7px 8px;
 		border: 0;
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		background: transparent;
 		text-align: left;
 		cursor: pointer;
@@ -1608,23 +1863,28 @@
 		background-color: var(--bg-subtle);
 	}
 
-	.slash-badge {
+	.slash-icon {
 		flex: none;
 		width: 30px;
-		height: 26px;
+		height: 30px;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		border-radius: var(--radius-xs);
+		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
-		font-size: 11px;
-		font-weight: 500;
-		color: var(--ink-primary);
+		color: var(--ink-secondary);
 	}
 
-	.slash-item--active .slash-badge {
+	.slash-h {
+		font-size: 11.5px;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+	}
+
+	.slash-item--active .slash-icon {
 		border-color: var(--accent);
+		background-color: var(--accent-soft);
 		color: var(--accent);
 	}
 
@@ -1642,7 +1902,7 @@
 	}
 
 	.slash-desc {
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--ink-muted);
 		white-space: nowrap;
 		overflow: hidden;
@@ -1650,12 +1910,13 @@
 	}
 
 	.slash-empty {
-		padding: 12px 10px;
-		font-size: 12px;
+		padding: 14px 12px;
+		font-size: 12.5px;
 		color: var(--ink-muted);
 	}
 
 	.rb-btn:focus-visible,
+	.rb-slash-btn:focus-visible,
 	.ctx-chip:focus-visible,
 	.bb-btn:focus-visible,
 	.slash-item:focus-visible,
@@ -1663,59 +1924,6 @@
 	.link-input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
-	}
-
-	.rb-btn--draw {
-		color: var(--accent);
-	}
-
-	.context-bar--image {
-		flex-direction: column;
-		align-items: stretch;
-		gap: 8px;
-	}
-
-	.draw-ctx-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-	}
-
-	.draw-ctx-badge {
-		font-size: 11px;
-		color: var(--accent);
-		font-weight: 500;
-	}
-
-	.draw-ctx-actions {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-	}
-
-	.img-ctx-fields {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-	}
-
-	.img-ctx-fields .context-field {
-		flex: 1 1 200px;
-	}
-
-	.editor-mount :global(img[data-drawing-snapshot='true']) {
-		padding: 16px;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: transparent;
-	}
-
-	:global(:root[data-theme='dark']) .editor-mount :global(img[data-drawing-snapshot='true']) {
-		border-color: transparent;
-		filter: invert(93%) hue-rotate(180deg);
 	}
 
 	@media (max-width: 760px) {
