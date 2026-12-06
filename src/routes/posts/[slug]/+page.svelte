@@ -151,7 +151,7 @@
 			<div class="breadcrumb">
 				<a href="/" class="crumb-back">Alle Beiträge</a>
 				<span class="crumb-sep" aria-hidden="true">/</span>
-				<span class="mono crumb-issue">Ausgabe {formatIssueNumber(data.post.issue_number)}</span>
+				<span class="mono crumb-issue">Beitrag {formatIssueNumber(data.post.issue_number)}</span>
 				<a href="/?topic={encodeURIComponent(data.post.topic)}" class="topic-tag">
 					{data.post.topic}
 				</a>
@@ -258,16 +258,16 @@
 					<span>
 						Veröffentlicht im Thema
 						<a href="/?topic={encodeURIComponent(data.post.topic)}">{data.post.topic}</a> · Neue
-						Ausgaben per <a href="/#rss">RSS-Feed</a> abonnieren.
+						Beiträge per <a href="/#rss">RSS-Feed</a> abonnieren.
 					</span>
 				</div>
 
-				<nav class="article-nav" aria-label="Weitere Ausgaben">
+				<nav class="article-nav" aria-label="Weitere Beiträge">
 					<div class="art-nav-slot">
 						{#if data.olderPost}
 							<a href="/posts/{data.olderPost.slug}" class="art-nav-link">
 								<span class="mono art-nav-label">
-									Vorherige Ausgabe · {formatIssueNumber(data.olderPost.issue_number)}
+									Vorheriger Beitrag · {formatIssueNumber(data.olderPost.issue_number)}
 								</span>
 								<span class="art-nav-title">{data.olderPost.title}</span>
 							</a>
@@ -278,7 +278,7 @@
 						{#if data.newerPost}
 							<a href="/posts/{data.newerPost.slug}" class="art-nav-link art-nav-link--right">
 								<span class="mono art-nav-label">
-									Neuere Ausgabe · {formatIssueNumber(data.newerPost.issue_number)}
+									Neuerer Beitrag · {formatIssueNumber(data.newerPost.issue_number)}
 								</span>
 								<span class="art-nav-title">{data.newerPost.title}</span>
 							</a>

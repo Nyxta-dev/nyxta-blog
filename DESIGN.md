@@ -55,11 +55,10 @@ Design contract locked to Figma file [`nyxta.dev — Blog & Minimal CMS`](https:
 
 ## Typography
 
-All three families are self-hosted via `@fontsource` (`latin` + `latin-ext` subsets only, zero external font requests):
+Self-hosted via `@fontsource` (`latin` + `latin-ext` subsets only, zero external font requests):
 
-- **Display & UI Sans:** `Archivo` (`400`, `500`, `600`) — tight negative tracking (`-0.025em`) on `>= 28px` headings, `text-wrap: balance`.
-- **Editorial Reading Serif:** `Source Serif 4` (`400`, `400-italic`, `600`) — long-form prose (`18px / 30px`, `680px` measure, `text-wrap: pretty`) and lead decks.
-- **Technical Monospace:** `IBM Plex Mono` (`400`, `500`) — issue numbers, slugs, code blocks, dates, and raw Markdown editor.
+- **Primary Family (UI, Display & Editorial Prose):** `Montserrat` (`400`, `400-italic`, `500`, `600`, `700`) — tight negative tracking (`-0.025em`) on `>= 28px` headings (`text-wrap: balance`), `16.5px / 1.72` long-form prose (`680px` measure, `text-wrap: pretty`), and `tabular-nums` for metadata, dates, and counters.
+- **Code Only:** `IBM Plex Mono` (`400`, `500`) — exclusively inside `<pre>`, `<code>` blocks, and the raw Markdown editor textarea.
 
 ## Components
 

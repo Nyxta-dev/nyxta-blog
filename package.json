@@ -20,9 +20,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource/archivo": "^5.2.5",
     "@fontsource/ibm-plex-mono": "^5.2.5",
-    "@fontsource/source-serif-4": "^5.2.5",
+    "@fontsource/montserrat": "^5.3.1",
     "@tiptap/core": "^3.35.1",
     "@tiptap/extension-image": "^3.35.1",
     "@tiptap/extension-list": "^3.35.1",

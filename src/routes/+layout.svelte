@@ -1,16 +1,14 @@
 <script lang="ts">
-	import '@fontsource/archivo/latin-400.css';
-	import '@fontsource/archivo/latin-ext-400.css';
-	import '@fontsource/archivo/latin-500.css';
-	import '@fontsource/archivo/latin-ext-500.css';
-	import '@fontsource/archivo/latin-600.css';
-	import '@fontsource/archivo/latin-ext-600.css';
-	import '@fontsource/source-serif-4/latin-400.css';
-	import '@fontsource/source-serif-4/latin-ext-400.css';
-	import '@fontsource/source-serif-4/latin-400-italic.css';
-	import '@fontsource/source-serif-4/latin-ext-400-italic.css';
-	import '@fontsource/source-serif-4/latin-600.css';
-	import '@fontsource/source-serif-4/latin-ext-600.css';
+	import '@fontsource/montserrat/latin-400.css';
+	import '@fontsource/montserrat/latin-ext-400.css';
+	import '@fontsource/montserrat/latin-400-italic.css';
+	import '@fontsource/montserrat/latin-ext-400-italic.css';
+	import '@fontsource/montserrat/latin-500.css';
+	import '@fontsource/montserrat/latin-ext-500.css';
+	import '@fontsource/montserrat/latin-600.css';
+	import '@fontsource/montserrat/latin-ext-600.css';
+	import '@fontsource/montserrat/latin-700.css';
+	import '@fontsource/montserrat/latin-ext-700.css';
 	import '@fontsource/ibm-plex-mono/latin-400.css';
 	import '@fontsource/ibm-plex-mono/latin-ext-400.css';
 	import '@fontsource/ibm-plex-mono/latin-500.css';

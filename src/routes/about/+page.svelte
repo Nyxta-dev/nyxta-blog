@@ -6,7 +6,7 @@
 	<title>Über — nyxta.dev</title>
 	<meta
 		name="description"
-		content="Über nyxta.dev: Bauprotokolle und technische Notizen von Cedric und Tom rund um selbst gehostete Infrastruktur, Sicherheit und eigene Werkzeuge."
+		content="Über nyxta.dev: Security-Beiträge von Cedric und Tom mit Open-Source-Werkzeugen und einfachen Lösungen für reale Probleme im Betrieb."
 	/>
 </svelte:head>
 
@@ -15,12 +15,13 @@
 		<h1>Über nyxta.dev</h1>
 		<div class="prose">
 			<p>
-				Auf nyxta.dev schreiben Cedric und Tom über Infrastruktur, Sicherheit, Netzwerke und
-				eigene kleine Werkzeuge, die aus dem täglichen Betrieb unseres Clusters entstehen.
+				Auf nyxta.dev schreiben Cedric und Tom über IT-Sicherheit und zeigen, wie sich konkrete
+				Probleme im Betrieb mit Open-Source-Werkzeugen und einfachen, verständlichen Lösungen
+				meistern lassen.
 			</p>
 			<p>
-				Die Beiträge erscheinen ohne festen Zeitplan — immer dann, wenn ein Aufbau im echten Betrieb
-				standgehalten hat und es sich lohnt, die Konfiguration samt Fallstricken sauber aufzuschreiben.
+				Statt überkomplexer Enterprise-Setups dokumentieren wir hier Ansätze, die in der Praxis
+				standhalten — inklusive vollständiger Konfigurationen und der typischen Stolpersteine.
 			</p>
 			<h2>Technik hinter diesem Blog</h2>
 			<p>

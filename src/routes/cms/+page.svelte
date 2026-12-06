@@ -1990,7 +1990,7 @@
 									<span>Live-Vorschau</span>
 									<span class="mono preview-issue">
 										{selectedPost.issue_number
-											? `Ausgabe ${formatIssueNumber(selectedPost.issue_number)}`
+											? `Beitrag ${formatIssueNumber(selectedPost.issue_number)}`
 											: 'Entwurf'}
 									</span>
 									<span class="topic-tag">{topic || 'Notizen'}</span>
@@ -3031,6 +3031,7 @@
 		border: 0;
 		resize: vertical;
 		background-color: var(--bg-page);
+		font-family: var(--font-mono);
 		font-size: 13.5px;
 		line-height: 1.65;
 		color: var(--ink-primary);

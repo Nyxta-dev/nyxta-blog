@@ -4,7 +4,7 @@
 	const status = $derived(page.status || 404);
 	const message = $derived(
 		status === 404
-			? 'Diese Seite oder Ausgabe existiert nicht oder wurde unter einer anderen Adresse veröffentlicht.'
+			? 'Diese Seite oder dieser Beitrag existiert nicht oder wurde unter einer anderen Adresse veröffentlicht.'
 			: page.error?.message || 'Beim Laden dieser Seite ist ein unerwarteter Fehler aufgetreten.'
 	);
 </script>

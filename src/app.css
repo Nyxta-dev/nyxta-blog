@@ -24,8 +24,8 @@
 	--shadow-popover: 0 8px 24px rgba(16, 18, 22, 0.12);
 
 	/* Typography */
-	--font-display: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
-	--font-serif: 'Source Serif 4', Georgia, serif;
+	--font-display: 'Montserrat', 'Helvetica Neue', Arial, sans-serif;
+	--font-serif: 'Montserrat', 'Helvetica Neue', Arial, sans-serif;
 	--font-mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
 
 	/* Spacing (4px base grid) */
@@ -179,7 +179,7 @@ textarea {
 }
 
 .mono {
-	font-family: var(--font-mono);
+	font-family: var(--font-display);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -334,11 +334,11 @@ button.topic-tag:hover {
 	color: var(--status-draft);
 }
 
-/* Editorial Prose (Source Serif 4 long-form reading) */
+/* Editorial Prose (Montserrat long-form reading) */
 .prose {
-	font-family: var(--font-serif);
-	font-size: 18px;
-	line-height: 1.68;
+	font-family: var(--font-display);
+	font-size: 16.5px;
+	line-height: 1.72;
 	color: var(--ink-primary);
 }
 

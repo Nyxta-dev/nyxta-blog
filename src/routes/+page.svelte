@@ -56,7 +56,7 @@
 	<title>{data.activeTopic ? `${data.activeTopic} — nyxta.dev` : 'nyxta.dev'}</title>
 	<meta
 		name="description"
-		content="Ein Blog von Cedric und Tom über selbst gehostete Infrastruktur, Netzwerke, Sicherheit und eigene Werkzeuge — mit echten Konfigurationen aus dem Betrieb."
+		content="Ein Security-Blog von Cedric und Tom: Open-Source-Werkzeuge und einfache, praxisnahe Lösungen für reale Probleme bei Servern, Netzwerken und Web-Diensten."
 	/>
 </svelte:head>
 
@@ -66,12 +66,11 @@
 	<section class="intro" aria-labelledby="front-heading">
 		<div class="intro-main">
 			<h1 id="front-heading" class="intro-title">
-				Ein Blog über eigene Infrastruktur, Netze und Sicherheit.
+				Security-Themen, Open Source und einfache Lösungen.
 			</h1>
 			<p class="intro-deck">
-				Auf nyxta.dev halten Cedric und Tom fest, was im eigenen Betrieb funktioniert hat — mit
-				vollständigen Konfigurationen, Architekturen und den Fallstricken, die erst im Alltag
-				auffallen.
+				Auf nyxta.dev zeigen Cedric und Tom, wie sich typische Sicherheitsprobleme im eigenen Betrieb
+				mit Open-Source-Werkzeugen und einfachen, nachvollziehbaren Lösungen sauber lösen lassen.
 			</p>
 			<div class="intro-facts">
 				<span>Ohne Werbung &amp; Tracking</span>
@@ -81,23 +80,27 @@
 		</div>
 
 		<div class="intro-scope">
-			<h2 class="scope-heading">Was wir hier erklären</h2>
+			<h2 class="scope-heading">Worum es hier geht</h2>
 			<dl class="scope-list">
 				<div class="scope-item">
-					<dt>Infrastruktur &amp; Betrieb</dt>
+					<dt>IT-Sicherheit &amp; Schutz</dt>
 					<dd>
-						Selbst gehostete Server, Container-Cluster, Automatisierung und Updates ohne Ausfall.
+						WAFs, Firewall-Regeln, Härtung und pragmatischer Schutz für eigene Server und Dienste.
 					</dd>
 				</div>
 				<div class="scope-item">
-					<dt>Netzwerke &amp; Sicherheit</dt>
+					<dt>Open-Source-Werkzeuge</dt>
 					<dd>
-						WireGuard-Tunnel, Reverse-Proxys, Firewall-Regeln und eigene WAFs mit CrowdSec.
+						Bewährte freie Software wie CrowdSec, WireGuard, HAProxy oder Traefik statt teurer
+						Blackboxen.
 					</dd>
 				</div>
 				<div class="scope-item">
-					<dt>Eigene Werkzeuge</dt>
-					<dd>Kompakte Web-Apps, Markdown-Workflows und kleine Dienste ohne unnötigen Ballast.</dd>
+					<dt>Einfache Lösungen</dt>
+					<dd>
+						Klare Setups, vollständige Konfigurationen und praxiserprobte Wege ohne unnötigen
+						Ballast.
+					</dd>
 				</div>
 			</dl>
 		</div>
@@ -150,12 +153,12 @@
 							Beiträge
 						{/if}
 					</h2>
-					<span class="mono index-count">
+					<span class="tabular index-count">
 						{#if normalizedQuery}
-							{String(filteredArchive.length).padStart(2, '0')} Treffer
+							{filteredArchive.length} Treffer
 						{:else}
-							{String(totalVisible).padStart(2, '0')}
-							{totalVisible === 1 ? 'Ausgabe' : 'Ausgaben'}
+							{totalVisible}
+							{totalVisible === 1 ? 'Beitrag' : 'Beiträge'}
 						{/if}
 					</span>
 				</div>
@@ -189,8 +192,8 @@
 						{#if data.activeTopic}
 							Für dieses Thema liegt aktuell kein veröffentlichter Beitrag vor.
 						{:else}
-							Hier erscheinen bald die ersten Bauprotokolle und technischen Notizen von Cedric und
-							Tom.
+							Hier erscheinen bald die ersten Beiträge zu IT-Sicherheit, Open-Source-Setups und
+							einfachen Lösungen aus der Praxis.
 						{/if}
 					</p>
 					<div class="empty-actions">
@@ -243,7 +246,7 @@
 					</div>
 				{/if}
 			{:else}
-				<article class="featured-issue" aria-label="Aktuelle Ausgabe">
+				<article class="featured-issue" aria-label="Aktueller Beitrag">
 					<div class="issue-gutter mono">{formatIssueNumber(data.lead.issue_number)}</div>
 					<div class="featured-body">
 						<h3 class="featured-title">
@@ -330,7 +333,7 @@
 				{:else}
 					<div class="single-issue-note">
 						<p>
-							Weitere Ausgaben erscheinen unregelmäßig — am einfachsten per
+							Weitere Beiträge erscheinen unregelmäßig — am einfachsten per
 							<a href="#rss">RSS-Feed</a> verfolgen.
 						</p>
 					</div>
@@ -350,7 +353,7 @@
 							aria-current={!data.activeTopic ? 'page' : undefined}
 						>
 							<span>Alle Beiträge</span>
-							<span class="mono">{String(data.totalPublished).padStart(2, '0')}</span>
+							<span class="tabular">{data.totalPublished}</span>
 						</a>
 					</li>
 					{#each data.topics as item}
@@ -362,7 +365,7 @@
 								aria-current={data.activeTopic === item.topic ? 'page' : undefined}
 							>
 								<span>{item.topic}</span>
-								<span class="mono">{String(item.count).padStart(2, '0')}</span>
+								<span class="tabular">{item.count}</span>
 							</a>
 						</li>
 					{/each}
@@ -372,7 +375,7 @@
 			<div class="aside-block" id="rss">
 				<h2 class="aside-heading">Abonnieren per RSS</h2>
 				<p class="aside-copy">
-					Neue Ausgaben direkt im Feedreader — ohne Tracking und ohne E-Mail-Verteiler.
+					Neue Beiträge direkt im Feedreader — ohne Tracking und ohne E-Mail-Verteiler.
 				</p>
 				<div class="rss-box">
 					<a href="/rss.xml" class="mono rss-url">{rssUrl}</a>
@@ -425,9 +428,9 @@
 	}
 
 	.intro-deck {
-		font-family: var(--font-serif);
-		font-size: 19px;
-		line-height: 1.56;
+		font-family: var(--font-display);
+		font-size: 17px;
+		line-height: 1.62;
 		color: var(--ink-secondary);
 		max-width: 60ch;
 		text-wrap: pretty;

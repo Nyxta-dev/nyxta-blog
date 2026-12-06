@@ -9,6 +9,10 @@ on:
     # Weekly vulnerability scan (Mondays 04:17 UTC)
     - cron: '17 4 * * 1'
 
+concurrency:
+  group: build-deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
 permissions:
   contents: write
   packages: write
