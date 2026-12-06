@@ -9,5 +9,5 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 	} catch {
 		redirect(302, '/cms/login?error=oidc_unavailable');
 	}
-	redirect(302, target);
+	redirect(302, target, { external: true });
 };
