@@ -72,8 +72,6 @@
 				denselben Fragen arbeiten.
 			</p>
 			<div class="intro-facts">
-				<span>Ohne Werbung &amp; Tracking</span>
-				<span class="fact-sep" aria-hidden="true">·</span>
 				<a href="/about" class="intro-link">Über nyxta.dev</a>
 				<span class="fact-sep" aria-hidden="true">·</span>
 				<a href="/kontakt" class="intro-link">Kontakt</a>

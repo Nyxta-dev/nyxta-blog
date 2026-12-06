@@ -32,26 +32,26 @@ Design contract locked to Figma file [`nyxta.dev — Blog & Minimal CMS`](https:
 | `--status-draft` | `#9A5B13` | Draft status dot & code number accent (5.41:1) |
 | `--status-danger` | `#B91C1C` | Destructive action border and label (6.47:1) |
 
-### Dark (Optional Reader Toggle)
+### Dark (Optional Reader Toggle — Editorial Graphite)
 
 | Token | Value | Role |
 |---|---|---|
-| `--bg-page` | `#101216` | Print ink dark ground |
-| `--bg-subtle` | `#171A21` | Code blocks, CMS sidebar |
-| `--bg-raised` | `#20242D` | Elevated controls |
-| `--ink-primary` | `#F2F4F8` | Primary text (17.03:1) |
-| `--ink-secondary` | `#C8CDD8` | Secondary text (11.77:1) |
-| `--ink-muted` | `#9AA2B1` | Meta and captions (7.30:1, AAA) |
-| `--line-hairline` | `#2E3340` | Quiet structural hairlines |
-| `--line-control` | `#6E7380` | Interactive form/button borders (3.99:1, WCAG 1.4.11) |
-| `--line-strong` | `#9AA2B1` | Strong dividers |
-| `--accent` | `#5A8EFF` | High-contrast ultramarine on dark (6.02:1) |
-| `--accent-hover` | `#7AA4FF` | Primary hover on dark (7.66:1) |
-| `--accent-soft` | `#122245` | Active selection tint |
-| `--on-accent` | `#101216` | Text on ultramarine fill |
-| `--status-live` | `#3DA36E` | Published status dot & code string accent (5.94:1) |
-| `--status-draft` | `#D99B3C` | Draft status dot & code number accent (7.76:1) |
-| `--status-danger` | `#E56B6B` | Destructive action border and label (5.93:1) |
+| `--bg-page` | `#121214` | Soft graphite dark ground |
+| `--bg-subtle` | `#1A1A1D` | Code blocks, CMS sidebar |
+| `--bg-raised` | `#242428` | Elevated controls |
+| `--ink-primary` | `#EAEAEF` | Primary text (15.60:1) |
+| `--ink-secondary` | `#B9B9C4` | Secondary text (9.62:1) |
+| `--ink-muted` | `#8F8F9C` | Meta and captions (5.86:1, AA+) |
+| `--line-hairline` | `#2A2A30` | Quiet structural hairlines |
+| `--line-control` | `#656572` | Interactive form/button borders (3.26:1, WCAG 1.4.11) |
+| `--line-strong` | `#9B9BA8` | Strong dividers |
+| `--accent` | `#D4D4DF` | Soft platinum monochrome accent (12.73:1 on page, 10.76:1 on soft) |
+| `--accent-hover` | `#EAEAF2` | Primary hover on dark (15.64:1) |
+| `--accent-soft` | `#222228` | Active selection tint |
+| `--on-accent` | `#121214` | Text on platinum fill (12.73:1) |
+| `--status-live` | `#58B584` | Published status dot & code string accent (7.45:1) |
+| `--status-draft` | `#DAA550` | Draft status dot & code number accent (8.45:1) |
+| `--status-danger` | `#E57074` | Destructive action border and label (6.15:1) |
 
 ## Typography
 
@@ -62,7 +62,7 @@ Self-hosted via `@fontsource` (`latin` + `latin-ext` subsets only, zero external
 
 ## Components
 
-- **Masthead & Footer (`src/lib/components/Masthead.svelte`, `src/lib/components/Footer.svelte`):** `2px` ultramarine top rule, Nyxta wordmark, public nav (`Beiträge`, `Themen`, `Über`, `RSS`), theme toggle, and signed-in-only `Redaktion` shortcut (`Redaktion` always remains discreetly in the 7-link footer).
+- **Masthead & Footer (`src/lib/components/Masthead.svelte`, `src/lib/components/Footer.svelte`):** `2px` ultramarine top rule, Nyxta wordmark, public nav (`Beiträge`, `Themen`, `Über`, `Kontakt`), theme toggle, and signed-in-only `Redaktion` shortcut (`Kontakt` and `RSS-Feed` remain in the 8-link footer alongside `Redaktion`).
 - **Editorial Frontpage (`src/routes/+page.svelte`):** Two-column Swiss opening band (aligned to the `8:4` editorial axis) explaining what `nyxta.dev` is and what topics are covered, followed by a unified issue-gutter stream (featured latest issue + archive `#01`, `#02`, …), mobile topic chips, archive search, topic rail, RSS copy card, and Markdown endpoints.
 - **Long-Form Article (`src/routes/posts/[slug]/+page.svelte`):** Left-aligned `680px` editorial axis paired with a sticky right-margin TOC (`Inhalt`) on desktop (`>=1080px`) and collapsible mobile `<details>` TOC, `#` heading permalinks, restrained 4-token server-side syntax highlighting, scrollable tables, `2px` GPU-composited reading progress bar, link/Markdown copy controls, symmetric older/newer pagination, and print stylesheet.
 - **Minimal CMS (`src/routes/cms/+page.svelte`, `src/routes/cms/login/+page.svelte`):** Nyxta OIDC-only login card (`420px`), `304px` hierarchical folder + post sidebar (off-canvas drawer `<960px`) with Git-Sync status, Tiptap Notion-style block editor + raw Markdown + `680px` live preview, unsaved-changes guard + `localStorage` draft recovery, and two-step destructive confirmations inside `Details`.

@@ -72,7 +72,6 @@
 			>
 				Kontakt
 			</a>
-			<a href="/#rss" class="nav-link">RSS</a>
 			<span class="nav-sep" aria-hidden="true"></span>
 			<button
 				type="button"
@@ -173,7 +172,6 @@
 				>
 					Kontakt
 				</a>
-				<a href="/#rss" onclick={() => (menuOpen = false)}>RSS</a>
 				{#if session}
 					<a href="/cms" class="nav-cms" onclick={() => (menuOpen = false)}>Redaktion</a>
 				{/if}
