@@ -1,6 +1,17 @@
 import { Marked, type RendererObject, type Tokens } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 import { slugify } from '#lib/slug';
+import { highlightCode } from './highlight';
+
+export interface ArticleHeading {
+	id: string;
+	text: string;
+	depth: 2 | 3 | 4;
+}
+
+export interface RenderMarkdownOptions {
+	drawingUploadUrls?: ReadonlySet<string>;
+}
 
 function escapeHtml(text: string): string {
 	return text
@@ -10,56 +21,101 @@ function escapeHtml(text: string): string {
 		.replace(/"/g, '&quot;');
 }
 
-const renderer: RendererObject = {
-	heading({ tokens, depth }: Tokens.Heading): string {
-		const html = this.parser.parseInline(tokens);
-		const plain = html.replace(/<[^>]+>/g, '');
-		const id = slugify(plain) || 'abschnitt';
-		const level = Math.min(Math.max(depth, 2), 4);
-		return `<h${level} id="${id}">${html}</h${level}>\n`;
-	},
-	code({ text, lang }: Tokens.Code): string {
-		const rawLang = (lang || '').trim();
-		// Support optional "lang:filename" syntax e.g. ```haproxy:/etc/haproxy/haproxy.cfg
-		const [language, filename] = rawLang.includes(':')
-			? rawLang.split(':', 2).map((s) => s.trim())
-			: [rawLang, ''];
-		const headerLeft = filename || language || 'Code';
-		const headerRight = filename && language ? language : '';
-		const safeCode = escapeHtml(text);
-		return (
-			`<div class="code-frame">` +
-			`<div class="code-frame-head">` +
-			`<span class="code-frame-label">${escapeHtml(headerLeft)}</span>` +
-			`<span class="code-frame-right">` +
-			(headerRight ? `<span class="code-frame-lang">${escapeHtml(headerRight)}</span>` : '') +
-			`<button type="button" class="code-copy-btn" data-copy-code>Kopieren</button>` +
-			`</span>` +
-			`</div>` +
-			`<pre><code>${safeCode}</code></pre>` +
-			`</div>\n`
-		);
-	},
-	link({ href, title, tokens }: Tokens.Link): string {
-		const text = this.parser.parseInline(tokens);
-		const safeHref = href || '#';
-		const isExternal = /^https?:\/\//i.test(safeHref);
-		const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
-		const relAttr = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
-		return `<a href="${escapeHtml(safeHref)}"${titleAttr}${relAttr}>${text}</a>`;
-	},
-	image({ href, title, text }: Tokens.Image): string {
-		const alt = escapeHtml(text || '');
-		const caption = title ? `<figcaption>${escapeHtml(title)}</figcaption>` : '';
-		return `<figure class="prose-figure"><img src="${escapeHtml(href || '')}" alt="${alt}" loading="lazy" />${caption}</figure>`;
-	}
-};
+function createMarkdownParser(options: RenderMarkdownOptions = {}) {
+	const headings: ArticleHeading[] = [];
+	const usedIds = new Map<string, number>();
+	const drawingUploadUrls = options.drawingUploadUrls;
 
-const markedInstance = new Marked({
-	gfm: true,
-	breaks: false
-});
-markedInstance.use({ renderer });
+	const renderer: RendererObject = {
+		heading({ tokens, depth }: Tokens.Heading): string {
+			const html = this.parser.parseInline(tokens);
+			const plain = html.replace(/<[^>]+>/g, '').trim();
+			const baseId = slugify(plain) || 'abschnitt';
+			const count = usedIds.get(baseId) ?? 0;
+			usedIds.set(baseId, count + 1);
+			const id = count === 0 ? baseId : `${baseId}-${count + 1}`;
+			const level = Math.min(Math.max(depth, 2), 4) as 2 | 3 | 4;
+			if (plain) {
+				headings.push({ id, text: plain, depth: level });
+			}
+			const anchor = `<a class="heading-anchor" href="#${id}" aria-label="Link zu Abschnitt: ${escapeHtml(plain)}">#</a>`;
+			return `<h${level} id="${id}">${html}${anchor}</h${level}>\n`;
+		},
+		code({ text, lang }: Tokens.Code): string {
+			const rawLang = (lang || '').trim();
+			// Support optional "lang:filename" syntax e.g. ```haproxy:/etc/haproxy/haproxy.cfg
+			const [language, filename] = rawLang.includes(':')
+				? rawLang.split(':', 2).map((s) => s.trim())
+				: [rawLang, ''];
+			const headerLeft = filename || language || 'Code';
+			const headerRight = filename && language ? language : '';
+			const highlighted = highlightCode(text, language);
+			return (
+				`<div class="code-frame">` +
+				`<div class="code-frame-head">` +
+				`<span class="code-frame-label">${escapeHtml(headerLeft)}</span>` +
+				`<span class="code-frame-right">` +
+				(headerRight ? `<span class="code-frame-lang">${escapeHtml(headerRight)}</span>` : '') +
+				`<button type="button" class="code-copy-btn" data-copy-code aria-label="Codeblock ${escapeHtml(headerLeft)} kopieren">Kopieren</button>` +
+				`</span>` +
+				`</div>` +
+				`<pre><code>${highlighted}</code></pre>` +
+				`</div>\n`
+			);
+		},
+		table(token: Tokens.Table): string {
+			const headerCells = token.header
+				.map((cell, idx) => {
+					const align = token.align[idx];
+					const alignAttr = align ? ` align="${align}"` : '';
+					return `<th${alignAttr}>${this.parser.parseInline(cell.tokens)}</th>`;
+				})
+				.join('');
+			const bodyRows = token.rows
+				.map((row) => {
+					const cells = row
+						.map((cell, idx) => {
+							const align = token.align[idx];
+							const alignAttr = align ? ` align="${align}"` : '';
+							return `<td${alignAttr}>${this.parser.parseInline(cell.tokens)}</td>`;
+						})
+						.join('');
+					return `<tr>${cells}</tr>`;
+				})
+				.join('');
+			return (
+				`<div class="table-wrap" tabindex="0" role="region" aria-label="Tabelle">` +
+				`<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>` +
+				`</div>\n`
+			);
+		},
+		link({ href, title, tokens }: Tokens.Link): string {
+			const text = this.parser.parseInline(tokens);
+			const safeHref = href || '#';
+			const isExternal = /^https?:\/\//i.test(safeHref);
+			const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+			const relAttr = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
+			return `<a href="${escapeHtml(safeHref)}"${titleAttr}${relAttr}>${text}</a>`;
+		},
+		image({ href, title, text }: Tokens.Image): string {
+			const safeHref = href || '';
+			const alt = escapeHtml(text || '');
+			const caption = title ? `<figcaption>${escapeHtml(title)}</figcaption>` : '';
+			const isDrawing = Boolean(drawingUploadUrls && drawingUploadUrls.has(safeHref));
+			if (isDrawing) {
+				return `<figure class="prose-figure prose-figure--drawing"><div class="drawing-frame"><img src="${escapeHtml(safeHref)}" alt="${alt}" loading="lazy" decoding="async" /></div>${caption}</figure>`;
+			}
+			return `<figure class="prose-figure"><img src="${escapeHtml(safeHref)}" alt="${alt}" loading="lazy" decoding="async" />${caption}</figure>`;
+		}
+	};
+
+	const instance = new Marked({
+		gfm: true,
+		breaks: false
+	});
+	instance.use({ renderer });
+	return { instance, headings };
+}
 
 const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 	allowedTags: [
@@ -97,26 +153,43 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		h2: ['id'],
 		h3: ['id'],
 		h4: ['id'],
-		a: ['href', 'title', 'target', 'rel'],
-		img: ['src', 'alt', 'loading'],
-		input: ['type', 'checked', 'disabled'],
+		a: ['href', 'title', 'target', 'rel', 'class', 'aria-label'],
+		img: ['src', 'alt', 'loading', 'decoding'],
+		input: ['type', 'checked', 'disabled', 'aria-label'],
 		figure: ['class'],
-		div: ['class'],
+		div: ['class', 'tabindex', 'role', 'aria-label'],
 		span: ['class'],
-		button: ['type', 'class', 'data-copy-code'],
+		button: ['type', 'class', 'data-copy-code', 'aria-label'],
 		th: ['align'],
 		td: ['align']
+	},
+	allowedClasses: {
+		a: ['heading-anchor'],
+		div: ['code-frame', 'code-frame-head', 'table-wrap', 'drawing-frame'],
+		span: [
+			'code-frame-label',
+			'code-frame-right',
+			'code-frame-lang',
+			'hl-comment',
+			'hl-keyword',
+			'hl-string',
+			'hl-number'
+		],
+		figure: ['prose-figure', 'prose-figure--drawing'],
+		button: ['code-copy-btn']
 	},
 	transformTags: {
 		input: (_tagName, attribs) => {
 			if ((attribs.type || '').toLowerCase() !== 'checkbox') {
 				return { tagName: 'span', attribs: {} };
 			}
+			const isChecked = 'checked' in attribs;
 			const nextAttribs: Record<string, string> = {
 				type: 'checkbox',
-				disabled: ''
+				disabled: '',
+				'aria-label': isChecked ? 'Erledigt' : 'Offen'
 			};
-			if ('checked' in attribs) {
+			if (isChecked) {
 				nextAttribs.checked = '';
 			}
 			return { tagName: 'input', attribs: nextAttribs };
@@ -129,9 +202,23 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 	allowProtocolRelative: false
 };
 
-export function renderMarkdown(markdown: string): string {
-	const raw = markedInstance.parse(markdown || '', { async: false }) as string;
-	return sanitizeHtml(raw, SANITIZE_OPTIONS);
+export function renderMarkdownWithHeadings(
+	markdown: string,
+	options: RenderMarkdownOptions = {}
+): {
+	html: string;
+	headings: ArticleHeading[];
+} {
+	const { instance, headings } = createMarkdownParser(options);
+	const raw = instance.parse(markdown || '', { async: false }) as string;
+	return {
+		html: sanitizeHtml(raw, SANITIZE_OPTIONS),
+		headings
+	};
+}
+
+export function renderMarkdown(markdown: string, options: RenderMarkdownOptions = {}): string {
+	return renderMarkdownWithHeadings(markdown, options).html;
 }
 
 export function estimateReadingMinutes(markdown: string): number {

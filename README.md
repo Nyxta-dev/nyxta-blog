@@ -8,7 +8,7 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 - **Redaktions-CMS (`/cms`):** Notion-ähnlicher Tiptap-Editor mit `/`-Slash-Menü, Auswahl-Toolbar, Tabellen, Checklisten, Codeblock-Sprache/Dateiname, optionalem Roh-Markdown- & Vorschau-Modus, hierarchischem Ordnerbaum (inkl. Drag & Drop), Bild-Upload per Einfügen/Drag-&-Drop (`/uploads/<id>`) und Tastenkürzel `Strg+S` / `Cmd+S`.
 - **Automatischer Git-Sync (optional):** Synchronisiert gespeicherte Entwürfe (`drafts/…`) und veröffentlichte Artikel (`posts/…`) inkl. Ordnerstruktur automatisch per GitHub Contents API in ein eigenes Content-Repository (`GIT_SYNC_REPO`, `GIT_SYNC_BRANCH`, `GIT_SYNC_TOKEN`).
 - **Flexibler Speicher:** Läuft produktiv auf **PostgreSQL** (`DATABASE_URL`, inkl. Bild-Uploads in der DB für `readOnlyRootFilesystem: true`) und lokal ohne Einrichtung auf einer JSON-Datei (`./data/store.json`).
-- **Sichere Anmeldung:** **Keycloak / OIDC** (Authorization Code + PKCE S256 + Gruppenprüfung) sowie optionaler lokaler Login für Entwicklung oder Standalone-Betrieb.
+- **Sichere Anmeldung:** Ausschließlich über **Nyxta / Keycloak OIDC** (Authorization Code + PKCE S256 + Gruppenprüfung).
 - **KI-Agenten & Markdown-First:** Jeder Beitrag ist direkt als Roh-Markdown mit YAML-Frontmatter unter `/posts/<slug>.md` sowie per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt` und `/llms-full.txt` sowie eine `AGENTS.md` für das Setup.
 - **Selbst gehostete Schriften:** `Archivo`, `Source Serif 4` und `IBM Plex Mono` lokal eingebettet über `@fontsource` (keine externen Requests).
 - **Impressum & Datenschutz (`/impressum`, `/datenschutz`):** Konfigurierbar über Umgebungsvariablen (`IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, optional `IMPRINT_PHONE`), damit keine Privatadressen im öffentlichen Repository landen.
@@ -20,7 +20,7 @@ npm install
 npm run dev
 ```
 
-Öffne `http://localhost:5173` für den Blog und `http://localhost:5173/cms` für die Redaktion (lokaler Standard-Login: `cedric@nyxta.dev` / `changeme-dev`, konfigurierbar über `.env`, siehe `.env.example`).
+Öffne `http://localhost:5173` für den Blog und `http://localhost:5173/cms` für die Redaktion (Anmeldung über Nyxta OIDC; Konfiguration siehe `.env.example`).
 
 ## Betrieb mit Docker & PostgreSQL
 
@@ -31,7 +31,6 @@ docker run -p 3000:3000 \
   -e PUBLIC_SITE_URL=https://nyxta.dev \
   -e DATABASE_URL=postgresql://blog:secret@postgres:5432/blog \
   -e SESSION_SECRET=$(openssl rand -hex 32) \
-  -e OIDC_ONLY=true \
   -e OIDC_ISSUER=https://keycloak.nyxta.dev/realms/cozy \
   -e OIDC_CLIENT_ID=blog \
   -e OIDC_CLIENT_SECRET=... \

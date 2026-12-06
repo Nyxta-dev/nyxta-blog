@@ -11,7 +11,6 @@
 
 <div class="wrap legal-shell">
 	<article class="legal-col">
-		<span class="mono legal-kicker">Rechtliche Angaben</span>
 		<h1>Impressum</h1>
 
 		<div class="prose">
@@ -95,11 +94,6 @@
 		gap: var(--space-5);
 	}
 
-	.legal-kicker {
-		font-size: 13px;
-		color: var(--accent);
-	}
-
 	h1 {
 		font-size: 36px;
 		font-weight: 600;
@@ -113,7 +107,7 @@
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-subtle);
-		font-family: var(--font-ui);
+		font-family: var(--font-display);
 		font-size: 15px;
 		line-height: 1.65;
 		color: var(--ink-primary);

@@ -1,12 +1,20 @@
 <script lang="ts">
-	import '@fontsource/archivo/400.css';
-	import '@fontsource/archivo/500.css';
-	import '@fontsource/archivo/600.css';
-	import '@fontsource/source-serif-4/400.css';
-	import '@fontsource/source-serif-4/500.css';
-	import '@fontsource/source-serif-4/600.css';
-	import '@fontsource/ibm-plex-mono/400.css';
-	import '@fontsource/ibm-plex-mono/500.css';
+	import '@fontsource/archivo/latin-400.css';
+	import '@fontsource/archivo/latin-ext-400.css';
+	import '@fontsource/archivo/latin-500.css';
+	import '@fontsource/archivo/latin-ext-500.css';
+	import '@fontsource/archivo/latin-600.css';
+	import '@fontsource/archivo/latin-ext-600.css';
+	import '@fontsource/source-serif-4/latin-400.css';
+	import '@fontsource/source-serif-4/latin-ext-400.css';
+	import '@fontsource/source-serif-4/latin-400-italic.css';
+	import '@fontsource/source-serif-4/latin-ext-400-italic.css';
+	import '@fontsource/source-serif-4/latin-600.css';
+	import '@fontsource/source-serif-4/latin-ext-600.css';
+	import '@fontsource/ibm-plex-mono/latin-400.css';
+	import '@fontsource/ibm-plex-mono/latin-ext-400.css';
+	import '@fontsource/ibm-plex-mono/latin-500.css';
+	import '@fontsource/ibm-plex-mono/latin-ext-500.css';
 	import '../app.css';
 	import { page } from '$app/state';
 	import Masthead from '#lib/components/Masthead.svelte';
@@ -21,8 +29,9 @@
 	{@render children()}
 {:else}
 	<div class="site-shell">
+		<a href="#main-content" class="skip-link">Zum Inhalt springen</a>
 		<Masthead session={data.session} />
-		<main class="site-main">
+		<main id="main-content" class="site-main" tabindex="-1">
 			{@render children()}
 		</main>
 		<Footer portalUrl={data.site.portalUrl} repoUrl={data.site.repoUrl} />
@@ -38,5 +47,9 @@
 
 	.site-main {
 		flex: 1 0 auto;
+	}
+
+	.site-main:focus {
+		outline: none;
 	}
 </style>

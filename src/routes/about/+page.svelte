@@ -4,11 +4,14 @@
 
 <svelte:head>
 	<title>Über — nyxta.dev</title>
+	<meta
+		name="description"
+		content="Über nyxta.dev: Bauprotokolle und technische Notizen von Cedric und Tom rund um selbst gehostete Infrastruktur, Sicherheit und eigene Werkzeuge."
+	/>
 </svelte:head>
 
 <div class="wrap about-shell">
 	<div class="about-col">
-		<span class="mono about-kicker">Über &amp; Kolophon</span>
 		<h1>Über nyxta.dev</h1>
 		<div class="prose">
 			<p>
@@ -47,11 +50,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-5);
-	}
-
-	.about-kicker {
-		font-size: 13px;
-		color: var(--accent);
 	}
 
 	h1 {

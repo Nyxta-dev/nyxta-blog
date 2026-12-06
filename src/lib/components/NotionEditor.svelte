@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { Editor } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import { Markdown } from '@tiptap/markdown';
@@ -8,6 +8,7 @@
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
+	import type { DrawUploadMetaClient } from '#lib/drawTypes';
 
 	interface SlashRange {
 		from: number;
@@ -27,14 +28,28 @@
 		value,
 		docKey,
 		uploading = false,
+		drawEnabled = false,
+		drawingUploads = {},
+		refreshingUrl = null,
 		onchange,
-		onUploadImage
+		onUploadImage,
+		onOpenDrawPicker,
+		onEditDrawing,
+		onRefreshDrawing,
+		onUnlinkDrawing
 	}: {
 		value: string;
 		docKey: string | number;
 		uploading?: boolean;
+		drawEnabled?: boolean;
+		drawingUploads?: Record<string, DrawUploadMetaClient>;
+		refreshingUrl?: string | null;
 		onchange: (markdown: string) => void;
 		onUploadImage: (file: File) => Promise<{ url: string; filename: string } | null>;
+		onOpenDrawPicker?: () => void;
+		onEditDrawing?: (meta: DrawUploadMetaClient) => void;
+		onRefreshDrawing?: (meta: DrawUploadMetaClient) => void;
+		onUnlinkDrawing?: (meta: DrawUploadMetaClient) => void;
 	} = $props();
 
 	let rootEl: HTMLDivElement | undefined = $state();
@@ -44,6 +59,7 @@
 	let editor = $state<Editor | null>(null);
 	let lastEmittedMd = '';
 	let loadedDocKey: string | number | null = null;
+	let savedInsertPos: number | null = null;
 
 	// Editor reactive state snapshot (updated on transaction/selection)
 	let activeState = $state({
@@ -61,17 +77,22 @@
 		blockquote: false,
 		codeBlock: false,
 		table: false,
+		image: false,
 		canUndo: false,
 		canRedo: false,
 		codeLang: '',
-		linkHref: ''
+		linkHref: '',
+		imageSrc: '',
+		imageAlt: '',
+		imageTitle: ''
 	});
 
 	// Floating bubble selection toolbar
 	let bubbleOpen = $state(false);
-	let bubblePos = $state({ top: 0, left: 0 });
+	let bubblePos = $state({ top: 48, left: 160 });
 	let linkEditOpen = $state(false);
 	let linkDraft = $state('');
+	let linkInputEl: HTMLInputElement | undefined = $state();
 
 	// Slash command menu
 	let slashOpen = $state(false);
@@ -180,19 +201,39 @@
 				ed.chain().focus().deleteRange(range).run();
 				fileInputEl?.click();
 			}
+		},
+		{
+			id: 'drawing',
+			badge: 'DRW',
+			label: 'Drawing aus Draw',
+			description: 'Bestehendes Drawing importieren oder neu zeichnen',
+			keywords: ['draw', 'drawing', 'excalidraw', 'diagramm', 'skizze', 'zeichnung', 'nyxcalidraw'],
+			action: (ed, range) => {
+				ed.chain().focus().deleteRange(range).run();
+				savedInsertPos = ed.state.selection.from;
+				onOpenDrawPicker?.();
+			}
 		}
 	];
 
+	const availableSlashItems = $derived(
+		drawEnabled ? slashItems : slashItems.filter((item) => item.id !== 'drawing')
+	);
+
 	const filteredSlashItems = $derived.by(() => {
 		const q = slashQuery.trim().toLowerCase();
-		if (!q) return slashItems;
-		return slashItems.filter(
+		if (!q) return availableSlashItems;
+		return availableSlashItems.filter(
 			(item) =>
 				item.label.toLowerCase().includes(q) ||
 				item.description.toLowerCase().includes(q) ||
 				item.keywords.some((k) => k.includes(q))
 		);
 	});
+
+	const selectedDrawingMeta = $derived(
+		activeState.image && activeState.imageSrc ? (drawingUploads[activeState.imageSrc] ?? null) : null
+	);
 
 	function clamp(val: number, min: number, max: number): number {
 		return Math.max(min, Math.min(max, val));
@@ -201,6 +242,10 @@
 	function syncActiveState(ed: Editor) {
 		const codeAttrs = ed.getAttributes('codeBlock') as { language?: string | null };
 		const linkAttrs = ed.getAttributes('link') as { href?: string };
+		const isImage = ed.isActive('image');
+		const imgAttrs = isImage
+			? (ed.getAttributes('image') as { src?: string; alt?: string; title?: string })
+			: {};
 		activeState = {
 			h2: ed.isActive('heading', { level: 2 }),
 			h3: ed.isActive('heading', { level: 3 }),
@@ -216,10 +261,14 @@
 			blockquote: ed.isActive('blockquote'),
 			codeBlock: ed.isActive('codeBlock'),
 			table: ed.isActive('table'),
+			image: isImage,
 			canUndo: ed.can().undo(),
 			canRedo: ed.can().redo(),
 			codeLang: codeAttrs.language || '',
-			linkHref: linkAttrs.href || ''
+			linkHref: linkAttrs.href || '',
+			imageSrc: imgAttrs.src || '',
+			imageAlt: imgAttrs.alt || '',
+			imageTitle: imgAttrs.title || ''
 		};
 	}
 
@@ -251,9 +300,14 @@
 		const rootRect = rootEl.getBoundingClientRect();
 
 		const menuWidth = 280;
+		const menuEstHeight = 320;
 		const maxLeft = Math.max(8, rootRect.width - menuWidth - 8);
 		const left = clamp(coords.left - rootRect.left, 8, maxLeft);
-		const top = coords.bottom - rootRect.top + 6;
+		const spaceBelow = typeof window !== 'undefined' ? window.innerHeight - coords.bottom : 400;
+		const flipAbove = spaceBelow < 260 && coords.top - rootRect.top > menuEstHeight + 48;
+		const top = flipAbove
+			? Math.max(46, coords.top - rootRect.top - menuEstHeight - 6)
+			: coords.bottom - rootRect.top + 6;
 
 		slashQuery = query;
 		slashRange = { from, to };
@@ -307,10 +361,31 @@
 		editor.chain().focus().setImage({ src: out.url, alt }).run();
 	}
 
-	function openLinkEditor() {
+	async function openLinkEditor() {
 		if (!editor) return;
+		if (rootEl) {
+			const { selection } = editor.state;
+			const start = editor.view.coordsAtPos(selection.from);
+			const end = editor.view.coordsAtPos(selection.to);
+			const rootRect = rootEl.getBoundingClientRect();
+			const center = (start.left + end.right) / 2 - rootRect.left;
+			const top = Math.max(48, Math.min(start.top, end.top) - rootRect.top - 44);
+			const halfWidth = Math.min(180, Math.max(120, rootRect.width / 2 - 12));
+			const left = clamp(center, halfWidth, Math.max(halfWidth, rootRect.width - halfWidth));
+			bubblePos = { top, left };
+		}
 		linkDraft = activeState.linkHref || 'https://';
 		linkEditOpen = true;
+		bubbleOpen = true;
+		await tick();
+		linkInputEl?.focus();
+		linkInputEl?.select();
+	}
+
+	function closeLinkEditor() {
+		linkEditOpen = false;
+		bubbleOpen = false;
+		editor?.commands.focus();
 	}
 
 	function applyLink() {
@@ -338,6 +413,72 @@
 		editor.commands.updateAttributes('codeBlock', { language: nextLang.trim() || null });
 		syncActiveState(editor);
 	}
+
+	function updateSelectedImageAttr(field: 'alt' | 'title', nextVal: string) {
+		if (!editor || !activeState.image) return;
+		editor.commands.updateAttributes('image', {
+			[field]: nextVal.trim() ? nextVal : null
+		});
+		syncActiveState(editor);
+	}
+
+	export function insertImage(attrs: { src: string; alt?: string; title?: string }) {
+		if (!editor) return;
+		const pos = savedInsertPos;
+		savedInsertPos = null;
+		const chain = editor.chain().focus();
+		if (pos !== null && pos >= 0 && pos <= editor.state.doc.content.size) {
+			chain.setTextSelection(pos);
+		}
+		chain
+			.setImage({
+				src: attrs.src,
+				alt: attrs.alt || '',
+				title: attrs.title || undefined
+			})
+			.run();
+		syncActiveState(editor);
+	}
+
+	export function replaceImageSrc(oldSrc: string, next: { src: string; alt?: string }): boolean {
+		if (!editor) return false;
+		let replaced = false;
+		const { tr } = editor.state;
+		editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === 'image' && node.attrs.src === oldSrc) {
+				tr.setNodeMarkup(pos, undefined, {
+					...node.attrs,
+					src: next.src,
+					alt: node.attrs.alt || next.alt || ''
+				});
+				replaced = true;
+			}
+		});
+		if (replaced) {
+			editor.view.dispatch(tr);
+			syncActiveState(editor);
+		}
+		return replaced;
+	}
+
+	function syncDrawingSnapshotMarkers() {
+		if (!mountEl) return;
+		for (const img of mountEl.querySelectorAll('img')) {
+			const src = img.getAttribute('src') || '';
+			if (src && drawingUploads[src]) {
+				img.setAttribute('data-drawing-snapshot', 'true');
+			} else {
+				img.removeAttribute('data-drawing-snapshot');
+			}
+		}
+	}
+
+	$effect(() => {
+		void value;
+		void drawingUploads;
+		void editor;
+		queueMicrotask(syncDrawingSnapshotMarkers);
+	});
 
 	onMount(() => {
 		if (!mountEl) return;
@@ -491,6 +632,9 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.h2}
+				aria-pressed={activeState.h2}
+				aria-label="Überschrift 2"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
 				title="Überschrift 2"
 			>
@@ -500,6 +644,9 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.h3}
+				aria-pressed={activeState.h3}
+				aria-label="Überschrift 3"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
 				title="Überschrift 3"
 			>
@@ -509,6 +656,9 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.h4}
+				aria-pressed={activeState.h4}
+				aria-label="Überschrift 4"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleHeading({ level: 4 }).run()}
 				title="Überschrift 4"
 			>
@@ -523,6 +673,9 @@
 				type="button"
 				class="rb-btn rb-btn--strong"
 				class:rb-btn--active={activeState.bold}
+				aria-pressed={activeState.bold}
+				aria-label="Fett"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleBold().run()}
 				title="Fett (Strg+B)"
 			>
@@ -532,6 +685,9 @@
 				type="button"
 				class="rb-btn rb-btn--italic"
 				class:rb-btn--active={activeState.italic}
+				aria-pressed={activeState.italic}
+				aria-label="Kursiv"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleItalic().run()}
 				title="Kursiv (Strg+I)"
 			>
@@ -541,6 +697,9 @@
 				type="button"
 				class="rb-btn rb-btn--strike"
 				class:rb-btn--active={activeState.strike}
+				aria-pressed={activeState.strike}
+				aria-label="Durchgestrichen"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleStrike().run()}
 				title="Durchgestrichen"
 			>
@@ -550,6 +709,9 @@
 				type="button"
 				class="rb-btn mono"
 				class:rb-btn--active={activeState.code}
+				aria-pressed={activeState.code}
+				aria-label="Inline-Code"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleCode().run()}
 				title="Inline-Code"
 			>
@@ -559,7 +721,12 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.link}
-				onclick={openLinkEditor}
+				aria-pressed={activeState.link}
+				aria-label="Link setzen"
+				onmousedown={(e) => {
+					e.preventDefault();
+					void openLinkEditor();
+				}}
 				title="Link"
 			>
 				Link
@@ -573,6 +740,8 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.bulletList}
+				aria-pressed={activeState.bulletList}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleBulletList().run()}
 				title="Aufzählung"
 			>
@@ -582,6 +751,8 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.orderedList}
+				aria-pressed={activeState.orderedList}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleOrderedList().run()}
 				title="Nummerierte Liste"
 			>
@@ -591,6 +762,8 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.taskList}
+				aria-pressed={activeState.taskList}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleTaskList().run()}
 				title="Checkliste"
 			>
@@ -605,6 +778,8 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.blockquote}
+				aria-pressed={activeState.blockquote}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleBlockquote().run()}
 				title="Zitat"
 			>
@@ -614,6 +789,8 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.codeBlock}
+				aria-pressed={activeState.codeBlock}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().toggleCodeBlock({ language: 'bash' }).run()}
 				title="Codeblock"
 			>
@@ -623,6 +800,9 @@
 				type="button"
 				class="rb-btn"
 				class:rb-btn--active={activeState.table}
+				aria-pressed={activeState.table}
+				disabled={activeState.table}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() =>
 					editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
 				title="Tabelle einfügen"
@@ -632,6 +812,7 @@
 			<button
 				type="button"
 				class="rb-btn"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().setHorizontalRule().run()}
 				title="Trennlinie"
 			>
@@ -640,12 +821,27 @@
 			<button
 				type="button"
 				class="rb-btn"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => fileInputEl?.click()}
 				disabled={uploading}
 				title="Bild hochladen"
 			>
 				{uploading ? 'Lädt …' : 'Bild'}
 			</button>
+			{#if drawEnabled}
+				<button
+					type="button"
+					class="rb-btn rb-btn--draw"
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => {
+						savedInsertPos = editor?.state.selection.from ?? null;
+						onOpenDrawPicker?.();
+					}}
+					title="Drawing aus Draw einfügen oder neu erstellen"
+				>
+					Drawing
+				</button>
+			{/if}
 		</div>
 
 		<div class="ribbon-right">
@@ -653,6 +849,7 @@
 			<button
 				type="button"
 				class="rb-btn"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().undo().run()}
 				disabled={!activeState.canUndo}
 				title="Rückgängig (Strg+Z)"
@@ -665,6 +862,7 @@
 			<button
 				type="button"
 				class="rb-btn"
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => editor?.chain().focus().redo().run()}
 				disabled={!activeState.canRedo}
 				title="Wiederherstellen (Strg+Y)"
@@ -741,6 +939,66 @@
 				Tabelle löschen
 			</button>
 		</div>
+	{:else if activeState.image}
+		<div class="context-bar context-bar--image" role="region" aria-label="Bild- und Drawing-Werkzeuge">
+			{#if selectedDrawingMeta?.draw_drawing_id}
+				<div class="draw-ctx-row">
+					<span class="draw-ctx-badge mono">
+						Draw · {selectedDrawingMeta.draw_drawing_name || 'Drawing'} · {selectedDrawingMeta.draw_space === 'team' ? 'Team' : 'Private'}
+					</span>
+					<div class="draw-ctx-actions">
+						{#if drawEnabled}
+							<button
+								type="button"
+								class="ctx-chip ctx-chip--active"
+								disabled={refreshingUrl === activeState.imageSrc}
+								onclick={() => selectedDrawingMeta && onEditDrawing?.(selectedDrawingMeta)}
+							>
+								In Draw bearbeiten
+							</button>
+							<button
+								type="button"
+								class="ctx-chip"
+								disabled={refreshingUrl === activeState.imageSrc}
+								onclick={() => selectedDrawingMeta && onRefreshDrawing?.(selectedDrawingMeta)}
+							>
+								{refreshingUrl === activeState.imageSrc ? 'Aktualisiert …' : 'Aktualisieren'}
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="ctx-chip ctx-chip--danger"
+							disabled={refreshingUrl === activeState.imageSrc}
+							onclick={() => selectedDrawingMeta && onUnlinkDrawing?.(selectedDrawingMeta)}
+						>
+							Verknüpfung lösen
+						</button>
+					</div>
+				</div>
+			{/if}
+			<div class="img-ctx-fields">
+				<label class="context-field">
+					<span>Alt-Text</span>
+					<input
+						type="text"
+						class="context-input"
+						value={activeState.imageAlt}
+						oninput={(e) => updateSelectedImageAttr('alt', e.currentTarget.value)}
+						placeholder="Beschreibung für Screenreader …"
+					/>
+				</label>
+				<label class="context-field">
+					<span>Bildunterschrift</span>
+					<input
+						type="text"
+						class="context-input"
+						value={activeState.imageTitle}
+						oninput={(e) => updateSelectedImageAttr('title', e.currentTarget.value)}
+						placeholder="Abb. 01 — … (optional)"
+					/>
+				</label>
+			</div>
+		</div>
 	{/if}
 
 	<input
@@ -773,9 +1031,16 @@
 					}}
 				>
 					<input
+						bind:this={linkInputEl}
 						type="url"
 						class="link-input mono"
 						bind:value={linkDraft}
+						onkeydown={(e) => {
+							if (e.key === 'Escape') {
+								e.preventDefault();
+								closeLinkEditor();
+							}
+						}}
 						placeholder="https://nyxta.dev/…"
 						aria-label="Link-Adresse"
 					/>
@@ -783,13 +1048,17 @@
 					{#if activeState.link}
 						<button type="button" class="bb-btn" onclick={removeLink}>Lösen</button>
 					{/if}
-					<button type="button" class="bb-btn" onclick={() => (linkEditOpen = false)}>×</button>
+					<button type="button" class="bb-btn" aria-label="Schließen" onclick={closeLinkEditor}>
+						×
+					</button>
 				</form>
 			{:else}
 				<button
 					type="button"
 					class="bb-btn rb-btn--strong"
 					class:bb-btn--active={activeState.bold}
+					aria-pressed={activeState.bold}
+					aria-label="Fett"
 					onmousedown={(e) => {
 						e.preventDefault();
 						editor?.chain().focus().toggleBold().run();
@@ -802,6 +1071,8 @@
 					type="button"
 					class="bb-btn rb-btn--italic"
 					class:bb-btn--active={activeState.italic}
+					aria-pressed={activeState.italic}
+					aria-label="Kursiv"
 					onmousedown={(e) => {
 						e.preventDefault();
 						editor?.chain().focus().toggleItalic().run();
@@ -814,6 +1085,8 @@
 					type="button"
 					class="bb-btn rb-btn--strike"
 					class:bb-btn--active={activeState.strike}
+					aria-pressed={activeState.strike}
+					aria-label="Durchgestrichen"
 					onmousedown={(e) => {
 						e.preventDefault();
 						editor?.chain().focus().toggleStrike().run();
@@ -826,6 +1099,8 @@
 					type="button"
 					class="bb-btn mono"
 					class:bb-btn--active={activeState.code}
+					aria-pressed={activeState.code}
+					aria-label="Inline-Code"
 					onmousedown={(e) => {
 						e.preventDefault();
 						editor?.chain().focus().toggleCode().run();
@@ -839,9 +1114,11 @@
 					type="button"
 					class="bb-btn"
 					class:bb-btn--active={activeState.link}
+					aria-pressed={activeState.link}
+					aria-label="Link setzen"
 					onmousedown={(e) => {
 						e.preventDefault();
-						openLinkEditor();
+						void openLinkEditor();
 					}}
 					title="Link setzen"
 				>
@@ -851,6 +1128,8 @@
 					type="button"
 					class="bb-btn"
 					class:bb-btn--active={activeState.h2}
+					aria-pressed={activeState.h2}
+					aria-label="Überschrift 2"
 					onmousedown={(e) => {
 						e.preventDefault();
 						editor?.chain().focus().toggleHeading({ level: 2 }).run();
@@ -863,6 +1142,8 @@
 					type="button"
 					class="bb-btn"
 					class:bb-btn--active={activeState.h3}
+					aria-pressed={activeState.h3}
+					aria-label="Überschrift 3"
 					onmousedown={(e) => {
 						e.preventDefault();
 						editor?.chain().focus().toggleHeading({ level: 3 }).run();
@@ -945,7 +1226,7 @@
 	.ribbon-group {
 		display: inline-flex;
 		align-items: center;
-		gap: 1px;
+		gap: 2px;
 	}
 
 	.ribbon-right {
@@ -971,14 +1252,16 @@
 		height: 16px;
 		margin: 0 3px;
 		background-color: var(--line-hairline);
+		flex: none;
 	}
 
 	.rb-btn {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		height: 27px;
-		padding: 0 6px;
+		min-width: 28px;
+		height: 28px;
+		padding: 0 7px;
 		border: 1px solid transparent;
 		border-radius: var(--radius-xs);
 		background: transparent;
@@ -1010,7 +1293,7 @@
 	}
 
 	.rb-btn--strong {
-		font-weight: 700;
+		font-weight: 600;
 	}
 
 	.rb-btn--italic {
@@ -1054,7 +1337,7 @@
 		max-width: 100%;
 		height: 28px;
 		padding: 0 8px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-page);
 		font-size: 12px;
@@ -1101,12 +1384,18 @@
 	.editor-mount {
 		flex: 1;
 		min-height: 460px;
+		border-radius: var(--radius-xs);
+	}
+
+	.editor-mount:focus-within {
+		box-shadow: -2px 0 0 0 var(--accent-soft);
 	}
 
 	.editor-mount :global(.notion-prose) {
 		min-height: 460px;
 		padding: 4px 0 120px;
 		outline: none;
+		overflow-x: auto;
 	}
 
 	.editor-mount :global(.notion-prose p.is-editor-empty:first-child::before) {
@@ -1205,6 +1494,7 @@
 		position: absolute;
 		z-index: 30;
 		transform: translateX(-50%);
+		max-width: calc(100vw - 32px);
 		display: inline-flex;
 		align-items: center;
 		gap: 2px;
@@ -1212,10 +1502,11 @@
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-strong);
 		background-color: var(--bg-page);
-		box-shadow: 0 6px 20px rgba(16, 18, 22, 0.12);
+		box-shadow: var(--shadow-popover);
 	}
 
 	.bb-btn {
+		min-width: 28px;
 		height: 28px;
 		padding: 0 8px;
 		border: 0;
@@ -1252,13 +1543,14 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
+		max-width: 100%;
 	}
 
 	.link-input {
-		width: 220px;
+		width: min(220px, 52vw);
 		height: 28px;
 		padding: 0 8px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-subtle);
 		font-size: 12px;
@@ -1268,13 +1560,13 @@
 	.slash-menu {
 		position: absolute;
 		z-index: 35;
-		width: 280px;
+		width: min(280px, calc(100vw - 32px));
 		max-height: 330px;
 		overflow-y: auto;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-strong);
 		background-color: var(--bg-page);
-		box-shadow: 0 10px 28px rgba(16, 18, 22, 0.12);
+		box-shadow: var(--shadow-popover);
 	}
 
 	.slash-head {
@@ -1371,5 +1663,71 @@
 	.link-input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+
+	.rb-btn--draw {
+		color: var(--accent);
+	}
+
+	.context-bar--image {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+
+	.draw-ctx-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	.draw-ctx-badge {
+		font-size: 11px;
+		color: var(--accent);
+		font-weight: 500;
+	}
+
+	.draw-ctx-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.img-ctx-fields {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+
+	.img-ctx-fields .context-field {
+		flex: 1 1 200px;
+	}
+
+	.editor-mount :global(img[data-drawing-snapshot='true']) {
+		padding: 16px;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--line-hairline);
+		background-color: transparent;
+	}
+
+	:global(:root[data-theme='dark']) .editor-mount :global(img[data-drawing-snapshot='true']) {
+		border-color: transparent;
+		filter: invert(93%) hue-rotate(180deg);
+	}
+
+	@media (max-width: 760px) {
+		.ribbon {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			-webkit-overflow-scrolling: touch;
+			padding-bottom: 8px;
+		}
+		.ribbon-group,
+		.ribbon-right {
+			flex: none;
+		}
 	}
 </style>
