@@ -1,15 +1,29 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { listAllPosts, listFolders } from '#lib/server/db';
+import { listAllPosts, listDrawingUploadSummaries, listFolders } from '#lib/server/db';
+import { getDrawPublicStatus } from '#lib/server/draw';
 import { renderMarkdown } from '#lib/server/markdown';
 import { getGitSyncStatus } from '#lib/server/gitSync';
+import type { DrawUploadMetaClient } from '#lib/drawTypes';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (!locals.session) {
 		redirect(302, '/cms/login');
 	}
 
-	const [posts, folders] = await Promise.all([listAllPosts(), listFolders()]);
+	const [posts, folders, drawingUploadList] = await Promise.all([
+		listAllPosts(),
+		listFolders(),
+		listDrawingUploadSummaries()
+	]);
+
+	const drawingUploads: Record<string, DrawUploadMetaClient> = {};
+	const drawingUploadUrls = new Set<string>();
+	for (const item of drawingUploadList) {
+		drawingUploads[item.url] = item;
+		drawingUploadUrls.add(item.url);
+	}
+
 	const requestedId = Number.parseInt(url.searchParams.get('id') || '', 10);
 	const initialPost = posts.find((p) => p.id === requestedId) ?? posts[0] ?? null;
 
@@ -18,7 +32,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		posts,
 		folders,
 		gitSync: getGitSyncStatus(),
+		draw: getDrawPublicStatus(),
+		drawingUploads,
 		initialSelectedId: initialPost?.id ?? null,
-		initialPreviewHtml: initialPost ? renderMarkdown(initialPost.body_md) : ''
+		initialPreviewHtml: initialPost
+			? renderMarkdown(initialPost.body_md, { drawingUploadUrls })
+			: ''
 	};
 };

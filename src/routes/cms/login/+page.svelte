@@ -1,21 +1,19 @@
 <script lang="ts">
 	import NyxtaLogo from '#lib/components/NyxtaLogo.svelte';
 
-	let { data, form } = $props();
-
-	const errorMessage = $derived(form?.error || data.errorParam || '');
+	let { data } = $props();
 </script>
 
 <svelte:head>
 	<title>Redaktion — Anmeldung — nyxta.dev</title>
 </svelte:head>
 
-<div class="login-page">
+<main class="login-page">
 	<div class="login-card">
 		<div class="login-accent" aria-hidden="true"></div>
 		<div class="login-body">
 			<div class="login-brand">
-				<NyxtaLogo size="sm" />
+				<NyxtaLogo size="sm" decorative />
 			</div>
 
 			<div class="login-head">
@@ -23,62 +21,26 @@
 				<p>Anmeldung für die Autoren von nyxta.dev.</p>
 			</div>
 
-			{#if errorMessage}
-				<p class="login-error" role="alert">{errorMessage}</p>
+			{#if data.errorMessage}
+				<p class="login-error" role="alert">{data.errorMessage}</p>
 			{/if}
 
 			{#if data.oidcEnabled}
 				<a href="/cms/auth/oidc" class="btn btn--primary btn--block">
 					Mit {data.oidcProviderName}-Konto anmelden
 				</a>
-			{/if}
-
-			{#if data.oidcEnabled && data.localEnabled}
-				<div class="login-sep">
-					<span>oder lokal</span>
-				</div>
-			{/if}
-
-			{#if data.localEnabled}
-				<form method="POST" action="?/local" class="login-form">
-					<label class="field">
-						<span class="field-label">E-Mail</span>
-						<input
-							class="field-input"
-							type="email"
-							name="email"
-							value={form?.email || ''}
-							placeholder="cedric@nyxta.dev"
-							autocomplete="username"
-							required
-						/>
-					</label>
-					<label class="field">
-						<span class="field-label">Passwort</span>
-						<input
-							class="field-input"
-							type="password"
-							name="password"
-							placeholder="••••••••••••"
-							autocomplete="current-password"
-							required
-						/>
-					</label>
-					<button
-						type="submit"
-						class="btn btn--block"
-						class:btn--primary={!data.oidcEnabled}
-						class:btn--secondary={data.oidcEnabled}
-					>
-						{data.oidcEnabled ? 'Lokal anmelden' : 'Anmelden'}
-					</button>
-				</form>
+			{:else}
+				<p class="login-config-note" role="status">
+					Die Nyxta-Anmeldung (OIDC) ist in dieser Umgebung noch nicht konfiguriert. Bitte
+					<code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code> und <code>OIDC_CLIENT_SECRET</code>
+					setzen.
+				</p>
 			{/if}
 
 			<a href="/" class="login-back">Zurück zu nyxta.dev</a>
 		</div>
 	</div>
-</div>
+</main>
 
 <style>
 	.login-page {
@@ -100,7 +62,7 @@
 	}
 
 	.login-accent {
-		height: 3px;
+		height: 2px;
 		background-color: var(--accent);
 	}
 
@@ -145,62 +107,34 @@
 		color: var(--status-danger);
 	}
 
-	.login-sep {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		font-size: 12px;
-		color: var(--ink-muted);
-	}
-
-	.login-sep::before,
-	.login-sep::after {
-		content: '';
-		flex: 1;
-		height: 1px;
-		background-color: var(--line-hairline);
-	}
-
-	.login-form {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-	}
-
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.field-label {
-		font-size: 12px;
-		font-weight: 500;
+	.login-config-note {
+		padding: 2px 0 2px 12px;
+		border-left: 2px solid var(--line-control);
+		font-size: 13px;
+		line-height: 1.55;
 		color: var(--ink-secondary);
 	}
 
-	.field-input {
-		height: 36px;
-		padding: 0 12px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-page);
-		font-size: 14px;
+	.login-config-note code {
+		font-family: var(--font-mono);
+		font-size: 12px;
 		color: var(--ink-primary);
-	}
-
-	.field-input:focus {
-		outline: none;
-		border-color: var(--accent);
 	}
 
 	.login-back {
 		font-size: 12px;
 		color: var(--ink-muted);
+		align-self: flex-start;
 	}
 
 	.login-back:hover {
 		color: var(--ink-primary);
 		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	a:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 </style>

@@ -4,6 +4,7 @@ import { estimateReadingMinutes } from '#lib/server/markdown';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';
+	const initialQuery = url.searchParams.get('q')?.trim() || '';
 	const [posts, topics, allPublished] = await Promise.all([
 		listPublishedPosts(activeTopic || undefined),
 		listTopics(),
@@ -17,6 +18,7 @@ export const load: PageServerLoad = async ({ url }) => {
 
 	return {
 		activeTopic,
+		initialQuery,
 		totalPublished: allPublished ? allPublished.length : enriched.length,
 		lead: enriched[0] ?? null,
 		archive: enriched.slice(1),

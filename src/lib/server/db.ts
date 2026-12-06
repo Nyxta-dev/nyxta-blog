@@ -48,6 +48,29 @@ export interface FolderInput {
 	parent_id?: number | null;
 }
 
+export type UploadSourceKind = 'upload' | 'draw_snapshot';
+export type DrawSpace = 'private' | 'team';
+
+export interface DrawingUploadMeta {
+	source_kind?: UploadSourceKind;
+	draw_drawing_id?: string | null;
+	draw_drawing_name?: string | null;
+	draw_space?: DrawSpace | null;
+	draw_exported_at?: string | null;
+}
+
+export interface DrawingUploadSummary {
+	id: string;
+	url: string;
+	filename: string;
+	source_kind: UploadSourceKind;
+	draw_drawing_id: string | null;
+	draw_drawing_name: string | null;
+	draw_space: DrawSpace | null;
+	draw_exported_at: string | null;
+	created_at: string;
+}
+
 export interface UploadRecord {
 	id: string;
 	filename: string;
@@ -55,6 +78,11 @@ export interface UploadRecord {
 	data: Buffer;
 	created_by: string;
 	created_at: string;
+	source_kind: UploadSourceKind;
+	draw_drawing_id: string | null;
+	draw_drawing_name: string | null;
+	draw_space: DrawSpace | null;
+	draw_exported_at: string | null;
 }
 
 export interface SessionRecord {
@@ -77,7 +105,19 @@ interface LocalStoreFile {
 	nextFolderId: number;
 	folders: Folder[];
 	posts: Post[];
-	uploads: Array<Omit<UploadRecord, 'data'> & { data_base64: string }>;
+	uploads: Array<
+		Omit<
+			UploadRecord,
+			'data' | 'source_kind' | 'draw_drawing_id' | 'draw_drawing_name' | 'draw_space' | 'draw_exported_at'
+		> & {
+			data_base64: string;
+			source_kind?: UploadSourceKind;
+			draw_drawing_id?: string | null;
+			draw_drawing_name?: string | null;
+			draw_space?: DrawSpace | null;
+			draw_exported_at?: string | null;
+		}
+	>;
 	sessions: SessionRecord[];
 }
 
@@ -214,8 +254,19 @@ async function ensureInitialized(): Promise<void> {
 				mime_type TEXT NOT NULL,
 				data BYTEA NOT NULL,
 				created_by TEXT NOT NULL,
+				source_kind TEXT NOT NULL DEFAULT 'upload',
+				draw_drawing_id TEXT,
+				draw_drawing_name TEXT,
+				draw_space TEXT,
+				draw_exported_at TIMESTAMPTZ,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
+
+			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS source_kind TEXT NOT NULL DEFAULT 'upload';
+			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_drawing_id TEXT;
+			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_drawing_name TEXT;
+			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_space TEXT;
+			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_exported_at TIMESTAMPTZ;
 
 			CREATE TABLE IF NOT EXISTS sessions (
 				id TEXT PRIMARY KEY,
@@ -734,11 +785,30 @@ export async function deletePost(id: number): Promise<boolean> {
 	return (res.rowCount ?? 0) > 0;
 }
 
-export async function saveUpload(filename: string, mimeType: string, data: Buffer, createdBy: string): Promise<string> {
+function normalizeUploadSourceKind(value: unknown): UploadSourceKind {
+	return value === 'draw_snapshot' ? 'draw_snapshot' : 'upload';
+}
+
+function normalizeDrawSpace(value: unknown): DrawSpace | null {
+	return value === 'private' || value === 'team' ? value : null;
+}
+
+export async function saveUpload(
+	filename: string,
+	mimeType: string,
+	data: Buffer,
+	createdBy: string,
+	meta: DrawingUploadMeta = {}
+): Promise<string> {
 	await ensureInitialized();
 	const ext = path.extname(filename).toLowerCase().replace(/[^a-z0-9.]/g, '') || '.bin';
 	const id = `${crypto.randomBytes(10).toString('hex')}${ext}`;
 	const now = new Date().toISOString();
+	const sourceKind: UploadSourceKind = meta.source_kind ?? (meta.draw_drawing_id ? 'draw_snapshot' : 'upload');
+	const drawDrawingId = meta.draw_drawing_id?.trim() || null;
+	const drawDrawingName = meta.draw_drawing_name?.trim() || null;
+	const drawSpace = normalizeDrawSpace(meta.draw_space);
+	const drawExportedAt = meta.draw_exported_at || (drawDrawingId ? now : null);
 
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
@@ -748,15 +818,33 @@ export async function saveUpload(filename: string, mimeType: string, data: Buffe
 			mime_type: mimeType,
 			data_base64: data.toString('base64'),
 			created_by: createdBy,
-			created_at: now
+			created_at: now,
+			source_kind: sourceKind,
+			draw_drawing_id: drawDrawingId,
+			draw_drawing_name: drawDrawingName,
+			draw_space: drawSpace,
+			draw_exported_at: drawExportedAt
 		});
 		writeLocalStore(store);
 		return id;
 	}
 
 	await getPool().query(
-		`INSERT INTO uploads (id, filename, mime_type, data, created_by) VALUES ($1, $2, $3, $4, $5)`,
-		[id, filename, mimeType, data, createdBy]
+		`INSERT INTO uploads
+			(id, filename, mime_type, data, created_by, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		[
+			id,
+			filename,
+			mimeType,
+			data,
+			createdBy,
+			sourceKind,
+			drawDrawingId,
+			drawDrawingName,
+			drawSpace,
+			drawExportedAt
+		]
 	);
 	return id;
 }
@@ -772,7 +860,12 @@ export async function getUpload(id: string): Promise<UploadRecord | null> {
 			mime_type: found.mime_type,
 			data: Buffer.from(found.data_base64, 'base64'),
 			created_by: found.created_by,
-			created_at: found.created_at
+			created_at: found.created_at,
+			source_kind: normalizeUploadSourceKind(found.source_kind),
+			draw_drawing_id: found.draw_drawing_id ?? null,
+			draw_drawing_name: found.draw_drawing_name ?? null,
+			draw_space: normalizeDrawSpace(found.draw_space),
+			draw_exported_at: found.draw_exported_at ?? null
 		};
 	}
 
@@ -785,8 +878,75 @@ export async function getUpload(id: string): Promise<UploadRecord | null> {
 		mime_type: String(row.mime_type),
 		data: Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data),
 		created_by: String(row.created_by),
-		created_at: new Date(String(row.created_at)).toISOString()
+		created_at: new Date(String(row.created_at)).toISOString(),
+		source_kind: normalizeUploadSourceKind(row.source_kind),
+		draw_drawing_id: row.draw_drawing_id ? String(row.draw_drawing_id) : null,
+		draw_drawing_name: row.draw_drawing_name ? String(row.draw_drawing_name) : null,
+		draw_space: normalizeDrawSpace(row.draw_space),
+		draw_exported_at: row.draw_exported_at ? new Date(String(row.draw_exported_at)).toISOString() : null
 	};
+}
+
+export async function listDrawingUploadSummaries(): Promise<DrawingUploadSummary[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return readLocalStore()
+			.uploads.filter((u) => u.source_kind === 'draw_snapshot' || Boolean(u.draw_drawing_id))
+			.map((u) => ({
+				id: u.id,
+				url: `/uploads/${u.id}`,
+				filename: u.filename,
+				source_kind: 'draw_snapshot' as const,
+				draw_drawing_id: u.draw_drawing_id ?? null,
+				draw_drawing_name: u.draw_drawing_name ?? null,
+				draw_space: normalizeDrawSpace(u.draw_space),
+				draw_exported_at: u.draw_exported_at ?? null,
+				created_at: u.created_at
+			}));
+	}
+
+	const res = await getPool().query(
+		`SELECT id, filename, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at, created_at
+		 FROM uploads
+		 WHERE source_kind = 'draw_snapshot' OR draw_drawing_id IS NOT NULL`
+	);
+	return res.rows.map((row) => ({
+		id: String(row.id),
+		url: `/uploads/${String(row.id)}`,
+		filename: String(row.filename),
+		source_kind: 'draw_snapshot' as const,
+		draw_drawing_id: row.draw_drawing_id ? String(row.draw_drawing_id) : null,
+		draw_drawing_name: row.draw_drawing_name ? String(row.draw_drawing_name) : null,
+		draw_space: normalizeDrawSpace(row.draw_space),
+		draw_exported_at: row.draw_exported_at ? new Date(String(row.draw_exported_at)).toISOString() : null,
+		created_at: new Date(String(row.created_at)).toISOString()
+	}));
+}
+
+export async function unlinkDrawingUpload(id: string): Promise<boolean> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const idx = store.uploads.findIndex((u) => u.id === id);
+		if (idx === -1) return false;
+		store.uploads[idx] = {
+			...store.uploads[idx],
+			draw_drawing_id: null,
+			draw_drawing_name: null,
+			draw_space: null,
+			draw_exported_at: null
+		};
+		writeLocalStore(store);
+		return true;
+	}
+
+	const res = await getPool().query(
+		`UPDATE uploads
+		 SET draw_drawing_id = NULL, draw_drawing_name = NULL, draw_space = NULL, draw_exported_at = NULL
+		 WHERE id = $1`,
+		[id]
+	);
+	return (res.rowCount ?? 0) > 0;
 }
 
 export async function createSession(session: SessionRecord): Promise<void> {

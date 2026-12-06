@@ -65,6 +65,13 @@
 		color: var(--ink-secondary);
 	}
 
+	.footer-links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
+		padding: 2px 0;
+	}
+
 	.footer-links a:hover {
 		color: var(--ink-primary);
 		text-decoration: underline;

@@ -19,7 +19,7 @@ export const GET: RequestHandler = async ({ params }) => {
 		'Cross-Origin-Resource-Policy': 'same-origin',
 		'Content-Security-Policy':
 			upload.mime_type === 'image/svg+xml'
-				? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+				? "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox"
 				: "default-src 'none'; sandbox"
 	};
 

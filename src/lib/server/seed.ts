@@ -124,8 +124,8 @@ Wenn der Tunnel steht und beide Bouncer verbunden sind, reichen drei schnelle Ko
 cscli bouncers list
 
 # 2. Antwortet eine normale Seite mit 200, ein offensichtlicher Scan mit 403?
-curl -s -o /dev/null -w "%{http_code}\n" https://example.org/
-curl -s -o /dev/null -w "%{http_code}\n" "https://example.org/.env"
+curl -s -o /dev/null -w "%{http_code}\\n" https://example.org/
+curl -s -o /dev/null -w "%{http_code}\\n" "https://example.org/.env"
 
 # 3. Zeigt der Alarm wirklich die externe Client-IP und nicht 10.99.0.1?
 cscli alerts list

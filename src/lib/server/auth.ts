@@ -9,13 +9,11 @@ const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 export interface AuthConfig {
 	oidcEnabled: boolean;
-	oidcOnly: boolean;
 	oidcIssuer: string;
 	oidcClientId: string;
 	oidcClientSecret: string;
 	oidcProviderName: string;
 	oidcAllowedGroups: string[];
-	localEnabled: boolean;
 	publicSiteUrl: string;
 }
 
@@ -24,9 +22,6 @@ export function getAuthConfig(): AuthConfig {
 	const oidcClientId = process.env.OIDC_CLIENT_ID || '';
 	const oidcClientSecret = process.env.OIDC_CLIENT_SECRET || '';
 	const oidcEnabled = Boolean(oidcIssuer && oidcClientId && oidcClientSecret);
-	const oidcOnly = process.env.OIDC_ONLY === 'true' && oidcEnabled;
-	const localEnabled =
-		!oidcOnly && Boolean(process.env.LOCAL_ADMIN_PASSWORD || process.env.NODE_ENV !== 'production');
 	const allowedRaw = process.env.OIDC_ALLOWED_GROUPS || 'nyxta-blog,cozystack-cluster-admin';
 	const oidcAllowedGroups = allowedRaw
 		.split(',')
@@ -35,13 +30,11 @@ export function getAuthConfig(): AuthConfig {
 
 	return {
 		oidcEnabled,
-		oidcOnly,
 		oidcIssuer,
 		oidcClientId,
 		oidcClientSecret,
 		oidcProviderName: process.env.OIDC_PROVIDER_NAME || 'Nyxta',
 		oidcAllowedGroups,
-		localEnabled,
 		publicSiteUrl: (process.env.PUBLIC_SITE_URL || process.env.ORIGIN || 'http://localhost:5173').replace(
 			/\/+$/,
 			''
@@ -64,7 +57,7 @@ function isSecureCookie(url: URL): boolean {
 export async function issueSession(
 	cookies: Cookies,
 	url: URL,
-	author: { name: string; handle: string; email: string; source: 'oidc' | 'local' }
+	author: { name: string; handle: string; email: string; source: 'oidc' }
 ): Promise<SessionRecord> {
 	const rawToken = crypto.randomBytes(32).toString('base64url');
 	const hashed = hashToken(rawToken);
@@ -108,28 +101,6 @@ function constantTimeEquals(a: string, b: string): boolean {
 	const bb = Buffer.from(b, 'utf-8');
 	if (ab.length !== bb.length) return false;
 	return crypto.timingSafeEqual(ab, bb);
-}
-
-export function verifyLocalLogin(
-	email: string,
-	password: string
-): { name: string; handle: string; email: string } | null {
-	const cfg = getAuthConfig();
-	if (!cfg.localEnabled) return null;
-	const expectedPassword =
-		process.env.LOCAL_ADMIN_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'changeme-dev');
-	if (!expectedPassword) return null;
-	const expectedEmail = (process.env.LOCAL_ADMIN_EMAIL || 'cedric@nyxta.dev').trim().toLowerCase();
-	const expectedName = process.env.LOCAL_ADMIN_NAME || 'Cedric Selkmann';
-	const expectedHandle = process.env.LOCAL_ADMIN_HANDLE || expectedEmail.split('@')[0] || 'autor';
-
-	if (
-		constantTimeEquals(email.trim().toLowerCase(), expectedEmail) &&
-		constantTimeEquals(password, expectedPassword)
-	) {
-		return { name: expectedName, handle: expectedHandle, email: expectedEmail };
-	}
-	return null;
 }
 
 interface OidcDiscovery {

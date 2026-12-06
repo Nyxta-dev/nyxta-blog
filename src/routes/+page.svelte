@@ -1,155 +1,354 @@
 <script lang="ts">
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
+	import { copyText } from '#lib/copyCode';
 	import { formatGermanDate, formatIssueNumber } from '#lib/slug';
 
 	let { data } = $props();
 	let copiedRss = $state(false);
+	let rssError = $state(false);
+	let liveAnnouncement = $state('');
+	let searchQuery = $state('');
+
+	$effect(() => {
+		searchQuery = data.initialQuery || '';
+	});
 
 	const rssUrl = $derived(`${data.site.url.replace(/\/+$/, '')}/rss.xml`);
+	const hasLeadVisual = $derived(
+		Boolean(
+			data.lead &&
+				(data.lead.cover_image || data.lead.slug === 'crowdsec-waf-hetzner-proxy-wireguard')
+		)
+	);
+
+	const normalizedQuery = $derived(searchQuery.trim().toLowerCase());
+	const allVisiblePosts = $derived(data.lead ? [data.lead, ...data.archive] : []);
+	const totalVisible = $derived(allVisiblePosts.length);
+	const filteredArchive = $derived.by(() => {
+		if (!normalizedQuery) return data.archive;
+		return allVisiblePosts.filter(
+			(p) =>
+				p.title.toLowerCase().includes(normalizedQuery) ||
+				p.excerpt.toLowerCase().includes(normalizedQuery) ||
+				p.topic.toLowerCase().includes(normalizedQuery) ||
+				p.author_name.toLowerCase().includes(normalizedQuery)
+		);
+	});
+
+	const showSearch = $derived(data.totalPublished >= 2 || Boolean(data.initialQuery));
 
 	async function copyRss() {
-		try {
-			await navigator.clipboard.writeText(rssUrl);
+		const ok = await copyText(rssUrl);
+		if (ok) {
+			rssError = false;
 			copiedRss = true;
+			liveAnnouncement = 'RSS-Feed-Adresse in die Zwischenablage kopiert.';
 			setTimeout(() => (copiedRss = false), 2000);
-		} catch {}
+		} else {
+			rssError = true;
+			liveAnnouncement = 'RSS-Adresse konnte nicht kopiert werden.';
+			setTimeout(() => (rssError = false), 2500);
+		}
 	}
 </script>
 
 <svelte:head>
-	<title>nyxta.dev</title>
+	<title>{data.activeTopic ? `${data.activeTopic} — nyxta.dev` : 'nyxta.dev'}</title>
 	<meta
 		name="description"
-		content="Technische Notizen und Bauprotokolle von Cedric und Tom rund um selbst gehostete Infrastruktur, Netzwerke, Sicherheit und eigene Werkzeuge."
+		content="Ein Blog von Cedric und Tom über selbst gehostete Infrastruktur, Netzwerke, Sicherheit und eigene Werkzeuge — mit echten Konfigurationen aus dem Betrieb."
 	/>
 </svelte:head>
 
+<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
+
 <div class="wrap">
-	{#if data.lead}
-		<section class="lead" aria-label="Aktuelle Ausgabe">
-			<div class="lead-visual">
-				<a href="/posts/{data.lead.slug}" class="lead-figure-link" aria-label={data.lead.title}>
-					{#if data.lead.cover_image}
-						<img
-							src={data.lead.cover_image}
-							alt={data.lead.cover_caption || data.lead.title}
-							class="lead-image"
-						/>
-					{:else}
-						<WafDiagram />
-					{/if}
-				</a>
-				{#if data.lead.cover_caption}
-					<p class="lead-caption">{data.lead.cover_caption}</p>
-				{/if}
-			</div>
-
-			<div class="lead-copy">
-				<div class="lead-meta-top">
-					<span class="mono issue-label">Ausgabe {formatIssueNumber(data.lead.issue_number)}</span>
-					<a href="/?topic={encodeURIComponent(data.lead.topic)}" class="topic-tag">
-						{data.lead.topic}
-					</a>
-				</div>
-
-				<h1 class="lead-title">
-					<a href="/posts/{data.lead.slug}">{data.lead.title}</a>
-				</h1>
-
-				{#if data.lead.excerpt}
-					<p class="lead-deck">{data.lead.excerpt}</p>
-				{/if}
-
-				<div class="lead-byline">
-					<span class="byline-author">{data.lead.author_name}</span>
-					<time class="mono byline-date" datetime={data.lead.published_at || ''}>
-						{formatGermanDate(data.lead.published_at)}
-					</time>
-					<span class="byline-read">{data.lead.readingMinutes} Min. Lesezeit</span>
-				</div>
-
-				<div>
-					<a href="/posts/{data.lead.slug}" class="btn btn--secondary">Beitrag lesen</a>
-				</div>
-			</div>
-		</section>
-	{:else}
-		<section class="empty-front">
-			<h1>Noch keine Beiträge veröffentlicht</h1>
-			<p class="lead-deck">
-				In diesem Thema gibt es noch keinen veröffentlichten Artikel. Neue Texte entstehen direkt in der
-				Redaktion.
+	<section class="intro" aria-labelledby="front-heading">
+		<div class="intro-main">
+			<h1 id="front-heading" class="intro-title">
+				Ein Blog über eigene Infrastruktur, Netze und Sicherheit.
+			</h1>
+			<p class="intro-deck">
+				Auf nyxta.dev halten Cedric und Tom fest, was im eigenen Betrieb funktioniert hat — mit
+				vollständigen Konfigurationen, Architekturen und den Fallstricken, die erst im Alltag
+				auffallen.
 			</p>
-			<div class="empty-actions">
-				{#if data.activeTopic}
-					<a href="/" class="btn btn--secondary">Alle Beiträge zeigen</a>
-				{/if}
-				<a href="/cms" class="btn btn--primary">Zur Redaktion</a>
+			<div class="intro-facts">
+				<span>Ohne Werbung &amp; Tracking</span>
+				<span class="fact-sep" aria-hidden="true">·</span>
+				<a href="/about" class="intro-link">Mehr über nyxta.dev</a>
 			</div>
-		</section>
-	{/if}
+		</div>
+
+		<div class="intro-scope">
+			<h2 class="scope-heading">Was wir hier erklären</h2>
+			<dl class="scope-list">
+				<div class="scope-item">
+					<dt>Infrastruktur &amp; Betrieb</dt>
+					<dd>
+						Selbst gehostete Server, Container-Cluster, Automatisierung und Updates ohne Ausfall.
+					</dd>
+				</div>
+				<div class="scope-item">
+					<dt>Netzwerke &amp; Sicherheit</dt>
+					<dd>
+						WireGuard-Tunnel, Reverse-Proxys, Firewall-Regeln und eigene WAFs mit CrowdSec.
+					</dd>
+				</div>
+				<div class="scope-item">
+					<dt>Eigene Werkzeuge</dt>
+					<dd>Kompakte Web-Apps, Markdown-Workflows und kleine Dienste ohne unnötigen Ballast.</dd>
+				</div>
+			</dl>
+		</div>
+	</section>
 
 	<hr class="section-rule" />
 
 	<section class="editorial-grid" id="themen">
 		<div class="index-col">
+			{#if data.activeTopic}
+				<div class="filter-banner" role="region" aria-label="Aktiver Themenfilter">
+					<span>
+						Gefiltert nach Thema <strong>„{data.activeTopic}“</strong>
+					</span>
+					<a href="/" class="filter-clear">Filter aufheben</a>
+				</div>
+			{/if}
+
+			{#if data.topics.length > 0}
+				<div class="mobile-topics" aria-label="Themenfilter">
+					<a
+						href="/"
+						class="topic-tag"
+						class:topic-tag--active={!data.activeTopic}
+						aria-current={!data.activeTopic ? 'page' : undefined}
+					>
+						Alle ({data.totalPublished})
+					</a>
+					{#each data.topics as item}
+						<a
+							href="/?topic={encodeURIComponent(item.topic)}"
+							class="topic-tag"
+							class:topic-tag--active={data.activeTopic === item.topic}
+							aria-current={data.activeTopic === item.topic ? 'page' : undefined}
+						>
+							{item.topic} ({item.count})
+						</a>
+					{/each}
+				</div>
+			{/if}
+
 			<div class="index-head">
-				<h2>{data.activeTopic ? `Thema: ${data.activeTopic}` : 'Alle Ausgaben'}</h2>
-				<span class="mono index-count">
-					{String(data.archive.length + (data.lead ? 1 : 0)).padStart(2, '0')}
-					{data.archive.length + (data.lead ? 1 : 0) === 1 ? 'Beitrag' : 'Beiträge'}
-				</span>
+				<div class="index-head-left">
+					<h2>
+						{#if normalizedQuery}
+							Suche: „{searchQuery.trim()}“
+						{:else if data.activeTopic}
+							Thema: {data.activeTopic}
+						{:else}
+							Beiträge
+						{/if}
+					</h2>
+					<span class="mono index-count">
+						{#if normalizedQuery}
+							{String(filteredArchive.length).padStart(2, '0')} Treffer
+						{:else}
+							{String(totalVisible).padStart(2, '0')}
+							{totalVisible === 1 ? 'Ausgabe' : 'Ausgaben'}
+						{/if}
+					</span>
+				</div>
+
+				{#if showSearch}
+					<form class="index-search-form" method="GET" action="/#themen">
+						{#if data.activeTopic}
+							<input type="hidden" name="topic" value={data.activeTopic} />
+						{/if}
+						<label class="sr-only" for="blog-search">Beiträge durchsuchen</label>
+						<input
+							id="blog-search"
+							type="search"
+							name="q"
+							class="index-search"
+							bind:value={searchQuery}
+							placeholder="Beiträge durchsuchen …"
+						/>
+					</form>
+				{/if}
 			</div>
 
-			{#if data.archive.length > 0}
-				<ol class="issue-list">
-					{#each data.archive as post (post.id)}
-						<li class="issue-row">
-							<div class="issue-gutter mono">{formatIssueNumber(post.issue_number)}</div>
-							<div class="issue-content">
-								<h3 class="issue-title">
-									<a href="/posts/{post.slug}">{post.title}</a>
-								</h3>
-								{#if post.excerpt}
-									<p class="issue-excerpt">{post.excerpt}</p>
-								{/if}
-								<div class="issue-meta">
-									<a href="/?topic={encodeURIComponent(post.topic)}" class="topic-tag">{post.topic}</a>
-									<span class="byline-author">{post.author_name}</span>
-									<time class="mono byline-date" datetime={post.published_at || ''}>
-										{formatGermanDate(post.published_at)}
-									</time>
-									<span class="byline-read">{post.readingMinutes} Min.</span>
-								</div>
-							</div>
-						</li>
-					{/each}
-				</ol>
-			{:else if data.lead}
-				<div class="single-issue-note">
-					<p>
-						Ausgabe {formatIssueNumber(data.lead.issue_number)} ist aktuell der erste veröffentlichte
-						Beitrag{data.activeTopic ? ` im Thema „${data.activeTopic}“` : ''}. Weitere Ausgaben folgen
-						direkt aus der Redaktion unter <a href="/cms">/cms</a>.
+			{#if !data.lead}
+				<div class="empty-front">
+					<h3>
+						{data.activeTopic
+							? `Keine Beiträge im Thema „${data.activeTopic}“`
+							: 'Noch keine Beiträge veröffentlicht'}
+					</h3>
+					<p class="featured-deck">
+						{#if data.activeTopic}
+							Für dieses Thema liegt aktuell kein veröffentlichter Beitrag vor.
+						{:else}
+							Hier erscheinen bald die ersten Bauprotokolle und technischen Notizen von Cedric und
+							Tom.
+						{/if}
 					</p>
+					<div class="empty-actions">
+						{#if data.activeTopic}
+							<a href="/" class="btn btn--primary">Alle Beiträge zeigen</a>
+						{/if}
+						{#if data.session}
+							<a href="/cms" class="btn btn--secondary">Zur Redaktion</a>
+						{/if}
+					</div>
 				</div>
+			{:else if normalizedQuery}
+				{#if filteredArchive.length > 0}
+					<ol class="issue-list">
+						{#each filteredArchive as post (post.id)}
+							<li class="issue-row">
+								<div class="issue-gutter mono">{formatIssueNumber(post.issue_number)}</div>
+								<div class="issue-content">
+									<h3 class="issue-title">
+										<a href="/posts/{post.slug}">{post.title}</a>
+									</h3>
+									{#if post.excerpt}
+										<p class="issue-excerpt">{post.excerpt}</p>
+									{/if}
+									<div class="issue-meta">
+										<span class="mono issue-inline-num">
+											{formatIssueNumber(post.issue_number)}
+										</span>
+										<a href="/?topic={encodeURIComponent(post.topic)}" class="topic-tag">
+											{post.topic}
+										</a>
+										<span class="byline-author">{post.author_name}</span>
+										<time class="mono byline-date" datetime={post.published_at || ''}>
+											{formatGermanDate(post.published_at)}
+										</time>
+										<span class="byline-read">{post.readingMinutes} Min.</span>
+									</div>
+								</div>
+							</li>
+						{/each}
+					</ol>
+				{:else}
+					<div class="single-issue-note">
+						<p>
+							Keine Beiträge für „{searchQuery.trim()}“ gefunden.
+							<button type="button" class="inline-reset-btn" onclick={() => (searchQuery = '')}>
+								Suche zurücksetzen
+							</button>
+						</p>
+					</div>
+				{/if}
+			{:else}
+				<article class="featured-issue" aria-label="Aktuelle Ausgabe">
+					<div class="issue-gutter mono">{formatIssueNumber(data.lead.issue_number)}</div>
+					<div class="featured-body">
+						<h3 class="featured-title">
+							<a href="/posts/{data.lead.slug}">{data.lead.title}</a>
+						</h3>
+
+						{#if data.lead.excerpt}
+							<p class="featured-deck">{data.lead.excerpt}</p>
+						{/if}
+
+						<div class="issue-meta">
+							<span class="mono issue-inline-num">
+								{formatIssueNumber(data.lead.issue_number)}
+							</span>
+							<a href="/?topic={encodeURIComponent(data.lead.topic)}" class="topic-tag">
+								{data.lead.topic}
+							</a>
+							<span class="byline-author">{data.lead.author_name}</span>
+							<time class="mono byline-date" datetime={data.lead.published_at || ''}>
+								{formatGermanDate(data.lead.published_at)}
+							</time>
+							<span class="byline-read">{data.lead.readingMinutes} Min. Lesezeit</span>
+						</div>
+
+						{#if hasLeadVisual}
+							<figure class="featured-figure">
+								{#if data.lead.cover_image}
+									<a
+										href="/posts/{data.lead.slug}"
+										class="featured-figure-link"
+										aria-label="{data.lead.title} öffnen"
+									>
+										<img
+											src={data.lead.cover_image}
+											alt={data.lead.cover_caption || data.lead.title}
+											class="featured-image"
+											fetchpriority="high"
+										/>
+									</a>
+								{:else}
+									<WafDiagram />
+								{/if}
+								{#if data.lead.cover_caption}
+									<figcaption class="featured-caption">{data.lead.cover_caption}</figcaption>
+								{/if}
+							</figure>
+						{/if}
+
+						<div class="featured-actions">
+							<a href="/posts/{data.lead.slug}" class="btn btn--secondary">Beitrag lesen</a>
+						</div>
+					</div>
+				</article>
+
+				{#if data.archive.length > 0}
+					<ol class="issue-list">
+						{#each data.archive as post (post.id)}
+							<li class="issue-row">
+								<div class="issue-gutter mono">{formatIssueNumber(post.issue_number)}</div>
+								<div class="issue-content">
+									<h3 class="issue-title">
+										<a href="/posts/{post.slug}">{post.title}</a>
+									</h3>
+									{#if post.excerpt}
+										<p class="issue-excerpt">{post.excerpt}</p>
+									{/if}
+									<div class="issue-meta">
+										<span class="mono issue-inline-num">
+											{formatIssueNumber(post.issue_number)}
+										</span>
+										<a href="/?topic={encodeURIComponent(post.topic)}" class="topic-tag">
+											{post.topic}
+										</a>
+										<span class="byline-author">{post.author_name}</span>
+										<time class="mono byline-date" datetime={post.published_at || ''}>
+											{formatGermanDate(post.published_at)}
+										</time>
+										<span class="byline-read">{post.readingMinutes} Min.</span>
+									</div>
+								</div>
+							</li>
+						{/each}
+					</ol>
+				{:else}
+					<div class="single-issue-note">
+						<p>
+							Weitere Ausgaben erscheinen unregelmäßig — am einfachsten per
+							<a href="#rss">RSS-Feed</a> verfolgen.
+						</p>
+					</div>
+				{/if}
 			{/if}
 		</div>
 
-		<aside class="colophon-col" aria-label="Über nyxta.dev und Themenfilter">
-			<div class="aside-block">
-				<h3>Über nyxta.dev</h3>
-				<p class="aside-prose">
-					Cedric und Tom dokumentieren auf nyxta.dev echte Bauprojekte rund um selbst gehostete
-					Infrastruktur, Netzwerke, Sicherheit und kleine Web-Werkzeuge.
-				</p>
-			</div>
-
-			<div class="aside-block">
-				<h3>Themen</h3>
+		<aside class="colophon-col" aria-label="Themenfilter, RSS und Markdown-Zugang">
+			<div class="aside-block aside-topics-desktop">
+				<h2 class="aside-heading">Themen</h2>
 				<ul class="topic-list">
 					<li>
-						<a href="/" class="topic-row" class:topic-row--active={!data.activeTopic}>
+						<a
+							href="/"
+							class="topic-row"
+							class:topic-row--active={!data.activeTopic}
+							aria-current={!data.activeTopic ? 'page' : undefined}
+						>
 							<span>Alle Beiträge</span>
 							<span class="mono">{String(data.totalPublished).padStart(2, '0')}</span>
 						</a>
@@ -160,6 +359,7 @@
 								href="/?topic={encodeURIComponent(item.topic)}"
 								class="topic-row"
 								class:topic-row--active={data.activeTopic === item.topic}
+								aria-current={data.activeTopic === item.topic ? 'page' : undefined}
 							>
 								<span>{item.topic}</span>
 								<span class="mono">{String(item.count).padStart(2, '0')}</span>
@@ -169,16 +369,27 @@
 				</ul>
 			</div>
 
-			<div class="aside-block">
-				<h3>Abonnieren per RSS</h3>
+			<div class="aside-block" id="rss">
+				<h2 class="aside-heading">Abonnieren per RSS</h2>
 				<p class="aside-copy">
 					Neue Ausgaben direkt im Feedreader — ohne Tracking und ohne E-Mail-Verteiler.
 				</p>
 				<div class="rss-box">
 					<a href="/rss.xml" class="mono rss-url">{rssUrl}</a>
 					<button type="button" class="rss-copy" onclick={copyRss}>
-						{copiedRss ? 'Kopiert' : 'Kopieren'}
+						{rssError ? 'Fehler' : copiedRss ? 'Kopiert' : 'Kopieren'}
 					</button>
+				</div>
+			</div>
+
+			<div class="aside-block">
+				<h2 class="aside-heading">Direkt als Markdown</h2>
+				<p class="aside-copy">
+					Alle Beiträge stehen auch als reines Markdown für Skripte und KI-Agenten bereit.
+				</p>
+				<div class="md-links">
+					<a href="/llms.txt" class="md-link mono">llms.txt</a>
+					<a href="/llms-full.txt" class="md-link mono">llms-full.txt</a>
 				</div>
 			</div>
 		</aside>
@@ -186,84 +397,354 @@
 </div>
 
 <style>
-	.lead {
+	/* Swiss editorial opening band — aligned to the 8:4 editorial column axis */
+	.intro {
 		display: grid;
-		grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+		grid-template-columns: minmax(0, 8fr) minmax(280px, 4fr);
 		gap: var(--space-12);
-		align-items: center;
-		padding-top: 52px;
-		padding-bottom: 52px;
+		align-items: start;
+		padding-top: var(--space-10);
+		padding-bottom: var(--space-8);
 	}
 
-	.lead-visual {
+	.intro-main {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-5);
+	}
+
+	.intro-title {
+		font-family: var(--font-display);
+		font-size: clamp(28px, 3.1vw, 40px);
+		font-weight: 600;
+		line-height: 1.09;
+		letter-spacing: -0.025em;
+		color: var(--ink-primary);
+		max-width: 28ch;
+	}
+
+	.intro-deck {
+		font-family: var(--font-serif);
+		font-size: 19px;
+		line-height: 1.56;
+		color: var(--ink-secondary);
+		max-width: 60ch;
+		text-wrap: pretty;
+	}
+
+	.intro-facts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: 13px;
+		color: var(--ink-muted);
+	}
+
+	.fact-sep {
+		color: var(--line-control);
+	}
+
+	.intro-link {
+		font-weight: 500;
+		color: var(--accent);
+	}
+
+	.intro-link:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	.intro-scope {
+		min-width: 0;
+		border-left: 1px solid var(--line-hairline);
+		padding-left: var(--space-10);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
 	}
 
-	.lead-figure-link {
+	.scope-heading {
+		font-size: 14px;
+		font-weight: 600;
+		line-height: 1.35;
+		color: var(--ink-primary);
+	}
+
+	.scope-list {
+		margin: 0;
+		padding: 0;
+	}
+
+	.scope-item {
+		padding: 11px 0;
+		border-top: 1px solid var(--line-hairline);
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+	}
+
+	.scope-item:last-child {
+		padding-bottom: 0;
+	}
+
+	.scope-item dt {
+		font-size: 13.5px;
+		font-weight: 600;
+		line-height: 1.35;
+		color: var(--ink-primary);
+	}
+
+	.scope-item dd {
+		margin: 0;
+		font-size: 13.5px;
+		line-height: 1.5;
+		color: var(--ink-secondary);
+		text-wrap: pretty;
+	}
+
+	.section-rule {
+		margin: 0;
+		border: 0;
+		border-top: 1px solid var(--line-strong);
+	}
+
+	/* Main editorial grid — shares the exact 8:4 column axis with .intro */
+	.editorial-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 8fr) minmax(280px, 4fr);
+		gap: var(--space-12);
+		padding-top: var(--space-8);
+		padding-bottom: 72px;
+		scroll-margin-top: var(--space-6);
+	}
+
+	.index-col {
+		min-width: 0;
+	}
+
+	.filter-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-4);
+		padding: 12px 16px;
+		margin-bottom: var(--space-6);
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-size: 13px;
+		color: var(--ink-secondary);
+	}
+
+	.filter-banner strong {
+		color: var(--ink-primary);
+		font-weight: 600;
+	}
+
+	.filter-clear {
+		font-weight: 500;
+		color: var(--accent);
+		white-space: nowrap;
+	}
+
+	.filter-clear:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	.mobile-topics {
+		display: none;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-bottom: var(--space-5);
+	}
+
+	.index-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-4);
+		padding-bottom: var(--space-5);
+	}
+
+	.index-head-left {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-4);
+	}
+
+	.index-head h2 {
+		font-size: 22px;
+		font-weight: 600;
+		letter-spacing: -0.015em;
+	}
+
+	.index-count {
+		font-size: 13px;
+		color: var(--ink-muted);
+	}
+
+	.index-search-form {
+		flex: 0 1 240px;
+	}
+
+	.index-search {
+		width: 100%;
+		height: 36px;
+		padding: 0 12px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+		font-size: 13px;
+		color: var(--ink-primary);
+	}
+
+	/* Featured latest issue in the Swiss issue gutter */
+	.featured-issue {
+		display: grid;
+		grid-template-columns: 56px minmax(0, 1fr);
+		gap: var(--space-4);
+		padding: var(--space-8) 0;
+		border-top: 1px solid var(--line-hairline);
+	}
+
+	.featured-body {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.featured-title {
+		font-family: var(--font-display);
+		font-size: clamp(24px, 2.4vw, 32px);
+		font-weight: 600;
+		line-height: 1.15;
+		letter-spacing: -0.02em;
+		color: var(--ink-primary);
+	}
+
+	.featured-title a {
+		transition: color 140ms var(--ease);
+	}
+
+	.featured-title a:hover {
+		color: var(--accent);
+	}
+
+	.featured-deck {
+		font-family: var(--font-serif);
+		font-size: 17px;
+		line-height: 1.6;
+		color: var(--ink-secondary);
+		max-width: 64ch;
+		text-wrap: pretty;
+	}
+
+	.featured-figure {
+		min-width: 0;
+		margin-top: var(--space-2);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.featured-figure-link {
 		display: block;
 	}
 
-	.lead-image {
+	.featured-image {
 		display: block;
 		width: 100%;
-		aspect-ratio: 12 / 7;
+		aspect-ratio: 16 / 9;
 		object-fit: cover;
 		border-radius: var(--radius-md);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
+		transition: border-color 140ms var(--ease);
 	}
 
-	.lead-caption {
+	.featured-figure-link:hover .featured-image {
+		border-color: var(--line-control);
+	}
+
+	.featured-caption {
 		font-size: 12px;
 		line-height: 1.5;
 		color: var(--ink-muted);
 	}
 
-	.lead-copy {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-5);
+	.featured-actions {
+		padding-top: var(--space-1);
 	}
 
-	.lead-meta-top {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
+	/* Archive issue list */
+	.issue-list {
+		list-style: none;
+		padding: 0;
 	}
 
-	.issue-label {
+	.issue-row {
+		display: grid;
+		grid-template-columns: 56px minmax(0, 1fr);
+		gap: var(--space-4);
+		padding: 28px 0;
+		border-top: 1px solid var(--line-hairline);
+	}
+
+	.issue-gutter {
+		padding-top: 5px;
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--accent);
 	}
 
-	.lead-title {
-		font-family: var(--font-display);
-		font-size: clamp(30px, 3.2vw, 44px);
-		font-weight: 600;
-		line-height: 1.1;
-		letter-spacing: -0.025em;
-		color: var(--ink-primary);
-	}
-
-	.lead-title a:hover {
+	.issue-inline-num {
+		display: none;
+		font-size: 13px;
+		font-weight: 500;
 		color: var(--accent);
 	}
 
-	.lead-deck {
-		font-family: var(--font-serif);
-		font-size: 19px;
-		line-height: 1.56;
-		color: var(--ink-secondary);
+	.issue-content {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 	}
 
-	.lead-byline {
+	.issue-title {
+		font-size: 21px;
+		font-weight: 500;
+		line-height: 1.28;
+		letter-spacing: -0.01em;
+		color: var(--ink-primary);
+	}
+
+	.issue-title a {
+		transition: color 140ms var(--ease);
+	}
+
+	.issue-title a:hover {
+		color: var(--accent);
+	}
+
+	.issue-excerpt {
+		font-family: var(--font-serif);
+		font-size: 15px;
+		line-height: 1.6;
+		color: var(--ink-secondary);
+		text-wrap: pretty;
+	}
+
+	.issue-meta {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-5);
+		gap: var(--space-3) var(--space-4);
 	}
 
 	.byline-author {
@@ -283,161 +764,76 @@
 	}
 
 	.empty-front {
-		padding: 64px 0;
-		max-width: 640px;
+		padding: var(--space-8) 0;
+		border-top: 1px solid var(--line-hairline);
+		max-width: 600px;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
 	}
 
-	.empty-front h1 {
-		font-size: 32px;
-		font-weight: 600;
-		letter-spacing: -0.02em;
-	}
-
-	.empty-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-2);
-	}
-
-	.section-rule {
-		margin: 0;
-		border: 0;
-		border-top: 1px solid var(--line-strong);
-	}
-
-	.editorial-grid {
-		display: grid;
-		grid-template-columns: minmax(0, 8fr) minmax(260px, 3.6fr);
-		gap: var(--space-12);
-		padding-top: var(--space-12);
-		padding-bottom: 72px;
-	}
-
-	.index-col {
-		min-width: 0;
-	}
-
-	.index-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--space-4);
-		padding-bottom: var(--space-6);
-	}
-
-	.index-head h2 {
-		font-size: 24px;
+	.empty-front h3 {
+		font-size: 22px;
 		font-weight: 600;
 		letter-spacing: -0.015em;
 	}
 
-	.index-count {
-		font-size: 13px;
-		color: var(--ink-muted);
-	}
-
-	.issue-list {
-		list-style: none;
-		padding: 0;
-	}
-
-	.issue-row {
-		display: grid;
-		grid-template-columns: 56px minmax(0, 1fr);
-		gap: var(--space-4);
-		padding: 28px 0;
-		border-top: 1px solid var(--line-hairline);
-	}
-
-	.issue-gutter {
-		padding-top: 4px;
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--accent);
-	}
-
-	.issue-content {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
-	.issue-title {
-		font-size: 22px;
-		font-weight: 500;
-		line-height: 1.28;
-		letter-spacing: -0.01em;
-		color: var(--ink-primary);
-	}
-
-	.issue-title a:hover {
-		color: var(--accent);
-	}
-
-	.issue-excerpt {
-		font-family: var(--font-serif);
-		font-size: 15px;
-		line-height: 1.6;
-		color: var(--ink-secondary);
-	}
-
-	.issue-meta {
+	.empty-actions {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-4);
+		gap: var(--space-3);
 		padding-top: var(--space-2);
 	}
 
 	.single-issue-note {
-		padding: var(--space-6) 0;
+		padding-top: var(--space-5);
 		border-top: 1px solid var(--line-hairline);
-		font-family: var(--font-serif);
-		font-size: 16px;
-		line-height: 1.65;
-		color: var(--ink-secondary);
+		font-size: 14px;
+		line-height: 1.6;
+		color: var(--ink-muted);
+		text-wrap: pretty;
 	}
 
-	.single-issue-note a {
+	.single-issue-note a,
+	.inline-reset-btn {
 		color: var(--accent);
 		text-decoration: underline;
 		text-underline-offset: 3px;
+		border: 0;
+		padding: 0;
+		background: none;
+		cursor: pointer;
 	}
 
+	/* Right utility rail */
 	.colophon-col {
+		min-width: 0;
 		border-left: 1px solid var(--line-hairline);
 		padding-left: var(--space-10);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-10);
+		gap: var(--space-8);
 	}
 
 	.aside-block {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+		scroll-margin-top: var(--space-6);
 	}
 
-	.aside-block h3 {
-		font-size: 15px;
+	.aside-heading {
+		font-size: 14px;
 		font-weight: 600;
+		line-height: 1.35;
 		color: var(--ink-primary);
 	}
 
-	.aside-prose {
-		font-family: var(--font-serif);
-		font-size: 15px;
-		line-height: 1.62;
-		color: var(--ink-secondary);
-	}
-
 	.aside-copy {
-		font-size: 14px;
-		line-height: 1.5;
+		font-size: 13.5px;
+		line-height: 1.55;
 		color: var(--ink-secondary);
+		text-wrap: pretty;
 	}
 
 	.topic-list {
@@ -452,6 +848,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		min-height: 36px;
 		padding: 8px 12px;
 		border-radius: var(--radius-sm);
 		font-size: 13px;
@@ -477,7 +874,8 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-3);
-		padding: 10px 12px;
+		padding: 6px 12px;
+		min-height: 40px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
@@ -493,8 +891,10 @@
 
 	.rss-copy {
 		flex: none;
+		min-height: 28px;
+		padding: 0 6px;
 		border: 0;
-		padding: 0;
+		border-radius: var(--radius-xs);
 		background: none;
 		font-size: 12px;
 		font-weight: 500;
@@ -506,29 +906,65 @@
 		text-decoration: underline;
 	}
 
+	.md-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+
+	.md-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 32px;
+		padding: 0 10px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-size: 12px;
+		color: var(--ink-secondary);
+		transition:
+			border-color 140ms var(--ease),
+			color 140ms var(--ease);
+	}
+
+	.md-link:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.intro-link:focus-visible,
 	.topic-row:focus-visible,
 	.rss-copy:focus-visible,
-	.lead-title a:focus-visible,
-	.issue-title a:focus-visible {
+	.md-link:focus-visible,
+	.featured-title a:focus-visible,
+	.featured-figure-link:focus-visible,
+	.issue-title a:focus-visible,
+	.filter-clear:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
 
 	@media (max-width: 960px) {
-		.lead {
-			grid-template-columns: 1fr;
-			gap: var(--space-6);
+		.intro {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-8);
 			padding-top: var(--space-8);
 			padding-bottom: var(--space-8);
 		}
-		.lead-visual {
-			order: 2;
+		.intro-scope {
+			border-left: 0;
+			border-top: 1px solid var(--line-hairline);
+			padding-left: 0;
+			padding-top: var(--space-6);
 		}
-		.lead-copy {
-			order: 1;
+		.mobile-topics {
+			display: flex;
+		}
+		.aside-topics-desktop {
+			display: none;
 		}
 		.editorial-grid {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-10);
 			padding-top: var(--space-8);
 			padding-bottom: var(--space-12);
@@ -542,10 +978,27 @@
 	}
 
 	@media (max-width: 600px) {
+		.featured-issue,
 		.issue-row {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-2);
 			padding: var(--space-6) 0;
+		}
+		.issue-gutter {
+			display: none;
+		}
+		.issue-inline-num {
+			display: inline;
+		}
+		.index-search-form {
+			flex: 1 1 100%;
+		}
+	}
+
+	@media (pointer: coarse) {
+		.md-link {
+			min-height: 40px;
+			padding: 0 12px;
 		}
 	}
 </style>

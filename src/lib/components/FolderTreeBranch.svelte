@@ -49,6 +49,11 @@
 		onRenameDraftChange: (v: string) => void;
 		onNewChildNameChange: (v: string) => void;
 	} = $props();
+
+	function autofocus(node: HTMLInputElement) {
+		node.focus();
+		node.select();
+	}
 </script>
 
 {#each nodes as node (node.folder.id)}
@@ -63,6 +68,7 @@
 			class:ft-row--drop={isDragTarget}
 			style="padding-left: {8 + node.depth * 14}px;"
 			role="group"
+			aria-label="Ordner {node.folder.name}"
 			ondragover={(e) => {
 				if (e.dataTransfer?.types.includes('application/x-nyxta-post-id')) {
 					e.preventDefault();
@@ -83,6 +89,7 @@
 				<button
 					type="button"
 					class="ft-caret"
+					aria-expanded={isExpanded}
 					onclick={() => onToggleExpand(node.folder.id)}
 					aria-label={isExpanded ? 'Unterordner einklappen' : 'Unterordner ausklappen'}
 				>
@@ -109,6 +116,7 @@
 					<input
 						type="text"
 						class="ft-inline-input"
+						use:autofocus
 						value={renameDraft}
 						oninput={(e) => onRenameDraftChange(e.currentTarget.value)}
 						onkeydown={(e) => {
@@ -184,6 +192,7 @@
 				<input
 					type="text"
 					class="ft-inline-input"
+					use:autofocus
 					value={newChildName}
 					oninput={(e) => onNewChildNameChange(e.currentTarget.value)}
 					onkeydown={(e) => {
@@ -193,12 +202,19 @@
 					aria-label="Name des Unterordners"
 				/>
 				<button type="submit" class="ft-mini-ok">OK</button>
-				<button type="button" class="ft-mini-cancel" onclick={onCancelCreateChild}>×</button>
+				<button
+					type="button"
+					class="ft-mini-cancel"
+					aria-label="Abbrechen"
+					onclick={onCancelCreateChild}
+				>
+					×
+				</button>
 			</form>
 		{/if}
 
 		{#if hasChildren && isExpanded}
-			<ul class="ft-sublist" role="group">
+			<ul class="ft-sublist">
 				<FolderTreeBranch
 					nodes={node.children}
 					{selectedFolderId}
@@ -266,10 +282,11 @@
 
 	.ft-caret {
 		flex: none;
-		width: 16px;
-		height: 22px;
+		width: 24px;
+		height: 24px;
 		padding: 0;
 		border: 0;
+		border-radius: var(--radius-xs);
 		background: transparent;
 		color: var(--ink-muted);
 		display: inline-flex;
@@ -284,7 +301,7 @@
 
 	.ft-caret-spacer {
 		flex: none;
-		width: 16px;
+		width: 24px;
 	}
 
 	.ft-select {
@@ -334,27 +351,34 @@
 		flex: none;
 		display: inline-flex;
 		align-items: center;
-		gap: 1px;
+		gap: 2px;
 		opacity: 0;
 		transition: opacity 110ms var(--ease);
 	}
 
 	.ft-row:hover .ft-actions,
-	.ft-row:focus-within .ft-actions {
+	.ft-row:focus-within .ft-actions,
+	.ft-row--active .ft-actions {
 		opacity: 1;
+	}
+
+	@media (hover: none), (pointer: coarse) {
+		.ft-actions {
+			opacity: 1;
+		}
 	}
 
 	.ft-act {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 20px;
-		height: 20px;
+		width: 24px;
+		height: 24px;
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius-xs);
 		background: transparent;
-		font-size: 12px;
+		font-size: 13px;
 		line-height: 1;
 		color: var(--ink-muted);
 		cursor: pointer;

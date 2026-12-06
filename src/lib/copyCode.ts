@@ -25,16 +25,27 @@ export async function copyText(text: string): Promise<boolean> {
 	return ok;
 }
 
-export function attachCodeCopy(container: HTMLElement): () => void {
+export function attachCodeCopy(
+	container: HTMLElement,
+	onStatus?: (message: string) => void
+): () => void {
 	async function handleClick(e: Event) {
 		const target = e.target as HTMLElement | null;
 		const btn = target?.closest<HTMLButtonElement>('[data-copy-code]');
 		if (!btn) return;
 		const code = btn.closest('.code-frame')?.querySelector('pre code')?.textContent ?? '';
 		const ok = await copyText(code);
-		if (!ok) return;
+		if (!ok) {
+			btn.textContent = 'Fehler';
+			onStatus?.('Codeblock konnte nicht kopiert werden.');
+			window.setTimeout(() => {
+				btn.textContent = 'Kopieren';
+			}, 2000);
+			return;
+		}
 		btn.textContent = 'Kopiert';
 		btn.classList.add('code-copy-btn--copied');
+		onStatus?.('Codeblock in die Zwischenablage kopiert.');
 		window.setTimeout(() => {
 			btn.textContent = 'Kopieren';
 			btn.classList.remove('code-copy-btn--copied');

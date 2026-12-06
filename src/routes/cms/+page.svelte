@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { beforeNavigate, replaceState } from '$app/navigation';
 	import type { Folder, Post } from '#lib/server/db';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
 	import {
@@ -11,8 +12,54 @@
 	import NyxtaLogo from '#lib/components/NyxtaLogo.svelte';
 	import NotionEditor from '#lib/components/NotionEditor.svelte';
 	import FolderTreeBranch from '#lib/components/FolderTreeBranch.svelte';
+	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
+	import DrawEmbedModal from '#lib/components/DrawEmbedModal.svelte';
+	import type {
+		DrawDrawingItem,
+		DrawSnapshotResponse,
+		DrawSpace,
+		DrawUploadMetaClient
+	} from '#lib/drawTypes';
 	import { attachCodeCopy } from '#lib/copyCode';
-	import { formatGermanDate, formatIssueNumber, slugify } from '#lib/slug';
+	import { formatGermanDate, formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
+
+	interface LocalDraftSnapshot {
+		title: string;
+		slug: string;
+		excerpt: string;
+		topic: string;
+		folderId: number | null;
+		coverImage: string;
+		coverCaption: string;
+		bodyMd: string;
+		savedAt: number;
+	}
+
+	function draftKey(postId: number): string {
+		return `nyxta-cms-draft-${postId}`;
+	}
+
+	function readLocalDraft(postId: number): LocalDraftSnapshot | null {
+		if (typeof localStorage === 'undefined') return null;
+		try {
+			const raw = localStorage.getItem(draftKey(postId));
+			if (!raw) return null;
+			return JSON.parse(raw) as LocalDraftSnapshot;
+		} catch {
+			return null;
+		}
+	}
+
+	function clearLocalDraft(postId: number | null) {
+		if (postId === null || typeof localStorage === 'undefined') return;
+		try {
+			localStorage.removeItem(draftKey(postId));
+		} catch {}
+	}
+
+	function autofocus(node: HTMLInputElement) {
+		node.focus();
+	}
 
 	let { data } = $props();
 
@@ -20,6 +67,8 @@
 		posts: [...data.posts],
 		folders: [...data.folders],
 		gitSync: { ...data.gitSync },
+		draw: { ...data.draw },
+		drawingUploads: { ...data.drawingUploads },
 		selectedId: data.initialSelectedId,
 		previewHtml: data.initialPreviewHtml || ''
 	}));
@@ -27,6 +76,30 @@
 	let posts = $state<Post[]>(initialData.posts);
 	let folders = $state<Folder[]>(initialData.folders);
 	let gitSyncStatus = $state<GitSyncStatus>(initialData.gitSync);
+	const drawStatus = initialData.draw;
+	let drawingUploads = $state<Record<string, DrawUploadMetaClient>>(initialData.drawingUploads);
+
+	// Draw picker & embed modal state
+	type DrawFlowTarget =
+		| { kind: 'editor-insert' }
+		| { kind: 'raw-insert' }
+		| { kind: 'cover-insert' }
+		| { kind: 'editor-replace'; oldUrl: string; uploadId: string }
+		| { kind: 'cover-replace'; oldUrl: string; uploadId: string };
+
+	let drawPickerTarget = $state<DrawFlowTarget | null>(null);
+	let drawEmbedSession = $state<{
+		drawingId: string;
+		drawingName: string;
+		drawingSpace: DrawSpace;
+		target: DrawFlowTarget;
+	} | null>(null);
+	let refreshingDrawUrl = $state<string | null>(null);
+	let brokenDrawMeta = $state<{ meta: DrawUploadMetaClient; message: string } | null>(null);
+	let notionEditorRef = $state<{
+		insertImage: (attrs: { src: string; alt?: string; title?: string }) => void;
+		replaceImageSrc: (oldSrc: string, next: { src: string; alt?: string }) => boolean;
+	} | null>(null);
 
 	let selectedId = $state<number | null>(initialData.selectedId);
 	let selectedFolderId = $state<number | 'all' | 'unfiled'>('all');
@@ -65,6 +138,39 @@
 	let statusNotice = $state('');
 	let errorNotice = $state('');
 	let confirmDelete = $state(false);
+	let confirmUnpublish = $state(false);
+	let sidebarOpen = $state(false);
+	let dark = $state(false);
+	let previewLoading = $state(false);
+	let previewError = $state('');
+	let pendingSwitch = $state<null | { type: 'select'; post: Post } | { type: 'new' }>(null);
+	let restorableDraft = $state<LocalDraftSnapshot | null>(null);
+
+	$effect(() => {
+		if (typeof document !== 'undefined') {
+			dark = document.documentElement.getAttribute('data-theme') === 'dark';
+		}
+	});
+
+	function toggleTheme() {
+		dark = !dark;
+		const next = dark ? 'dark' : 'light';
+		document.documentElement.setAttribute('data-theme', next);
+		try {
+			localStorage.setItem('nyxta-blog-theme', next);
+		} catch {}
+	}
+
+	beforeNavigate((navigation) => {
+		if (dirty && typeof window !== 'undefined') {
+			const ok = window.confirm(
+				'Du hast ungespeicherte Änderungen im Editor. Seite wirklich verlassen?'
+			);
+			if (!ok) {
+				navigation.cancel();
+			}
+		}
+	});
 
 	let previewProseEl: HTMLElement | undefined = $state();
 	let coverFileInput: HTMLInputElement | undefined = $state();
@@ -121,12 +227,43 @@
 	const wordCount = $derived.by(() => {
 		const plain = bodyMd
 			.replace(/```[\s\S]*?```/g, ' ')
+			.replace(/`[^`]*`/g, ' ')
 			.replace(/[#>*_`[\]()-]/g, ' ')
 			.trim();
 		return plain ? plain.split(/\s+/).length : 0;
 	});
 
 	const readingMinutes = $derived(Math.max(1, Math.round(wordCount / 210)));
+
+	const slugValid = $derived(!slug.trim() || isValidSlug(slug.trim()));
+	const publishedSlugChanged = $derived(
+		Boolean(
+			selectedPost &&
+				selectedPost.status === 'published' &&
+				slug.trim() &&
+				slug.trim() !== selectedPost.slug
+		)
+	);
+	const detailsHasWarning = $derived(!slugValid || publishedSlugChanged);
+
+	// Persist unsaved edits locally so reload never destroys work
+	$effect(() => {
+		if (!dirty || selectedId === null || typeof localStorage === 'undefined') return;
+		const snapshot: LocalDraftSnapshot = {
+			title,
+			slug,
+			excerpt,
+			topic,
+			folderId,
+			coverImage,
+			coverCaption,
+			bodyMd,
+			savedAt: Date.now()
+		};
+		try {
+			localStorage.setItem(draftKey(selectedId), JSON.stringify(snapshot));
+		} catch {}
+	});
 
 	const postsInSelectedFolder = $derived.by(() => {
 		if (selectedFolderId === 'all') return posts;
@@ -175,7 +312,23 @@
 		return '';
 	}
 
-	function loadPostIntoEditor(post: Post | null, keepPreview = false) {
+	function syncUrlPostId(postId: number | null) {
+		if (typeof window === 'undefined') return;
+		try {
+			const url = new URL(window.location.href);
+			if (postId === null) url.searchParams.delete('id');
+			else url.searchParams.set('id', String(postId));
+			replaceState(url, {});
+		} catch {}
+	}
+
+	function loadPostIntoEditor(post: Post | null, keepPreview = false, updateUrl = true) {
+		pendingSwitch = null;
+		confirmDelete = false;
+		confirmUnpublish = false;
+		errorNotice = '';
+		previewError = '';
+		restorableDraft = null;
 		if (!post) {
 			selectedId = null;
 			title = '';
@@ -188,6 +341,7 @@
 			bodyMd = '';
 			previewHtml = '';
 			dirty = false;
+			if (updateUrl) syncUrlPostId(null);
 			return;
 		}
 		selectedId = post.id;
@@ -201,32 +355,114 @@
 		coverCaption = post.cover_caption || '';
 		bodyMd = post.body_md;
 		dirty = false;
-		confirmDelete = false;
-		errorNotice = '';
-		if (!keepPreview && editorMode === 'preview') {
-			void refreshPreview(post.body_md);
+		sidebarOpen = false;
+		if (updateUrl) syncUrlPostId(post.id);
+
+		const savedLocal = readLocalDraft(post.id);
+		if (
+			savedLocal &&
+			(savedLocal.bodyMd !== post.body_md ||
+				savedLocal.title !== post.title ||
+				savedLocal.excerpt !== post.excerpt)
+		) {
+			restorableDraft = savedLocal;
+		}
+
+		if (!keepPreview) {
+			previewHtml = '';
+			if (editorMode === 'preview') {
+				void refreshPreview(post.body_md);
+			}
+		}
+	}
+
+	function restoreLocalDraft() {
+		if (!restorableDraft) return;
+		title = restorableDraft.title;
+		slug = restorableDraft.slug;
+		excerpt = restorableDraft.excerpt;
+		topic = restorableDraft.topic;
+		folderId = restorableDraft.folderId;
+		coverImage = restorableDraft.coverImage;
+		coverCaption = restorableDraft.coverCaption;
+		bodyMd = restorableDraft.bodyMd;
+		dirty = true;
+		restorableDraft = null;
+		statusNotice = 'Lokaler Entwurf wiederhergestellt';
+	}
+
+	function dismissLocalDraft() {
+		clearLocalDraft(selectedId);
+		restorableDraft = null;
+	}
+
+	function requestSelectPost(post: Post) {
+		if (post.id === selectedId) {
+			sidebarOpen = false;
+			return;
+		}
+		if (dirty) {
+			pendingSwitch = { type: 'select', post };
+			sidebarOpen = false;
+			return;
+		}
+		loadPostIntoEditor(post);
+	}
+
+	function requestCreateNewPost() {
+		if (dirty) {
+			pendingSwitch = { type: 'new' };
+			sidebarOpen = false;
+			return;
+		}
+		void createNewPost();
+	}
+
+	async function resolvePendingSwitch(action: 'save' | 'discard' | 'cancel') {
+		const target = pendingSwitch;
+		if (!target || action === 'cancel') {
+			pendingSwitch = null;
+			return;
+		}
+		if (action === 'save') {
+			const ok = await savePost();
+			if (!ok) return;
+		} else {
+			clearLocalDraft(selectedId);
+			dirty = false;
+		}
+		pendingSwitch = null;
+		if (target.type === 'select') {
+			loadPostIntoEditor(target.post);
+		} else {
+			await createNewPost();
 		}
 	}
 
 	if (initialData.selectedId) {
 		const initial = initialData.posts.find((p) => p.id === initialData.selectedId) ?? null;
 		if (initial) {
-			loadPostIntoEditor(initial, true);
+			loadPostIntoEditor(initial, true, false);
 		}
 	}
 
 	async function refreshPreview(markdown: string) {
+		previewLoading = true;
+		previewError = '';
 		try {
 			const res = await fetch('/api/preview', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ markdown })
 			});
-			if (res.ok) {
-				const out = (await res.json()) as { html: string };
-				previewHtml = out.html;
-			}
-		} catch {}
+			if (!res.ok) throw new Error('Vorschau konnte nicht geladen werden.');
+			const out = (await res.json()) as { html: string };
+			previewHtml = out.html;
+		} catch (e) {
+			previewError = e instanceof Error ? e.message : 'Vorschau fehlgeschlagen.';
+		} finally {
+			previewLoading = false;
+		}
 	}
 
 	function switchMode(next: 'editor' | 'markdown' | 'preview') {
@@ -275,6 +511,7 @@
 			posts = [out.post, ...posts];
 			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
 			filter = 'all';
+			searchQuery = '';
 			editorMode = 'editor';
 			loadPostIntoEditor(out.post);
 			slugTouched = false;
@@ -286,8 +523,13 @@
 		}
 	}
 
-	async function savePost(targetStatus?: 'draft' | 'published') {
-		if (!selectedPost) return;
+	async function savePost(targetStatus?: 'draft' | 'published'): Promise<boolean> {
+		if (!selectedPost || saving) return false;
+		if (slug.trim() && !isValidSlug(slug.trim())) {
+			detailsOpen = true;
+			errorNotice = 'Ungültiger URL-Slug (nur Kleinbuchstaben, Ziffern und Bindestriche).';
+			return false;
+		}
 		saving = true;
 		errorNotice = '';
 		try {
@@ -307,8 +549,9 @@
 				})
 			});
 			if (!res.ok) {
-				const err = await res.text();
-				throw new Error(err || 'Speichern fehlgeschlagen');
+				const errJson = (await res.json().catch(() => null)) as { message?: string } | null;
+				const errText = errJson?.message || (await res.text().catch(() => '')) || 'Speichern fehlgeschlagen';
+				throw new Error(errText);
 			}
 			const out = (await res.json()) as {
 				post: Post;
@@ -320,6 +563,9 @@
 			slug = out.post.slug;
 			folderId = out.post.folder_id;
 			dirty = false;
+			confirmUnpublish = false;
+			clearLocalDraft(out.post.id);
+			restorableDraft = null;
 			const baseLabel =
 				targetStatus === 'published'
 					? 'Veröffentlicht'
@@ -330,8 +576,10 @@
 			if (out.gitSync?.error) {
 				errorNotice = `Beitrag gespeichert, aber Git-Sync meldet: ${out.gitSync.error}`;
 			}
+			return true;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Fehler beim Speichern';
+			return false;
 		} finally {
 			saving = false;
 		}
@@ -379,6 +627,7 @@
 			if (!res.ok) throw new Error('Löschen fehlgeschlagen');
 			const out = (await res.json()) as { gitSyncStatus?: GitSyncStatus };
 			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
+			clearLocalDraft(selectedPost.id);
 			const remaining = posts.filter((p) => p.id !== selectedPost.id);
 			posts = remaining;
 			loadPostIntoEditor(remaining[0] ?? null);
@@ -425,7 +674,10 @@
 		const out = await uploadImageFile(file);
 		if (!out) return;
 		const alt = out.filename.replace(/\.[^.]+$/, '');
-		const snippet = `\n![${alt}](${out.url})\n`;
+		insertRawMarkdownSnippet(`\n![${alt}](${out.url})\n`);
+	}
+
+	function insertRawMarkdownSnippet(snippet: string) {
 		const el = rawTextareaEl;
 		if (!el) {
 			onBodyChange(bodyMd + snippet);
@@ -434,6 +686,168 @@
 		const start = el.selectionStart;
 		const end = el.selectionEnd;
 		onBodyChange(bodyMd.slice(0, start) + snippet + bodyMd.slice(end));
+	}
+
+	const coverDrawingMeta = $derived(coverImage ? (drawingUploads[coverImage] ?? null) : null);
+
+	function registerDrawingSnapshotMeta(snapshot: DrawSnapshotResponse) {
+		drawingUploads = {
+			...drawingUploads,
+			[snapshot.url]: {
+				id: snapshot.id,
+				url: snapshot.url,
+				filename: snapshot.filename,
+				source_kind: 'draw_snapshot',
+				draw_drawing_id: snapshot.drawingId,
+				draw_drawing_name: snapshot.drawingName,
+				draw_space: snapshot.drawingSpace,
+				draw_exported_at: snapshot.exportedAt
+			}
+		};
+	}
+
+	function applyDrawingSnapshot(target: DrawFlowTarget, snapshot: DrawSnapshotResponse) {
+		registerDrawingSnapshotMeta(snapshot);
+		brokenDrawMeta = null;
+		errorNotice = '';
+
+		if (target.kind === 'editor-insert') {
+			if (editorMode === 'editor' && notionEditorRef) {
+				notionEditorRef.insertImage({ src: snapshot.url, alt: snapshot.drawingName });
+			} else {
+				insertRawMarkdownSnippet(`\n![${snapshot.drawingName}](${snapshot.url})\n`);
+			}
+			statusNotice = `Drawing-Snapshot eingefügt (${snapshot.drawingName})`;
+		} else if (target.kind === 'raw-insert') {
+			insertRawMarkdownSnippet(`\n![${snapshot.drawingName}](${snapshot.url})\n`);
+			statusNotice = `Drawing-Snapshot eingefügt (${snapshot.drawingName})`;
+		} else if (target.kind === 'cover-insert') {
+			coverImage = snapshot.url;
+			if (!coverCaption.trim()) {
+				coverCaption = snapshot.drawingName;
+			}
+			dirty = true;
+			statusNotice = `Drawing als Titelbild gesetzt (${snapshot.drawingName})`;
+		} else if (target.kind === 'editor-replace') {
+			const replacedInEditor =
+				editorMode === 'editor' && notionEditorRef
+					? notionEditorRef.replaceImageSrc(target.oldUrl, {
+							src: snapshot.url,
+							alt: snapshot.drawingName
+						})
+					: false;
+			if (!replacedInEditor && bodyMd.includes(target.oldUrl)) {
+				onBodyChange(bodyMd.split(target.oldUrl).join(snapshot.url));
+			}
+			dirty = true;
+			statusNotice = `Drawing-Snapshot aktualisiert (${snapshot.drawingName})`;
+		} else if (target.kind === 'cover-replace') {
+			coverImage = snapshot.url;
+			dirty = true;
+			statusNotice = `Titelbild-Snapshot aktualisiert (${snapshot.drawingName})`;
+		}
+
+		drawPickerTarget = null;
+		drawEmbedSession = null;
+	}
+
+	function openDrawEmbedForNewOrPick(drawing: DrawDrawingItem) {
+		const target = drawPickerTarget ?? { kind: 'editor-insert' as const };
+		drawPickerTarget = null;
+		drawEmbedSession = {
+			drawingId: drawing.id,
+			drawingName: drawing.name,
+			drawingSpace: drawing.space,
+			target
+		};
+	}
+
+	function openDrawEmbedForExisting(meta: DrawUploadMetaClient, kind: 'editor-replace' | 'cover-replace') {
+		if (!meta.draw_drawing_id) return;
+		brokenDrawMeta = null;
+		drawEmbedSession = {
+			drawingId: meta.draw_drawing_id,
+			drawingName: meta.draw_drawing_name || 'Drawing',
+			drawingSpace: meta.draw_space || 'private',
+			target: { kind, oldUrl: meta.url, uploadId: meta.id }
+		};
+	}
+
+	async function refreshDrawingSnapshot(
+		meta: DrawUploadMetaClient,
+		kind: 'editor-replace' | 'cover-replace'
+	) {
+		if (!meta.draw_drawing_id) return;
+		refreshingDrawUrl = meta.url;
+		errorNotice = '';
+		brokenDrawMeta = null;
+		try {
+			const res = await fetch(
+				`/api/draw/drawings/${encodeURIComponent(meta.draw_drawing_id)}/snapshot`,
+				{ method: 'POST' }
+			);
+			const body = (await res.json().catch(() => ({}))) as DrawSnapshotResponse & {
+				error?: string;
+				message?: string;
+			};
+			if (!res.ok) {
+				const msg = body.message || 'Drawing-Snapshot konnte nicht aktualisiert werden.';
+				if (res.status === 404 || body.error === 'not_found') {
+					brokenDrawMeta = { meta, message: msg };
+				}
+				errorNotice = msg;
+				return;
+			}
+			applyDrawingSnapshot({ kind, oldUrl: meta.url, uploadId: meta.id }, body);
+		} catch {
+			errorNotice = 'Verbindung zu Draw fehlgeschlagen.';
+		} finally {
+			refreshingDrawUrl = null;
+		}
+	}
+
+	async function unlinkDrawingSnapshot(meta: DrawUploadMetaClient) {
+		errorNotice = '';
+		try {
+			const res = await fetch(`/api/uploads/${encodeURIComponent(meta.id)}/unlink`, {
+				method: 'POST'
+			});
+			if (!res.ok) {
+				throw new Error('Verknüpfung konnte nicht gelöst werden.');
+			}
+			drawingUploads = {
+				...drawingUploads,
+				[meta.url]: {
+					...meta,
+					draw_drawing_id: null,
+					draw_drawing_name: null,
+					draw_space: null,
+					draw_exported_at: null
+				}
+			};
+			if (brokenDrawMeta?.meta.id === meta.id) {
+				brokenDrawMeta = null;
+			}
+			drawEmbedSession = null;
+			statusNotice = 'Verknüpfung zu Draw gelöst (Snapshot bleibt erhalten)';
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Fehler beim Lösen der Verknüpfung';
+		}
+	}
+
+	function drawTargetLabel(target: DrawFlowTarget): string {
+		if (target.kind === 'cover-insert') return 'Als Titelbild einfügen';
+		if (target.kind === 'cover-replace') return 'Titelbild aktualisieren';
+		if (target.kind === 'editor-replace') return 'Snapshot aktualisieren';
+		return 'In Beitrag einfügen';
+	}
+
+	function drawEmbedConfirmLabel(target: DrawFlowTarget): string {
+		if (target.kind === 'cover-insert') return 'Als Titelbild übernehmen';
+		if (target.kind === 'cover-replace' || target.kind === 'editor-replace') {
+			return 'Snapshot aktualisieren';
+		}
+		return 'In Beitrag übernehmen';
 	}
 
 	// Folder CRUD handlers
@@ -555,7 +969,19 @@
 	function handleKeydown(e: KeyboardEvent) {
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
 			e.preventDefault();
-			void savePost();
+			if (!saving && selectedPost) {
+				void savePost();
+			}
+		}
+		if (e.key === 'Escape' && sidebarOpen) {
+			sidebarOpen = false;
+		}
+	}
+
+	function handleBeforeUnload(e: BeforeUnloadEvent) {
+		if (dirty) {
+			e.preventDefault();
+			e.returnValue = '';
 		}
 	}
 
@@ -568,7 +994,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onbeforeunload={handleBeforeUnload} />
 
 <svelte:head>
 	<title>Redaktion — nyxta.dev</title>
@@ -577,19 +1003,41 @@
 <div class="cms-root">
 	<div class="sig-rule" aria-hidden="true"></div>
 	<div class="cms-shell">
-		<aside class="cms-sidebar" aria-label="Ordner und Beiträge">
+		{#if sidebarOpen}
+			<button
+				type="button"
+				class="sb-backdrop"
+				aria-label="Seitenleiste schließen"
+				onclick={() => (sidebarOpen = false)}
+			></button>
+		{/if}
+		<aside
+			class="cms-sidebar"
+			class:cms-sidebar--open={sidebarOpen}
+			aria-label="Ordner und Beiträge"
+		>
 			<div class="sb-top">
 				<div class="sb-brand">
 					<a href="/" class="sb-brand-link" aria-label="nyxta.dev Startseite">
 						<NyxtaLogo size="xs" decorative />
 					</a>
-					<span class="sb-brand-tag">Redaktion</span>
+					<div class="sb-brand-right">
+						<span class="sb-brand-tag">Redaktion</span>
+						<button
+							type="button"
+							class="sb-close-mobile"
+							aria-label="Seitenleiste schließen"
+							onclick={() => (sidebarOpen = false)}
+						>
+							×
+						</button>
+					</div>
 				</div>
 
 				<button
 					type="button"
 					class="btn btn--primary btn--block"
-					onclick={createNewPost}
+					onclick={requestCreateNewPost}
 					disabled={saving}
 				>
 					Neuer Beitrag
@@ -632,7 +1080,11 @@
 							<input
 								type="text"
 								class="folder-create-input"
+								use:autofocus
 								bind:value={newRootFolderName}
+								onkeydown={(e) => {
+									if (e.key === 'Escape') creatingRootFolder = false;
+								}}
 								placeholder="Ordnername …"
 								aria-label="Neuer Ordnername"
 							/>
@@ -640,6 +1092,7 @@
 							<button
 								type="button"
 								class="folder-create-cancel"
+								aria-label="Abbrechen"
 								onclick={() => (creatingRootFolder = false)}
 							>
 								×
@@ -671,6 +1124,7 @@
 								type="button"
 								class="ft-special"
 								class:ft-special--active={selectedFolderId === 'all'}
+								aria-pressed={selectedFolderId === 'all'}
 								onclick={() => (selectedFolderId = 'all')}
 							>
 								<span>Alle Beiträge</span>
@@ -683,6 +1137,7 @@
 								class="ft-special"
 								class:ft-special--active={selectedFolderId === 'unfiled'}
 								class:ft-special--drop={dragOverFolderId === 'unfiled'}
+								aria-pressed={selectedFolderId === 'unfiled'}
 								onclick={() => (selectedFolderId = 'unfiled')}
 								ondragover={(e) => {
 									if (e.dataTransfer?.types.includes('application/x-nyxta-post-id')) {
@@ -757,11 +1212,10 @@
 					<span class="posts-drag-hint">Ziehen zum Sortieren</span>
 				</div>
 
-				<div class="filter-tabs" role="tablist" aria-label="Status filtern">
+				<div class="filter-tabs" role="group" aria-label="Status filtern">
 					<button
 						type="button"
-						role="tab"
-						aria-selected={filter === 'all'}
+						aria-pressed={filter === 'all'}
 						class="filter-tab"
 						class:filter-tab--active={filter === 'all'}
 						onclick={() => (filter = 'all')}
@@ -770,8 +1224,7 @@
 					</button>
 					<button
 						type="button"
-						role="tab"
-						aria-selected={filter === 'draft'}
+						aria-pressed={filter === 'draft'}
 						class="filter-tab"
 						class:filter-tab--active={filter === 'draft'}
 						onclick={() => (filter = 'draft')}
@@ -780,8 +1233,7 @@
 					</button>
 					<button
 						type="button"
-						role="tab"
-						aria-selected={filter === 'published'}
+						aria-pressed={filter === 'published'}
 						class="filter-tab"
 						class:filter-tab--active={filter === 'published'}
 						onclick={() => (filter = 'published')}
@@ -801,13 +1253,14 @@
 									type="button"
 									class="post-row"
 									class:post-row--active={post.id === selectedId}
+									aria-current={post.id === selectedId ? 'true' : undefined}
 									draggable="true"
 									ondragstart={(e) => {
 										e.dataTransfer?.setData('application/x-nyxta-post-id', String(post.id));
 										if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 									}}
 									ondragend={() => (dragOverFolderId = null)}
-									onclick={() => loadPostIntoEditor(post)}
+									onclick={() => requestSelectPost(post)}
 								>
 									<div class="post-row-meta">
 										<span
@@ -875,11 +1328,19 @@
 				<div class="sb-footer">
 					<div class="sb-user">
 						<div class="sb-user-name">{data.session.author_name}</div>
-						<div class="sb-user-meta">
-							{data.session.auth_source === 'oidc' ? 'Keycloak' : 'Lokal'} · Autor
-						</div>
+						<div class="sb-user-meta">Keycloak · Autor</div>
 					</div>
 					<div class="sb-footer-links">
+						<button
+							type="button"
+							class="sb-theme-btn"
+							aria-pressed={dark}
+							aria-label={dark ? 'Helles Papier aktivieren' : 'Dunklen Modus aktivieren'}
+							title={dark ? 'Hell' : 'Dunkel'}
+							onclick={toggleTheme}
+						>
+							{dark ? 'Hell' : 'Dunkel'}
+						</button>
 						<a href="/" class="sb-link">Zum Blog</a>
 						<form method="POST" action="/cms/auth/logout">
 							<button type="submit" class="sb-logout">Abmelden</button>
@@ -889,13 +1350,20 @@
 			</div>
 		</aside>
 
-		<section class="cms-workspace" aria-label="Redaktions-Editor">
+		<main id="main-content" class="cms-workspace" aria-label="Redaktions-Editor">
+			<h1 class="sr-only">Redaktion</h1>
 			{#if selectedPost}
 				<header class="toolbar">
 					<div class="tb-left">
-						<span class="tb-breadcrumb" title={currentPostFolderLabel}>
-							{currentPostFolderLabel}
-						</span>
+						<button
+							type="button"
+							class="tb-sidebar-btn"
+							aria-expanded={sidebarOpen}
+							aria-label="Beiträge und Ordner öffnen"
+							onclick={() => (sidebarOpen = !sidebarOpen)}
+						>
+							Beiträge
+						</button>
 
 						<span
 							class="status-dot"
@@ -905,13 +1373,17 @@
 							{selectedPost.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
 						</span>
 
-						{#if errorNotice}
-							<span class="notice-err" role="alert">{errorNotice}</span>
-						{:else if dirty}
-							<span class="notice-muted">Ungespeichert</span>
-						{:else if statusNotice}
-							<span class="notice-muted">{statusNotice}</span>
-						{/if}
+						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
+							{#if errorNotice}
+								<span class="notice-err" role="alert">{errorNotice}</span>
+							{:else if saving}
+								<span class="notice-muted">Speichert …</span>
+							{:else if dirty}
+								<span class="notice-dirty">Ungespeichert</span>
+							{:else if statusNotice}
+								<span class="notice-muted">{statusNotice}</span>
+							{/if}
+						</div>
 					</div>
 
 					<div class="tb-right">
@@ -920,6 +1392,7 @@
 								type="button"
 								class="mode-btn"
 								class:mode-btn--active={editorMode === 'editor'}
+								aria-pressed={editorMode === 'editor'}
 								onclick={() => switchMode('editor')}
 							>
 								Editor
@@ -928,6 +1401,7 @@
 								type="button"
 								class="mode-btn"
 								class:mode-btn--active={editorMode === 'markdown'}
+								aria-pressed={editorMode === 'markdown'}
 								onclick={() => switchMode('markdown')}
 							>
 								Markdown
@@ -936,6 +1410,7 @@
 								type="button"
 								class="mode-btn"
 								class:mode-btn--active={editorMode === 'preview'}
+								aria-pressed={editorMode === 'preview'}
 								onclick={() => switchMode('preview')}
 							>
 								Vorschau
@@ -950,33 +1425,40 @@
 							onclick={() => (detailsOpen = !detailsOpen)}
 						>
 							Details
+							{#if detailsHasWarning}
+								<span class="details-warn-dot" aria-label="Hinweis in Details"></span>
+							{/if}
 						</button>
 
 						<button
 							type="button"
-							class="btn btn--secondary"
+							class="btn"
+							class:btn--primary={dirty}
+							class:btn--secondary={!dirty}
 							onclick={() => savePost()}
-							disabled={saving}
+							disabled={saving || (!dirty && selectedPost.status === 'published')}
+							title="Speichern (Strg+S)"
 						>
-							Speichern
+							{saving ? 'Speichert …' : 'Speichern'}
 						</button>
 
 						{#if selectedPost.status === 'published'}
-							<button
-								type="button"
-								class="btn btn--ghost"
-								onclick={() => savePost('draft')}
-								disabled={saving}
+							<a
+								href="/posts/{selectedPost.slug}"
+								target="_blank"
+								rel="noopener noreferrer"
+								class="btn"
+								class:btn--primary={!dirty}
+								class:btn--secondary={dirty}
 							>
-								Zurückziehen
-							</button>
-							<a href="/posts/{selectedPost.slug}" target="_blank" class="btn btn--primary">
 								Ansehen
 							</a>
 						{:else}
 							<button
 								type="button"
-								class="btn btn--primary"
+								class="btn"
+								class:btn--primary={!dirty}
+								class:btn--secondary={dirty}
 								onclick={() => savePost('published')}
 								disabled={saving}
 							>
@@ -986,16 +1468,90 @@
 					</div>
 				</header>
 
+				{#if pendingSwitch}
+					<div class="guard-banner" role="alert">
+						<span>
+							Du hast ungespeicherte Änderungen an <strong>„{title || 'Ohne Titel'}“</strong>.
+						</span>
+						<div class="guard-actions">
+							<button
+								type="button"
+								class="mini-btn mini-btn--primary"
+								disabled={saving}
+								onclick={() => resolvePendingSwitch('save')}
+							>
+								Speichern &amp; wechseln
+							</button>
+							<button
+								type="button"
+								class="mini-btn mini-btn--danger"
+								onclick={() => resolvePendingSwitch('discard')}
+							>
+								Verwerfen
+							</button>
+							<button
+								type="button"
+								class="mini-btn"
+								onclick={() => resolvePendingSwitch('cancel')}
+							>
+								Abbrechen
+							</button>
+						</div>
+					</div>
+				{/if}
+
+				{#if restorableDraft}
+					<div class="guard-banner guard-banner--info" role="status">
+						<span>Ein neuerer lokaler Entwurf wurde gefunden.</span>
+						<div class="guard-actions">
+							<button
+								type="button"
+								class="mini-btn mini-btn--primary"
+								onclick={restoreLocalDraft}
+							>
+								Wiederherstellen
+							</button>
+							<button type="button" class="mini-btn" onclick={dismissLocalDraft}>
+								Verwerfen
+							</button>
+						</div>
+					</div>
+				{/if}
+
+				{#if brokenDrawMeta}
+					<div class="guard-banner" role="alert">
+						<span>{brokenDrawMeta.message}</span>
+						<div class="guard-actions">
+							<button
+								type="button"
+								class="mini-btn mini-btn--danger"
+								onclick={() => brokenDrawMeta && void unlinkDrawingSnapshot(brokenDrawMeta.meta)}
+							>
+								Verknüpfung lösen
+							</button>
+							<button
+								type="button"
+								class="mini-btn"
+								onclick={() => (brokenDrawMeta = null)}
+							>
+								Schließen
+							</button>
+						</div>
+					</div>
+				{/if}
+
 				{#if detailsOpen}
 					<div class="details-drawer" role="region" aria-label="Beitragsdetails">
-						<label class="meta-field">
-							<span>URL-Slug</span>
-							<div class="slug-box">
+						<div class="meta-field">
+							<label for="cms-slug-input">URL-Slug</label>
+							<div class="slug-box" class:slug-box--invalid={!slugValid}>
 								<span class="mono slug-prefix">/posts/</span>
 								<input
+									id="cms-slug-input"
 									class="mono slug-input"
 									type="text"
 									value={slug}
+									aria-invalid={!slugValid}
 									oninput={(e) => {
 										slug = e.currentTarget.value;
 										slugTouched = true;
@@ -1004,7 +1560,16 @@
 									placeholder="artikel-slug"
 								/>
 							</div>
-						</label>
+							{#if !slugValid}
+								<span class="field-hint field-hint--err">
+									Nur Kleinbuchstaben, Ziffern und Bindestriche.
+								</span>
+							{:else if publishedSlugChanged}
+								<span class="field-hint field-hint--warn">
+									Achtung: Neue URL bricht bestehende Links zu diesem Beitrag.
+								</span>
+							{/if}
+						</div>
 
 						<label class="meta-field meta-field--grow">
 							<span>Titelbild</span>
@@ -1015,9 +1580,68 @@
 									coverImage = e.currentTarget.value;
 									dirty = true;
 								}}
-								placeholder="/uploads/… (leer = Standard-Grafik)"
+								placeholder="/uploads/… (optional)"
 							/>
 						</label>
+
+						{#if coverImage}
+							<div class="cover-preview-chip">
+								<img
+									src={coverImage}
+									alt="Titelbild-Vorschau"
+									class="cover-thumb"
+									class:cover-thumb--drawing={Boolean(coverDrawingMeta)}
+								/>
+								{#if coverDrawingMeta?.draw_drawing_id}
+									<div class="cover-draw-actions">
+										<span class="cover-draw-label mono">
+											Draw · {coverDrawingMeta.draw_drawing_name || 'Drawing'}
+										</span>
+										{#if drawStatus.configured}
+											<button
+												type="button"
+												class="mini-btn mini-btn--primary"
+												disabled={refreshingDrawUrl === coverImage}
+												onclick={() =>
+													coverDrawingMeta &&
+													openDrawEmbedForExisting(coverDrawingMeta, 'cover-replace')}
+											>
+												Bearbeiten
+											</button>
+											<button
+												type="button"
+												class="mini-btn"
+												disabled={refreshingDrawUrl === coverImage}
+												onclick={() =>
+													coverDrawingMeta &&
+													void refreshDrawingSnapshot(coverDrawingMeta, 'cover-replace')}
+											>
+												{refreshingDrawUrl === coverImage ? '…' : 'Aktualisieren'}
+											</button>
+										{/if}
+										<button
+											type="button"
+											class="mini-btn mini-btn--danger"
+											onclick={() =>
+												coverDrawingMeta && void unlinkDrawingSnapshot(coverDrawingMeta)}
+										>
+											Lösen
+										</button>
+									</div>
+								{/if}
+								<button
+									type="button"
+									class="mini-btn"
+									onclick={() => {
+										coverImage = '';
+										coverCaption = '';
+										dirty = true;
+									}}
+								>
+									Entfernen
+								</button>
+							</div>
+						{/if}
 
 						<input
 							bind:this={coverFileInput}
@@ -1038,6 +1662,15 @@
 						>
 							Titelbild wählen
 						</button>
+						{#if drawStatus.configured}
+							<button
+								type="button"
+								class="meta-upload-btn meta-upload-btn--draw"
+								onclick={() => (drawPickerTarget = { kind: 'cover-insert' })}
+							>
+								Aus Draw wählen
+							</button>
+						{/if}
 
 						<label class="meta-field meta-field--grow">
 							<span>Bildunterschrift</span>
@@ -1052,25 +1685,78 @@
 							/>
 						</label>
 
-						{#if confirmDelete}
-							<div class="delete-confirm">
+						<div class="details-actions-end">
+							{#if selectedPost.status === 'draft'}
+								<a
+									href="/posts/{selectedPost.slug}"
+									target="_blank"
+									rel="noopener noreferrer"
+									class="meta-upload-btn meta-link-btn"
+								>
+									Entwurf ansehen
+								</a>
+							{:else if confirmUnpublish}
+								<div class="delete-confirm">
+									<button
+										type="button"
+										class="btn btn--secondary"
+										onclick={() => savePost('draft')}
+										disabled={saving}
+									>
+										Auf Entwurf setzen
+									</button>
+									<button
+										type="button"
+										class="btn btn--ghost"
+										onclick={() => (confirmUnpublish = false)}
+									>
+										Abbrechen
+									</button>
+								</div>
+							{:else}
 								<button
 									type="button"
-									class="btn btn--danger"
-									onclick={removeCurrentPost}
-									disabled={saving}
+									class="meta-upload-btn"
+									onclick={() => {
+										confirmUnpublish = true;
+										confirmDelete = false;
+									}}
 								>
-									Wirklich löschen
+									Zurückziehen
 								</button>
-								<button type="button" class="btn btn--ghost" onclick={() => (confirmDelete = false)}>
-									Abbrechen
+							{/if}
+
+							{#if confirmDelete}
+								<div class="delete-confirm">
+									<button
+										type="button"
+										class="btn btn--danger"
+										onclick={removeCurrentPost}
+										disabled={saving}
+									>
+										Wirklich löschen
+									</button>
+									<button
+										type="button"
+										class="btn btn--ghost"
+										onclick={() => (confirmDelete = false)}
+									>
+										Abbrechen
+									</button>
+								</div>
+							{:else}
+								<button
+									type="button"
+									class="meta-delete-btn"
+									onclick={() => {
+										confirmDelete = true;
+										confirmUnpublish = false;
+									}}
+								>
+									Beitrag löschen
 								</button>
-							</div>
-						{:else}
-							<button type="button" class="meta-delete-btn" onclick={() => (confirmDelete = true)}>
-								Beitrag löschen
-							</button>
-						{/if}
+							{/if}
+						</div>
 					</div>
 				{/if}
 
@@ -1148,11 +1834,19 @@
 
 							{#if editorMode === 'editor'}
 								<NotionEditor
+									bind:this={notionEditorRef}
 									value={bodyMd}
 									docKey={selectedPost.id}
 									{uploading}
+									drawEnabled={drawStatus.configured}
+									{drawingUploads}
+									refreshingUrl={refreshingDrawUrl}
 									onchange={onBodyChange}
 									onUploadImage={uploadImageFile}
+									onOpenDrawPicker={() => (drawPickerTarget = { kind: 'editor-insert' })}
+									onEditDrawing={(meta) => openDrawEmbedForExisting(meta, 'editor-replace')}
+									onRefreshDrawing={(meta) => void refreshDrawingSnapshot(meta, 'editor-replace')}
+									onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
 								/>
 							{:else}
 								<div
@@ -1164,25 +1858,36 @@
 								>
 									<div class="raw-head">
 										<span class="mono">Markdown-Quelltext</span>
-										<input
-											bind:this={rawFileInput}
-											type="file"
-											accept="image/png,image/jpeg,image/webp,image/gif"
-											hidden
-											onchange={(e) => {
-												const f = e.currentTarget.files?.[0];
-												if (f) void uploadRawInlineImage(f);
-												e.currentTarget.value = '';
-											}}
-										/>
-										<button
-											type="button"
-											class="raw-upload-btn"
-											onclick={() => rawFileInput?.click()}
-											disabled={uploading}
-										>
-											{uploading ? 'Lädt …' : 'Bild einfügen'}
-										</button>
+										<div class="raw-head-actions">
+											<input
+												bind:this={rawFileInput}
+												type="file"
+												accept="image/png,image/jpeg,image/webp,image/gif"
+												hidden
+												onchange={(e) => {
+													const f = e.currentTarget.files?.[0];
+													if (f) void uploadRawInlineImage(f);
+													e.currentTarget.value = '';
+												}}
+											/>
+											<button
+												type="button"
+												class="raw-upload-btn"
+												onclick={() => rawFileInput?.click()}
+												disabled={uploading}
+											>
+												{uploading ? 'Lädt …' : 'Bild einfügen'}
+											</button>
+											{#if drawStatus.configured}
+												<button
+													type="button"
+													class="raw-upload-btn raw-upload-btn--draw"
+													onclick={() => (drawPickerTarget = { kind: 'raw-insert' })}
+												>
+													Drawing
+												</button>
+											{/if}
+										</div>
 									</div>
 									<textarea
 										bind:this={rawTextareaEl}
@@ -1210,32 +1915,79 @@
 									<p class="preview-deck">{excerpt}</p>
 								{/if}
 								{#if coverImage}
-									<figure class="preview-cover">
+									<figure class="preview-cover" class:preview-cover--drawing={Boolean(coverDrawingMeta)}>
 										<img src={coverImage} alt={coverCaption || title} />
 										{#if coverCaption}
 											<figcaption>{coverCaption}</figcaption>
 										{/if}
 									</figure>
 								{/if}
-								<div class="prose" bind:this={previewProseEl}>
-									{@html previewHtml}
-								</div>
+								{#if previewError}
+									<p class="notice-err" role="alert">{previewError}</p>
+								{:else if previewLoading}
+									<p class="notice-muted">Vorschau wird gerendert …</p>
+								{:else}
+									<div class="prose" bind:this={previewProseEl}>
+										{@html previewHtml}
+									</div>
+								{/if}
 							</div>
 						{/if}
 					</div>
 				</div>
 			{:else}
 				<div class="cms-empty">
+					<button
+						type="button"
+						class="tb-sidebar-btn"
+						aria-expanded={sidebarOpen}
+						onclick={() => (sidebarOpen = !sidebarOpen)}
+					>
+						Beiträge öffnen
+					</button>
 					<h2>Noch kein Beitrag ausgewählt</h2>
 					<p>Lege links einen neuen Entwurf an oder wähle einen Ordner, um zu schreiben.</p>
-					<button type="button" class="btn btn--primary" onclick={createNewPost}>
+					<button type="button" class="btn btn--primary" onclick={requestCreateNewPost}>
 						Ersten Beitrag anlegen
 					</button>
 				</div>
 			{/if}
-		</section>
+		</main>
 	</div>
 </div>
+
+{#if drawPickerTarget && drawStatus.configured && drawStatus.publicUrl}
+	<DrawPickerModal
+		drawPublicUrl={drawStatus.publicUrl}
+		targetLabel={drawTargetLabel(drawPickerTarget)}
+		onClose={() => (drawPickerTarget = null)}
+		onImportSnapshot={(snapshot) => drawPickerTarget && applyDrawingSnapshot(drawPickerTarget, snapshot)}
+		onOpenEmbed={openDrawEmbedForNewOrPick}
+	/>
+{/if}
+
+{#if drawEmbedSession && drawStatus.configured && drawStatus.publicUrl}
+	<DrawEmbedModal
+		drawPublicUrl={drawStatus.publicUrl}
+		drawingId={drawEmbedSession.drawingId}
+		drawingName={drawEmbedSession.drawingName}
+		drawingSpace={drawEmbedSession.drawingSpace}
+		confirmLabel={drawEmbedConfirmLabel(drawEmbedSession.target)}
+		canUnlink={drawEmbedSession.target.kind === 'editor-replace' ||
+			drawEmbedSession.target.kind === 'cover-replace'}
+		onClose={() => (drawEmbedSession = null)}
+		onSnapshotSaved={(snapshot) =>
+			drawEmbedSession && applyDrawingSnapshot(drawEmbedSession.target, snapshot)}
+		onUnlink={() => {
+			if (!drawEmbedSession) return;
+			const target = drawEmbedSession.target;
+			if (target.kind === 'editor-replace' || target.kind === 'cover-replace') {
+				const meta = drawingUploads[target.oldUrl];
+				if (meta) void unlinkDrawingSnapshot(meta);
+			}
+		}}
+	/>
+{/if}
 
 <style>
 	.cms-root {
@@ -1284,16 +2036,41 @@
 		gap: 10px;
 	}
 
+	.sb-brand-right {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+
 	.sb-brand-tag {
 		font-size: 12px;
 		color: var(--ink-muted);
+	}
+
+	.sb-close-mobile {
+		display: none;
+		width: 28px;
+		height: 28px;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		font-size: 16px;
+		line-height: 1;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.sb-backdrop {
+		display: none;
 	}
 
 	.sb-search {
 		width: 100%;
 		height: 32px;
 		padding: 0 10px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
 		font-size: 12.5px;
@@ -1325,7 +2102,8 @@
 
 	.folder-add-btn {
 		border: 0;
-		padding: 2px 6px;
+		min-height: 24px;
+		padding: 2px 8px;
 		border-radius: var(--radius-xs);
 		background: transparent;
 		font-size: 12px;
@@ -1390,13 +2168,21 @@
 	}
 
 	.mini-btn {
-		height: 24px;
-		padding: 0 8px;
-		border: 1px solid var(--line-hairline);
+		min-height: 26px;
+		padding: 0 10px;
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-subtle);
-		font-size: 11px;
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-primary);
 		cursor: pointer;
+	}
+
+	.mini-btn--primary {
+		border-color: var(--accent);
+		background-color: var(--accent);
+		color: var(--on-accent);
 	}
 
 	.mini-btn--danger {
@@ -1664,9 +2450,9 @@
 
 	.git-sync-btn {
 		flex: none;
-		height: 22px;
-		padding: 0 8px;
-		border: 1px solid var(--line-hairline);
+		height: 26px;
+		padding: 0 10px;
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-page);
 		font-size: 11px;
@@ -1707,12 +2493,32 @@
 	.sb-footer-links {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
 		font-size: 12px;
+	}
+
+	.sb-theme-btn {
+		min-height: 24px;
+		padding: 0 6px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		cursor: pointer;
+	}
+
+	.sb-theme-btn:hover {
+		border-color: var(--accent);
+		color: var(--accent);
 	}
 
 	.sb-link {
 		color: var(--ink-secondary);
+		min-height: 24px;
+		display: inline-flex;
+		align-items: center;
 	}
 
 	.sb-link:hover {
@@ -1721,7 +2527,8 @@
 
 	.sb-logout {
 		border: 0;
-		padding: 0;
+		min-height: 24px;
+		padding: 0 2px;
 		background: none;
 		color: var(--ink-muted);
 		cursor: pointer;
@@ -1760,18 +2567,22 @@
 		gap: 10px;
 	}
 
-	.tb-breadcrumb {
+	.tb-sidebar-btn {
+		display: none;
+		height: 32px;
+		padding: 0 10px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
 		font-size: 12px;
 		font-weight: 500;
-		color: var(--ink-secondary);
-		padding: 3px 8px;
-		border-radius: var(--radius-xs);
-		background-color: var(--bg-subtle);
-		border: 1px solid var(--line-hairline);
-		max-width: 240px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.tb-status-live {
+		display: inline-flex;
+		align-items: center;
 	}
 
 	.notice-muted {
@@ -1779,10 +2590,47 @@
 		color: var(--ink-muted);
 	}
 
+	.notice-dirty {
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--status-draft);
+	}
+
 	.notice-err {
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--status-danger);
+	}
+
+	.details-warn-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background-color: var(--status-draft);
+	}
+
+	.guard-banner {
+		flex: none;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 10px 20px;
+		background-color: var(--bg-subtle);
+		border-bottom: 1px solid var(--status-draft);
+		font-size: 12.5px;
+		color: var(--ink-primary);
+	}
+
+	.guard-banner--info {
+		border-bottom-color: var(--accent);
+	}
+
+	.guard-actions {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 6px;
 	}
 
 	.mode-toggle {
@@ -1843,7 +2691,7 @@
 	.meta-field input {
 		height: 32px;
 		padding: 0 10px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
 		font-size: 12.5px;
@@ -1855,9 +2703,18 @@
 		align-items: center;
 		height: 32px;
 		padding: 0 8px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
+	}
+
+	.slug-box:focus-within {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+
+	.slug-box--invalid {
+		border-color: var(--status-danger);
 	}
 
 	.slug-prefix {
@@ -1873,10 +2730,55 @@
 		outline: none;
 	}
 
+	.field-hint {
+		font-size: 11px;
+		line-height: 1.35;
+	}
+
+	.field-hint--err {
+		color: var(--status-danger);
+	}
+
+	.field-hint--warn {
+		color: var(--status-draft);
+	}
+
+	.cover-preview-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		height: 32px;
+		padding: 2px 6px 2px 2px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+	}
+
+	.cover-thumb {
+		width: 42px;
+		height: 26px;
+		object-fit: cover;
+		border-radius: var(--radius-xs);
+		display: block;
+	}
+
+	.details-actions-end {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin-left: auto;
+	}
+
+	.meta-link-btn {
+		display: inline-flex;
+		align-items: center;
+	}
+
 	.meta-upload-btn {
 		height: 32px;
 		padding: 0 12px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
 		font-size: 12px;
@@ -1950,9 +2852,9 @@
 
 	.prop-select,
 	.prop-input {
-		height: 28px;
+		height: 30px;
 		padding: 0 8px;
-		border: 1px solid var(--line-hairline);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-xs);
 		background-color: var(--bg-subtle);
 		font-size: 12.5px;
@@ -2044,6 +2946,9 @@
 
 	/* Preview Mode */
 	.preview-view {
+		max-width: var(--prose-max);
+		margin: 0 auto;
+		width: 100%;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-5);
@@ -2125,18 +3030,93 @@
 		outline-offset: 1px;
 	}
 
-	@media (max-width: 960px) {
-		.cms-root {
-			height: auto;
-			min-height: 100dvh;
-			overflow: visible;
+	.meta-upload-btn--draw,
+	.raw-upload-btn--draw {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.raw-head-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.cover-thumb--drawing {
+		object-fit: contain;
+		padding: 4px;
+		background-color: var(--bg-page);
+	}
+
+	:global(:root[data-theme='dark']) .cover-thumb--drawing {
+		background-color: transparent;
+		filter: invert(93%) hue-rotate(180deg);
+	}
+
+	.cover-draw-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.cover-draw-label {
+		font-size: 11px;
+		color: var(--accent);
+	}
+
+	.preview-cover--drawing img {
+		object-fit: contain;
+		padding: var(--space-5);
+		background-color: var(--bg-page);
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-md);
+	}
+
+	:global(:root[data-theme='dark']) .preview-cover--drawing img {
+		background-color: transparent;
+		border-color: transparent;
+		filter: invert(93%) hue-rotate(180deg);
+	}
+
+	@media (hover: none), (pointer: coarse) {
+		.posts-drag-hint {
+			display: none;
 		}
+	}
+
+	@media (max-width: 960px) {
 		.cms-shell {
 			grid-template-columns: 1fr;
+			position: relative;
+		}
+		.tb-sidebar-btn,
+		.sb-close-mobile {
+			display: inline-flex;
+			align-items: center;
+		}
+		.sb-backdrop {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 44;
+			border: 0;
+			background-color: rgba(16, 18, 22, 0.42);
+			cursor: pointer;
 		}
 		.cms-sidebar {
-			border-right: 0;
-			border-bottom: 1px solid var(--line-hairline);
+			position: fixed;
+			top: 0;
+			bottom: 0;
+			left: 0;
+			z-index: 45;
+			width: min(320px, 88vw);
+			transform: translateX(-100%);
+			transition: transform 180ms var(--ease);
+			box-shadow: var(--shadow-popover);
+		}
+		.cms-sidebar--open {
+			transform: translateX(0);
 		}
 		.canvas-scroll {
 			padding: 20px 16px 48px;
