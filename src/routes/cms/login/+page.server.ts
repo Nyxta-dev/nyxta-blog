@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { getAuthConfig, issueSession, verifyLocalLogin } from '$lib/server/auth';
+import { getAuthConfig, issueSession, verifyLocalLogin } from '#lib/server/auth';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (locals.session) {

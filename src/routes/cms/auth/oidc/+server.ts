@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { startOidcFlow } from '$lib/server/auth';
+import { startOidcFlow } from '#lib/server/auth';
 
 export const GET: RequestHandler = async ({ cookies, url }) => {
 	let target: string;

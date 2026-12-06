@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types';
-import { listPublishedPosts, listTopics } from '$lib/server/db';
-import { estimateReadingMinutes } from '$lib/server/markdown';
+import { listPublishedPosts, listTopics } from '#lib/server/db';
+import { estimateReadingMinutes } from '#lib/server/markdown';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import NyxtaLogo from '$lib/components/NyxtaLogo.svelte';
+	import NyxtaLogo from '#lib/components/NyxtaLogo.svelte';
 
 	let { data, form } = $props();
 

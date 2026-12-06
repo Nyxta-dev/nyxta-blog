@@ -1,6 +1,6 @@
 import { Marked, type RendererObject, type Tokens } from 'marked';
 import sanitizeHtml from 'sanitize-html';
-import { slugify } from '$lib/slug';
+import { slugify } from '#lib/slug';
 
 function escapeHtml(text: string): string {
 	return text

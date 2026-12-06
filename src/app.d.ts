@@ -1,4 +1,4 @@
-import type { SessionRecord } from '$lib/server/db';
+import type { SessionRecord } from '#lib/server/db';
 
 declare global {
 	namespace App {

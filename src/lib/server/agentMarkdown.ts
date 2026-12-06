@@ -1,5 +1,5 @@
 import type { Post } from './db';
-import { formatIssueNumber } from '$lib/slug';
+import { formatIssueNumber } from '#lib/slug';
 
 export function getPublicSiteUrl(): string {
 	return (process.env.PUBLIC_SITE_URL || process.env.ORIGIN || 'https://nyxta.dev').replace(/\/+$/, '');

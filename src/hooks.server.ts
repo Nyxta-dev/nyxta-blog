@@ -1,12 +1,12 @@
-import type { Handle } from '@sveltejs/kit';
-import { resolveSession } from '$lib/server/auth';
-import { getPostBySlug, listPublishedPosts } from '$lib/server/db';
+import type { Handle } from '@sveltejs/kit/hooks';
+import { resolveSession } from '#lib/server/auth';
+import { getPostBySlug, listPublishedPosts } from '#lib/server/db';
 import {
 	formatLlmsIndex,
 	formatPostAsMarkdown,
 	markdownResponse,
 	prefersMarkdown
-} from '$lib/server/agentMarkdown';
+} from '#lib/server/agentMarkdown';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.session = await resolveSession(event.cookies);
@@ -35,15 +35,17 @@ export const handle: Handle = async ({ event, resolve }) => {
 	response.headers.set('X-Content-Type-Options', 'nosniff');
 	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
 	response.headers.set('X-Frame-Options', 'SAMEORIGIN');
+	response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+	response.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
 
-	if (event.request.method === 'GET') {
+	if (event.request.method === 'GET' || event.request.method === 'HEAD') {
 		const path = event.url.pathname;
 		if (path === '/') {
 			response.headers.set('Vary', 'Accept');
-			response.headers.set('Link', '</llms.txt>; rel="alternate"; type="text/markdown"');
+			response.headers.append('Link', '</llms.txt>; rel="alternate"; type="text/markdown"');
 		} else if (/^\/posts\/[a-z0-9-]+$/.test(path)) {
 			response.headers.set('Vary', 'Accept');
-			response.headers.set('Link', `<${path}.md>; rel="alternate"; type="text/markdown"`);
+			response.headers.append('Link', `<${path}.md>; rel="alternate"; type="text/markdown"`);
 		}
 	}
 

@@ -1,5 +1,5 @@
 import type { RequestHandler } from './$types';
-import { listPublishedPosts } from '$lib/server/db';
+import { listPublishedPosts } from '#lib/server/db';
 
 function escapeXml(value: string): string {
 	return value

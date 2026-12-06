@@ -4,8 +4,12 @@
   "private": true,
   "description": "Minimal Swiss-editorial blog and Markdown CMS for nyxta.dev",
   "type": "module",
+  "imports": {
+    "#lib/*.svelte": "./src/lib/*.svelte",
+    "#lib/*": "./src/lib/*.ts"
+  },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.17"
   },
   "scripts": {
     "dev": "vite dev",
@@ -19,21 +23,21 @@
     "@fontsource/archivo": "^5.2.5",
     "@fontsource/ibm-plex-mono": "^5.2.5",
     "@fontsource/source-serif-4": "^5.2.5",
-    "marked": "^15.0.7",
-    "pg": "^8.14.1",
-    "sanitize-html": "^2.14.0"
+    "marked": "^18.4.0",
+    "pg": "^8.23.1",
+    "sanitize-html": "^2.18.2"
   },
   "devDependencies": {
-    "@sveltejs/adapter-node": "^5.2.12",
-    "@sveltejs/kit": "^2.19.0",
-    "@sveltejs/vite-plugin-svelte": "^5.0.3",
-    "@types/node": "^22.13.10",
+    "@sveltejs/adapter-node": "^6.0.6",
+    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^22.20.7",
     "@types/pg": "^8.11.11",
     "@types/sanitize-html": "^2.13.0",
-    "svelte": "^5.22.0",
-    "svelte-check": "^4.1.4",
-    "typescript": "^5.8.2",
-    "vite": "^6.2.0",
-    "vitest": "^3.0.8"
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

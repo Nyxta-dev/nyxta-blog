@@ -1,6 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { createPost, listAllPosts } from '$lib/server/db';
+import { createPost, listAllPosts } from '#lib/server/db';
+import { sanitizeCoverImageUrl } from '#lib/server/security';
 
 export const GET: RequestHandler = async ({ locals }) => {
 	if (!locals.session) error(401, 'Anmeldung erforderlich');
@@ -10,13 +11,18 @@ export const GET: RequestHandler = async ({ locals }) => {
 
 export const POST: RequestHandler = async ({ locals, request }) => {
 	if (!locals.session) error(401, 'Anmeldung erforderlich');
-	const body = (await request.json()) as Record<string, unknown>;
+	let body: Record<string, unknown>;
+	try {
+		body = (await request.json()) as Record<string, unknown>;
+	} catch {
+		error(400, 'Ungültiges JSON');
+	}
 	const title = String(body.title ?? '').trim() || 'Neuer Entwurf';
 	const slug = typeof body.slug === 'string' ? body.slug : '';
 	const excerpt = String(body.excerpt ?? '');
 	const bodyMd = String(body.body_md ?? '');
 	const topic = String(body.topic ?? 'Notizen');
-	const coverImage = typeof body.cover_image === 'string' ? body.cover_image : null;
+	const coverImage = sanitizeCoverImageUrl(body.cover_image);
 	const coverCaption = typeof body.cover_caption === 'string' ? body.cover_caption : null;
 	const status = body.status === 'published' ? 'published' : 'draft';
 

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import type { SessionRecord } from '$lib/server/db';
+	import type { SessionRecord } from '#lib/server/db';
 	import NyxtaLogo from './NyxtaLogo.svelte';
 
 	let { session }: { session: SessionRecord | null } = $props();

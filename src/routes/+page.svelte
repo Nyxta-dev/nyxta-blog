@@ -1,6 +1,6 @@
 <script lang="ts">
-	import WafDiagram from '$lib/components/WafDiagram.svelte';
-	import { formatGermanDate, formatIssueNumber } from '$lib/slug';
+	import WafDiagram from '#lib/components/WafDiagram.svelte';
+	import { formatGermanDate, formatIssueNumber } from '#lib/slug';
 
 	let { data } = $props();
 	let copiedRss = $state(false);

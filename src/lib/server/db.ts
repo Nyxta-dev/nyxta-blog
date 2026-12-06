@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import pg from 'pg';
 import { INITIAL_SEED_POSTS } from './seed';
-import { isValidSlug, slugify } from '$lib/slug';
+import { isValidSlug, slugify } from '#lib/slug';
 
 const { Pool } = pg;
 

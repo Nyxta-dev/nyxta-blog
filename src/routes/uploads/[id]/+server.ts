@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getUpload } from '$lib/server/db';
+import { getUpload } from '#lib/server/db';
 
 export const GET: RequestHandler = async ({ params }) => {
 	const id = params.id.replace(/[^a-zA-Z0-9._-]/g, '');
@@ -15,11 +15,13 @@ export const GET: RequestHandler = async ({ params }) => {
 	const headers: Record<string, string> = {
 		'Content-Type': upload.mime_type,
 		'Cache-Control': 'public, max-age=31536000, immutable',
-		'X-Content-Type-Options': 'nosniff'
+		'X-Content-Type-Options': 'nosniff',
+		'Cross-Origin-Resource-Policy': 'same-origin',
+		'Content-Security-Policy':
+			upload.mime_type === 'image/svg+xml'
+				? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+				: "default-src 'none'; sandbox"
 	};
-	if (upload.mime_type === 'image/svg+xml') {
-		headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
-	}
 
 	return new Response(new Uint8Array(upload.data), { headers });
 };

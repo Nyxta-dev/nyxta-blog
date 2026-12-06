@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { listAllPosts } from '$lib/server/db';
-import { renderMarkdown } from '$lib/server/markdown';
+import { listAllPosts } from '#lib/server/db';
+import { renderMarkdown } from '#lib/server/markdown';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (!locals.session) {

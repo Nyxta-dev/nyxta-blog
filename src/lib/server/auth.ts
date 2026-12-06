@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
 import { createSession, deleteSession, getSession, type SessionRecord } from './db';
+import { hasAllowedOidcGroup } from './security';
 
 const SESSION_COOKIE = 'nyxta_blog_session';
 const OIDC_STATE_COOKIE = 'nyxta_blog_oidc';
@@ -49,8 +50,11 @@ export function getAuthConfig(): AuthConfig {
 }
 
 function hashToken(token: string): string {
-	const secret = process.env.SESSION_SECRET || 'dev-session-secret';
-	return crypto.createHmac('sha256', secret).update(token).digest('hex');
+	const secret = process.env.SESSION_SECRET;
+	if (process.env.NODE_ENV === 'production' && (!secret || secret.length < 32)) {
+		throw new Error('SESSION_SECRET must be set to at least 32 characters in production');
+	}
+	return crypto.createHmac('sha256', secret || 'dev-session-secret').update(token).digest('hex');
 }
 
 function isSecureCookie(url: URL): boolean {
@@ -112,8 +116,10 @@ export function verifyLocalLogin(
 ): { name: string; handle: string; email: string } | null {
 	const cfg = getAuthConfig();
 	if (!cfg.localEnabled) return null;
+	const expectedPassword =
+		process.env.LOCAL_ADMIN_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'changeme-dev');
+	if (!expectedPassword) return null;
 	const expectedEmail = (process.env.LOCAL_ADMIN_EMAIL || 'cedric@nyxta.dev').trim().toLowerCase();
-	const expectedPassword = process.env.LOCAL_ADMIN_PASSWORD || 'changeme-dev';
 	const expectedName = process.env.LOCAL_ADMIN_NAME || 'Cedric Selkmann';
 	const expectedHandle = process.env.LOCAL_ADMIN_HANDLE || expectedEmail.split('@')[0] || 'autor';
 
@@ -185,7 +191,7 @@ export async function startOidcFlow(cookies: Cookies, url: URL): Promise<string>
 		response_type: 'code',
 		client_id: cfg.oidcClientId,
 		redirect_uri: redirectUri,
-		scope: 'openid profile email',
+		scope: 'openid profile email groups',
 		state,
 		nonce,
 		code_challenge: base64urlSha256(verifier),
@@ -240,8 +246,17 @@ export async function completeOidcFlow(
 
 	const tokenData = (await tokenRes.json()) as { access_token?: string; id_token?: string };
 	const idClaims = tokenData.id_token ? decodeJwtPayload(tokenData.id_token) : {};
-	if (idClaims.nonce && String(idClaims.nonce) !== saved.nonce) {
-		return { ok: false, error: 'OIDC-Nonce stimmt nicht überein.' };
+	if (tokenData.id_token) {
+		if (idClaims.iss && String(idClaims.iss).replace(/\/+$/, '') !== cfg.oidcIssuer) {
+			return { ok: false, error: 'OIDC-Issuer stimmt nicht überein.' };
+		}
+		const aud = Array.isArray(idClaims.aud) ? idClaims.aud.map(String) : idClaims.aud ? [String(idClaims.aud)] : [];
+		if (aud.length > 0 && !aud.includes(cfg.oidcClientId)) {
+			return { ok: false, error: 'OIDC-Audience stimmt nicht überein.' };
+		}
+		if (!idClaims.nonce || !constantTimeEquals(String(idClaims.nonce), saved.nonce)) {
+			return { ok: false, error: 'OIDC-Nonce stimmt nicht überein.' };
+		}
 	}
 
 	let userInfo: Record<string, unknown> = {};
@@ -255,18 +270,13 @@ export async function completeOidcFlow(
 	}
 
 	const merged = { ...idClaims, ...userInfo };
-	const rawGroups = Array.isArray(merged.groups)
-		? merged.groups.map((g) => String(g).replace(/^\//, ''))
-		: [];
+	const rawGroups = Array.isArray(merged.groups) ? merged.groups.map(String) : [];
 
-	if (cfg.oidcAllowedGroups.length > 0 && rawGroups.length > 0) {
-		const allowed = rawGroups.some((g) => cfg.oidcAllowedGroups.includes(g));
-		if (!allowed) {
-			return {
-				ok: false,
-				error: 'Dein Konto gehört nicht zur berechtigten Redaktions-Gruppe.'
-			};
-		}
+	if (!hasAllowedOidcGroup(rawGroups, cfg.oidcAllowedGroups)) {
+		return {
+			ok: false,
+			error: 'Dein Konto gehört nicht zur berechtigten Redaktions-Gruppe.'
+		};
 	}
 
 	const email = String(merged.email || merged.preferred_username || 'autor@nyxta.dev');

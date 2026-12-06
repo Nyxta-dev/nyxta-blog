@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { completeOidcFlow } from '$lib/server/auth';
+import { completeOidcFlow } from '#lib/server/auth';
 
 export const GET: RequestHandler = async ({ cookies, url }) => {
 	const err = url.searchParams.get('error');

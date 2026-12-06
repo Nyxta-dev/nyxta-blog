@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { getPostBySlug, listPublishedPosts } from '$lib/server/db';
-import { estimateReadingMinutes, renderMarkdown } from '$lib/server/markdown';
+import { getPostBySlug, listPublishedPosts } from '#lib/server/db';
+import { estimateReadingMinutes, renderMarkdown } from '#lib/server/markdown';
 
 export const load: PageServerLoad = async ({ params, locals }) => {
 	const includeDrafts = Boolean(locals.session);

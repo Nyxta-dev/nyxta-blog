@@ -1,7 +1,7 @@
 <script lang="ts">
-	import WafDiagram from '$lib/components/WafDiagram.svelte';
-	import { attachCodeCopy, copyText } from '$lib/copyCode';
-	import { authorInitials, formatGermanLongDate, formatIssueNumber } from '$lib/slug';
+	import WafDiagram from '#lib/components/WafDiagram.svelte';
+	import { attachCodeCopy, copyText } from '#lib/copyCode';
+	import { authorInitials, formatGermanLongDate, formatIssueNumber } from '#lib/slug';
 
 	let { data } = $props();
 	let progress = $state(0);

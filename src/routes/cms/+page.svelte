@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { Post } from '$lib/server/db';
-	import NyxtaLogo from '$lib/components/NyxtaLogo.svelte';
-	import { attachCodeCopy } from '$lib/copyCode';
-	import { formatGermanDate, formatIssueNumber, slugify } from '$lib/slug';
+	import type { Post } from '#lib/server/db';
+	import NyxtaLogo from '#lib/components/NyxtaLogo.svelte';
+	import { attachCodeCopy } from '#lib/copyCode';
+	import { formatGermanDate, formatIssueNumber, slugify } from '#lib/slug';
 
 	let { data } = $props();
 

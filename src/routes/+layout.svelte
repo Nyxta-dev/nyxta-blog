@@ -9,8 +9,8 @@
 	import '@fontsource/ibm-plex-mono/500.css';
 	import '../app.css';
 	import { page } from '$app/state';
-	import Masthead from '$lib/components/Masthead.svelte';
-	import Footer from '$lib/components/Footer.svelte';
+	import Masthead from '#lib/components/Masthead.svelte';
+	import Footer from '#lib/components/Footer.svelte';
 
 	let { data, children } = $props();
 
