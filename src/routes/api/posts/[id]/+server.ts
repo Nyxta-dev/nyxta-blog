@@ -1,0 +1,42 @@
+import { json, error } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { deletePost, getPostById, updatePost } from '$lib/server/db';
+
+function parseId(raw: string): number {
+	const id = Number.parseInt(raw, 10);
+	if (!Number.isFinite(id) || id < 1) error(400, 'Ungültige Beitrags-ID');
+	return id;
+}
+
+export const GET: RequestHandler = async ({ locals, params }) => {
+	if (!locals.session) error(401, 'Anmeldung erforderlich');
+	const post = await getPostById(parseId(params.id));
+	if (!post) error(404, 'Beitrag nicht gefunden');
+	return json({ post });
+};
+
+export const PATCH: RequestHandler = async ({ locals, params, request }) => {
+	if (!locals.session) error(401, 'Anmeldung erforderlich');
+	const id = parseId(params.id);
+	const body = (await request.json()) as Record<string, unknown>;
+
+	const updated = await updatePost(id, {
+		slug: typeof body.slug === 'string' ? body.slug : undefined,
+		title: typeof body.title === 'string' ? body.title : undefined,
+		excerpt: typeof body.excerpt === 'string' ? body.excerpt : undefined,
+		body_md: typeof body.body_md === 'string' ? body.body_md : undefined,
+		topic: typeof body.topic === 'string' ? body.topic : undefined,
+		cover_image: body.cover_image === null || typeof body.cover_image === 'string' ? body.cover_image : undefined,
+		cover_caption: body.cover_caption === null || typeof body.cover_caption === 'string' ? body.cover_caption : undefined,
+		status: body.status === 'published' || body.status === 'draft' ? body.status : undefined
+	});
+	if (!updated) error(404, 'Beitrag nicht gefunden');
+	return json({ post: updated });
+};
+
+export const DELETE: RequestHandler = async ({ locals, params }) => {
+	if (!locals.session) error(401, 'Anmeldung erforderlich');
+	const ok = await deletePost(parseId(params.id));
+	if (!ok) error(404, 'Beitrag nicht gefunden');
+	return json({ deleted: true });
+};

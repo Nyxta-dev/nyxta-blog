@@ -1,0 +1,51 @@
+import type { RequestHandler } from './$types';
+import { listPublishedPosts } from '$lib/server/db';
+
+function escapeXml(value: string): string {
+	return value
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&apos;');
+}
+
+export const GET: RequestHandler = async () => {
+	const siteUrl = (process.env.PUBLIC_SITE_URL || 'https://nyxta.dev').replace(/\/+$/, '');
+	const posts = await listPublishedPosts();
+
+	const items = posts
+		.map((post) => {
+			const link = `${siteUrl}/posts/${post.slug}`;
+			const pubDate = new Date(post.published_at || post.created_at).toUTCString();
+			return `    <item>
+      <title>${escapeXml(post.title)}</title>
+      <link>${escapeXml(link)}</link>
+      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <pubDate>${pubDate}</pubDate>
+      <category>${escapeXml(post.topic)}</category>
+      <description>${escapeXml(post.excerpt || post.title)}</description>
+    </item>`;
+		})
+		.join('\n');
+
+	const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>nyxta.dev — Technik-Journal</title>
+    <link>${escapeXml(siteUrl)}</link>
+    <description>Notizen zu selbst gehosteter Infrastruktur, Netzwerken, Sicherheit und eigenen Werkzeugen.</description>
+    <language>de</language>
+    <atom:link href="${escapeXml(siteUrl)}/rss.xml" rel="self" type="application/rss+xml" />
+${items}
+  </channel>
+</rss>
+`;
+
+	return new Response(xml, {
+		headers: {
+			'Content-Type': 'application/rss+xml; charset=utf-8',
+			'Cache-Control': 'public, max-age=300'
+		}
+	});
+};
