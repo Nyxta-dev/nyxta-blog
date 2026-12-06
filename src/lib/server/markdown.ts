@@ -78,6 +78,7 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		'ul',
 		'ol',
 		'li',
+		'input',
 		'a',
 		'img',
 		'figure',
@@ -98,12 +99,28 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		h4: ['id'],
 		a: ['href', 'title', 'target', 'rel'],
 		img: ['src', 'alt', 'loading'],
+		input: ['type', 'checked', 'disabled'],
 		figure: ['class'],
 		div: ['class'],
 		span: ['class'],
 		button: ['type', 'class', 'data-copy-code'],
 		th: ['align'],
 		td: ['align']
+	},
+	transformTags: {
+		input: (_tagName, attribs) => {
+			if ((attribs.type || '').toLowerCase() !== 'checkbox') {
+				return { tagName: 'span', attribs: {} };
+			}
+			const nextAttribs: Record<string, string> = {
+				type: 'checkbox',
+				disabled: ''
+			};
+			if ('checked' in attribs) {
+				nextAttribs.checked = '';
+			}
+			return { tagName: 'input', attribs: nextAttribs };
+		}
 	},
 	allowedSchemes: ['http', 'https', 'mailto'],
 	allowedSchemesByTag: {

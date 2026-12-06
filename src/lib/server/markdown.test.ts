@@ -15,4 +15,13 @@ describe('markdown renderer', () => {
 		expect(estimateReadingMinutes('Kurzer Satz.')).toBe(1);
 		expect(estimateReadingMinutes('wort '.repeat(630))).toBe(3);
 	});
+
+	it('renders GFM task lists safely while rejecting non-checkbox inputs', () => {
+		const md = `- [x] WireGuard aktiv\n- [ ] DNS prüfen\n\n<input type="text" value="nope">`;
+		const html = renderMarkdown(md);
+		expect(html).toContain('type="checkbox"');
+		expect(html).toContain('checked');
+		expect(html).toContain('disabled');
+		expect(html).not.toContain('type="text"');
+	});
 });

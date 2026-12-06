@@ -4,6 +4,9 @@ import crypto from 'node:crypto';
 import pg from 'pg';
 import { INITIAL_SEED_POSTS } from './seed';
 import { isValidSlug, slugify } from '#lib/slug';
+import { wouldCreateFolderCycle, type Folder } from '#lib/folders';
+
+export type { Folder };
 
 const { Pool } = pg;
 
@@ -15,6 +18,7 @@ export interface Post {
 	excerpt: string;
 	body_md: string;
 	topic: string;
+	folder_id: number | null;
 	cover_image: string | null;
 	cover_caption: string | null;
 	author_name: string;
@@ -31,11 +35,17 @@ export interface PostInput {
 	excerpt: string;
 	body_md: string;
 	topic: string;
+	folder_id?: number | null;
 	cover_image?: string | null;
 	cover_caption?: string | null;
 	author_name: string;
 	author_handle: string;
 	status: 'draft' | 'published';
+}
+
+export interface FolderInput {
+	name: string;
+	parent_id?: number | null;
 }
 
 export interface UploadRecord {
@@ -64,6 +74,8 @@ export interface TopicCount {
 interface LocalStoreFile {
 	nextPostId: number;
 	nextIssueNumber: number;
+	nextFolderId: number;
+	folders: Folder[];
 	posts: Post[];
 	uploads: Array<Omit<UploadRecord, 'data'> & { data_base64: string }>;
 	sessions: SessionRecord[];
@@ -93,6 +105,7 @@ function readLocalStore(): LocalStoreFile {
 			excerpt: p.excerpt,
 			body_md: p.body_md,
 			topic: p.topic,
+			folder_id: null,
 			cover_image: p.cover_image,
 			cover_caption: p.cover_caption,
 			author_name: p.author_name,
@@ -105,6 +118,8 @@ function readLocalStore(): LocalStoreFile {
 		const initial: LocalStoreFile = {
 			nextPostId: seeded.length + 1,
 			nextIssueNumber: seeded.length + 1,
+			nextFolderId: 1,
+			folders: [],
 			posts: seeded,
 			uploads: [],
 			sessions: []
@@ -112,7 +127,22 @@ function readLocalStore(): LocalStoreFile {
 		writeLocalStore(initial);
 		return initial;
 	}
-	return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as LocalStoreFile;
+	const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<LocalStoreFile>;
+	const folders = Array.isArray(parsed.folders) ? parsed.folders : [];
+	const maxFolderId = folders.reduce((m, f) => Math.max(m, f.id), 0);
+	const posts: Post[] = (parsed.posts ?? []).map((p) => ({
+		...p,
+		folder_id: typeof p.folder_id === 'number' ? p.folder_id : null
+	}));
+	return {
+		nextPostId: parsed.nextPostId ?? posts.length + 1,
+		nextIssueNumber: parsed.nextIssueNumber ?? posts.length + 1,
+		nextFolderId: parsed.nextFolderId ?? maxFolderId + 1,
+		folders,
+		posts,
+		uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
+		sessions: Array.isArray(parsed.sessions) ? parsed.sessions : []
+	};
 }
 
 function writeLocalStore(data: LocalStoreFile): void {
@@ -148,6 +178,15 @@ async function ensureInitialized(): Promise<void> {
 
 		const db = getPool();
 		await db.query(`
+			CREATE TABLE IF NOT EXISTS folders (
+				id SERIAL PRIMARY KEY,
+				name TEXT NOT NULL,
+				slug TEXT NOT NULL,
+				parent_id INT REFERENCES folders(id) ON DELETE SET NULL,
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
+
 			CREATE TABLE IF NOT EXISTS posts (
 				id SERIAL PRIMARY KEY,
 				issue_number INT UNIQUE,
@@ -156,6 +195,7 @@ async function ensureInitialized(): Promise<void> {
 				excerpt TEXT NOT NULL DEFAULT '',
 				body_md TEXT NOT NULL DEFAULT '',
 				topic TEXT NOT NULL DEFAULT 'Notizen',
+				folder_id INT REFERENCES folders(id) ON DELETE SET NULL,
 				cover_image TEXT,
 				cover_caption TEXT,
 				author_name TEXT NOT NULL,
@@ -165,6 +205,8 @@ async function ensureInitialized(): Promise<void> {
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
+
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS folder_id INT REFERENCES folders(id) ON DELETE SET NULL;
 
 			CREATE TABLE IF NOT EXISTS uploads (
 				id TEXT PRIMARY KEY,
@@ -185,6 +227,8 @@ async function ensureInitialized(): Promise<void> {
 			);
 
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
+			CREATE INDEX IF NOT EXISTS idx_posts_folder_id ON posts (folder_id);
+			CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders (parent_id);
 			CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 		`);
 
@@ -224,6 +268,17 @@ async function ensureInitialized(): Promise<void> {
 	}
 }
 
+function mapPgFolder(row: Record<string, unknown>): Folder {
+	return {
+		id: Number(row.id),
+		name: String(row.name),
+		slug: String(row.slug),
+		parent_id: row.parent_id === null || row.parent_id === undefined ? null : Number(row.parent_id),
+		created_at: new Date(String(row.created_at)).toISOString(),
+		updated_at: new Date(String(row.updated_at)).toISOString()
+	};
+}
+
 function mapPgPost(row: Record<string, unknown>): Post {
 	return {
 		id: Number(row.id),
@@ -233,6 +288,7 @@ function mapPgPost(row: Record<string, unknown>): Post {
 		excerpt: String(row.excerpt ?? ''),
 		body_md: String(row.body_md ?? ''),
 		topic: String(row.topic ?? 'Notizen'),
+		folder_id: row.folder_id === null || row.folder_id === undefined ? null : Number(row.folder_id),
 		cover_image: row.cover_image ? String(row.cover_image) : null,
 		cover_caption: row.cover_caption ? String(row.cover_caption) : null,
 		author_name: String(row.author_name),
@@ -249,6 +305,179 @@ export async function checkDatabaseHealth(): Promise<boolean> {
 	if (getDbMode() === 'local') return true;
 	await getPool().query('SELECT 1');
 	return true;
+}
+
+export async function listFolders(): Promise<Folder[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return [...readLocalStore().folders].sort((a, b) =>
+			a.name.localeCompare(b.name, 'de', { sensitivity: 'base' })
+		);
+	}
+	const res = await getPool().query('SELECT * FROM folders ORDER BY LOWER(name) ASC, id ASC');
+	return res.rows.map(mapPgFolder);
+}
+
+export async function getFolderById(id: number): Promise<Folder | null> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return readLocalStore().folders.find((f) => f.id === id) ?? null;
+	}
+	const res = await getPool().query('SELECT * FROM folders WHERE id = $1 LIMIT 1', [id]);
+	return res.rows[0] ? mapPgFolder(res.rows[0]) : null;
+}
+
+function resolveUniqueSlug(baseSlug: string, existingSlugs: Set<string>, fallbackPrefix = 'beitrag'): string {
+	const candidate = isValidSlug(baseSlug) ? baseSlug : slugify(baseSlug) || `${fallbackPrefix}-${Date.now()}`;
+	if (!existingSlugs.has(candidate)) return candidate;
+	let suffix = 2;
+	while (existingSlugs.has(`${candidate}-${suffix}`)) suffix++;
+	return `${candidate}-${suffix}`;
+}
+
+export async function createFolder(input: FolderInput): Promise<Folder> {
+	await ensureInitialized();
+	const name = input.name.trim().slice(0, 80);
+	if (!name) throw new Error('Ordnername darf nicht leer sein');
+	const parentId = typeof input.parent_id === 'number' && input.parent_id > 0 ? input.parent_id : null;
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		if (parentId !== null && !store.folders.some((f) => f.id === parentId)) {
+			throw new Error('Übergeordneter Ordner nicht gefunden');
+		}
+		const siblingSlugs = new Set(
+			store.folders.filter((f) => f.parent_id === parentId).map((f) => f.slug)
+		);
+		const slug = resolveUniqueSlug(slugify(name), siblingSlugs, 'ordner');
+		const folder: Folder = {
+			id: store.nextFolderId++,
+			name,
+			slug,
+			parent_id: parentId,
+			created_at: now,
+			updated_at: now
+		};
+		store.folders.push(folder);
+		writeLocalStore(store);
+		return folder;
+	}
+
+	const db = getPool();
+	if (parentId !== null) {
+		const parentRes = await db.query('SELECT id FROM folders WHERE id = $1 LIMIT 1', [parentId]);
+		if (!parentRes.rows[0]) throw new Error('Übergeordneter Ordner nicht gefunden');
+	}
+	const siblingRes =
+		parentId === null
+			? await db.query<{ slug: string }>('SELECT slug FROM folders WHERE parent_id IS NULL')
+			: await db.query<{ slug: string }>('SELECT slug FROM folders WHERE parent_id = $1', [parentId]);
+	const slug = resolveUniqueSlug(
+		slugify(name),
+		new Set(siblingRes.rows.map((r) => r.slug)),
+		'ordner'
+	);
+
+	const res = await db.query(
+		`INSERT INTO folders (name, slug, parent_id) VALUES ($1, $2, $3) RETURNING *`,
+		[name, slug, parentId]
+	);
+	return mapPgFolder(res.rows[0]);
+}
+
+export async function updateFolder(id: number, input: Partial<FolderInput>): Promise<Folder | null> {
+	await ensureInitialized();
+	const allFolders = await listFolders();
+	const current = allFolders.find((f) => f.id === id);
+	if (!current) return null;
+
+	const nextName = input.name !== undefined ? input.name.trim().slice(0, 80) : current.name;
+	if (!nextName) throw new Error('Ordnername darf nicht leer sein');
+
+	const nextParentId =
+		input.parent_id !== undefined
+			? typeof input.parent_id === 'number' && input.parent_id > 0
+				? input.parent_id
+				: null
+			: current.parent_id;
+
+	if (nextParentId !== null && !allFolders.some((f) => f.id === nextParentId)) {
+		throw new Error('Übergeordneter Ordner nicht gefunden');
+	}
+	if (wouldCreateFolderCycle(id, nextParentId, allFolders)) {
+		throw new Error('Ein Ordner kann nicht in sich selbst verschoben werden');
+	}
+
+	const siblingSlugs = new Set(
+		allFolders.filter((f) => f.id !== id && f.parent_id === nextParentId).map((f) => f.slug)
+	);
+	const nextSlug =
+		nextName !== current.name || nextParentId !== current.parent_id
+			? resolveUniqueSlug(slugify(nextName), siblingSlugs, 'ordner')
+			: current.slug;
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const idx = store.folders.findIndex((f) => f.id === id);
+		if (idx === -1) return null;
+		const updated: Folder = {
+			...store.folders[idx],
+			name: nextName,
+			slug: nextSlug,
+			parent_id: nextParentId,
+			updated_at: now
+		};
+		store.folders[idx] = updated;
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const res = await getPool().query(
+		`UPDATE folders SET name = $1, slug = $2, parent_id = $3, updated_at = NOW() WHERE id = $4 RETURNING *`,
+		[nextName, nextSlug, nextParentId, id]
+	);
+	return res.rows[0] ? mapPgFolder(res.rows[0]) : null;
+}
+
+export async function deleteFolder(id: number): Promise<boolean> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const target = store.folders.find((f) => f.id === id);
+		if (!target) return false;
+		const fallbackParent = target.parent_id;
+		for (const f of store.folders) {
+			if (f.parent_id === id) f.parent_id = fallbackParent;
+		}
+		for (const p of store.posts) {
+			if (p.folder_id === id) p.folder_id = fallbackParent;
+		}
+		store.folders = store.folders.filter((f) => f.id !== id);
+		writeLocalStore(store);
+		return true;
+	}
+
+	const db = getPool();
+	const current = await db.query<{ parent_id: number | null }>(
+		'SELECT parent_id FROM folders WHERE id = $1 LIMIT 1',
+		[id]
+	);
+	if (!current.rows[0]) return false;
+	const fallbackParent = current.rows[0].parent_id;
+
+	await db.query('UPDATE folders SET parent_id = $1 WHERE parent_id = $2', [fallbackParent, id]);
+	await db.query('UPDATE posts SET folder_id = $1 WHERE folder_id = $2', [fallbackParent, id]);
+	const res = await db.query('DELETE FROM folders WHERE id = $1', [id]);
+	return (res.rowCount ?? 0) > 0;
+}
+
+async function normalizeFolderId(folderId: number | null | undefined): Promise<number | null> {
+	if (folderId === null || folderId === undefined) return null;
+	if (!Number.isInteger(folderId) || folderId < 1) return null;
+	const exists = await getFolderById(folderId);
+	return exists ? exists.id : null;
 }
 
 export async function listPublishedPosts(topic?: string): Promise<Post[]> {
@@ -330,17 +559,10 @@ export async function listTopics(): Promise<TopicCount[]> {
 	return res.rows.map((r) => ({ topic: r.topic, count: Number(r.count) }));
 }
 
-function resolveUniqueSlug(baseSlug: string, existingSlugs: Set<string>): string {
-	let candidate = isValidSlug(baseSlug) ? baseSlug : slugify(baseSlug) || `beitrag-${Date.now()}`;
-	if (!existingSlugs.has(candidate)) return candidate;
-	let suffix = 2;
-	while (existingSlugs.has(`${candidate}-${suffix}`)) suffix++;
-	return `${candidate}-${suffix}`;
-}
-
 export async function createPost(input: PostInput): Promise<Post> {
 	await ensureInitialized();
 	const rawSlug = input.slug?.trim() ? slugify(input.slug) : slugify(input.title);
+	const folderId = await normalizeFolderId(input.folder_id);
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
@@ -357,6 +579,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 			excerpt: input.excerpt.trim(),
 			body_md: input.body_md,
 			topic: input.topic.trim() || 'Notizen',
+			folder_id: folderId,
 			cover_image: input.cover_image?.trim() || null,
 			cover_caption: input.cover_caption?.trim() || null,
 			author_name: input.author_name,
@@ -383,8 +606,8 @@ export async function createPost(input: PostInput): Promise<Post> {
 
 	const res = await db.query(
 		`INSERT INTO posts
-			(issue_number, slug, title, excerpt, body_md, topic, cover_image, cover_caption, author_name, author_handle, status, published_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			(issue_number, slug, title, excerpt, body_md, topic, folder_id, cover_image, cover_caption, author_name, author_handle, status, published_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		 RETURNING *`,
 		[
 			issueNumber,
@@ -393,6 +616,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 			input.excerpt.trim(),
 			input.body_md,
 			input.topic.trim() || 'Notizen',
+			folderId,
 			input.cover_image?.trim() || null,
 			input.cover_caption?.trim() || null,
 			input.author_name,
@@ -411,6 +635,8 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 
 	const nextStatus = input.status ?? current.status;
 	const becomingPublished = nextStatus === 'published' && current.status !== 'published';
+	const nextFolderId =
+		input.folder_id !== undefined ? await normalizeFolderId(input.folder_id) : current.folder_id;
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
@@ -429,6 +655,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			excerpt: input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
 			body_md: input.body_md !== undefined ? input.body_md : current.body_md,
 			topic: input.topic !== undefined ? input.topic.trim() || 'Notizen' : current.topic,
+			folder_id: nextFolderId,
 			cover_image: input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
 			cover_caption: input.cover_caption !== undefined ? input.cover_caption?.trim() || null : current.cover_caption,
 			author_name: input.author_name ?? current.author_name,
@@ -464,13 +691,14 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			excerpt = $3,
 			body_md = $4,
 			topic = $5,
-			cover_image = $6,
-			cover_caption = $7,
-			status = $8,
-			issue_number = $9,
-			published_at = $10,
+			folder_id = $6,
+			cover_image = $7,
+			cover_caption = $8,
+			status = $9,
+			issue_number = $10,
+			published_at = $11,
 			updated_at = NOW()
-		 WHERE id = $11
+		 WHERE id = $12
 		 RETURNING *`,
 		[
 			nextSlug,
@@ -478,6 +706,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
 			input.body_md !== undefined ? input.body_md : current.body_md,
 			input.topic !== undefined ? input.topic.trim() || 'Notizen' : current.topic,
+			nextFolderId,
 			input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
 			input.cover_caption !== undefined ? input.cover_caption?.trim() || null : current.cover_caption,
 			nextStatus,

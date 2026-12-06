@@ -9,20 +9,37 @@ function yamlEscape(value: string): string {
 	return JSON.stringify(value);
 }
 
-export function formatPostAsMarkdown(post: Post, siteUrl = getPublicSiteUrl()): string {
+export interface MarkdownExportOptions {
+	folderPath?: string | null;
+	includeStatus?: boolean;
+}
+
+export function formatPostAsMarkdown(
+	post: Post,
+	siteUrl = getPublicSiteUrl(),
+	options: MarkdownExportOptions = {}
+): string {
 	const canonical = `${siteUrl}/posts/${post.slug}`;
 	const lines = [
 		'---',
 		`title: ${yamlEscape(post.title)}`,
 		`issue: ${yamlEscape(formatIssueNumber(post.issue_number))}`,
-		`topic: ${yamlEscape(post.topic)}`,
+		`topic: ${yamlEscape(post.topic)}`
+	];
+	if (options.includeStatus) {
+		lines.push(`status: ${yamlEscape(post.status)}`);
+	}
+	if (options.folderPath) {
+		lines.push(`folder: ${yamlEscape(options.folderPath)}`);
+	}
+	lines.push(
 		`author: ${yamlEscape(post.author_name)}`,
 		`slug: ${yamlEscape(post.slug)}`,
 		`url: ${yamlEscape(canonical)}`,
 		`markdown_url: ${yamlEscape(`${canonical}.md`)}`,
 		`published_at: ${yamlEscape(post.published_at || post.updated_at)}`,
 		`updated_at: ${yamlEscape(post.updated_at)}`
-	];
+	);
 	if (post.excerpt) {
 		lines.push(`excerpt: ${yamlEscape(post.excerpt)}`);
 	}
@@ -44,7 +61,7 @@ export function formatLlmsIndex(posts: Post[], siteUrl = getPublicSiteUrl()): st
 	const lines = [
 		'# nyxta.dev',
 		'',
-		'> Technisches Journal von Cedric und Hack2C über selbst gehostete Infrastruktur, Netzwerke, CrowdSec-WAFs, WireGuard und eigene Werkzeuge. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
+		'> Technisches Journal von Cedric und Tom über selbst gehostete Infrastruktur, Netzwerke, CrowdSec-WAFs, WireGuard und eigene Werkzeuge. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
 		'',
 		'## Endpunkte für Agenten',
 		'',

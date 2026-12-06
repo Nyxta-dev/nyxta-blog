@@ -10,6 +10,7 @@ const samplePost: Post = {
 	excerpt: 'Hetzner-VPS, WireGuard und CrowdSec als zweistufige WAF.',
 	body_md: '## Aufbau\n\nHallo Welt.',
 	topic: 'Sicherheit',
+	folder_id: null,
 	cover_image: null,
 	cover_caption: null,
 	author_name: 'Cedric Selkmann',

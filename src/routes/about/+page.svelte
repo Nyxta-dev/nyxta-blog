@@ -12,7 +12,7 @@
 		<h1>Über nyxta.dev</h1>
 		<div class="prose">
 			<p>
-				Auf nyxta.dev schreiben Cedric und Hack2C über Infrastruktur, Sicherheit, Netzwerke und
+				Auf nyxta.dev schreiben Cedric und Tom über Infrastruktur, Sicherheit, Netzwerke und
 				eigene kleine Werkzeuge, die aus dem täglichen Betrieb unseres Clusters entstehen.
 			</p>
 			<p>

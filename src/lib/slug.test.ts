@@ -22,6 +22,6 @@ describe('slug utilities', () => {
 
 	it('derives two-letter initials', () => {
 		expect(authorInitials('Cedric Selkmann')).toBe('CS');
-		expect(authorInitials('Hack2C')).toBe('HA');
+		expect(authorInitials('Tom')).toBe('TO');
 	});
 });

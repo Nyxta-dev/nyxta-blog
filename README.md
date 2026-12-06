@@ -5,7 +5,8 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 ## Funktionen
 
 - **Öffentlicher Blog:** Asymmetrische Titelseite mit fortlaufenden Ausgabennummern (`#01`, `#02`, …), Themenfilter, RSS-2.0-Feed (`/rss.xml`), Lesefortschrittsbalken und optionalem Dunkelmodus.
-- **Minimales Redaktions-CMS (`/cms`):** Split-Markdown-Editor mit Live-Vorschau, Entwurf-/Veröffentlichen-Status, Drag-&-Drop-Bild-Upload (`/uploads/<id>`), Tastenkürzel `Strg+S` / `Cmd+S`.
+- **Redaktions-CMS (`/cms`):** Notion-ähnlicher Tiptap-Editor mit `/`-Slash-Menü, Auswahl-Toolbar, Tabellen, Checklisten, Codeblock-Sprache/Dateiname, optionalem Roh-Markdown- & Vorschau-Modus, hierarchischem Ordnerbaum (inkl. Drag & Drop), Bild-Upload per Einfügen/Drag-&-Drop (`/uploads/<id>`) und Tastenkürzel `Strg+S` / `Cmd+S`.
+- **Automatischer Git-Sync (optional):** Synchronisiert gespeicherte Entwürfe (`drafts/…`) und veröffentlichte Artikel (`posts/…`) inkl. Ordnerstruktur automatisch per GitHub Contents API in ein eigenes Content-Repository (`GIT_SYNC_REPO`, `GIT_SYNC_BRANCH`, `GIT_SYNC_TOKEN`).
 - **Flexibler Speicher:** Läuft produktiv auf **PostgreSQL** (`DATABASE_URL`, inkl. Bild-Uploads in der DB für `readOnlyRootFilesystem: true`) und lokal ohne Einrichtung auf einer JSON-Datei (`./data/store.json`).
 - **Sichere Anmeldung:** **Keycloak / OIDC** (Authorization Code + PKCE S256 + Gruppenprüfung) sowie optionaler lokaler Login für Entwicklung oder Standalone-Betrieb.
 - **KI-Agenten & Markdown-First:** Jeder Beitrag ist direkt als Roh-Markdown mit YAML-Frontmatter unter `/posts/<slug>.md` sowie per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt` und `/llms-full.txt` sowie eine `AGENTS.md` für das Setup.

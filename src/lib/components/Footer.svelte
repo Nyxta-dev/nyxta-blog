@@ -9,7 +9,7 @@
 	<div class="wrap footer-inner">
 		<div class="footer-col">
 			<p class="footer-title">nyxta.dev — Notizen aus dem eigenen Rechenzentrum</p>
-			<p class="footer-meta">Geschrieben von Cedric &amp; Hack2C · Selbst gehostet auf nyxta-dd1</p>
+			<p class="footer-meta">Geschrieben von Cedric &amp; Tom · Selbst gehostet auf nyxta-dd1</p>
 		</div>
 		<div class="footer-links">
 			<a href="/rss.xml">RSS-Feed</a>

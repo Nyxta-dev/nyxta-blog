@@ -20,7 +20,7 @@
 	<title>nyxta.dev — Technik-Journal</title>
 	<meta
 		name="description"
-		content="Technische Notizen und Bauprotokolle von Cedric und Hack2C rund um selbst gehostete Infrastruktur, Netzwerke, Sicherheit und eigene Werkzeuge."
+		content="Technische Notizen und Bauprotokolle von Cedric und Tom rund um selbst gehostete Infrastruktur, Netzwerke, Sicherheit und eigene Werkzeuge."
 	/>
 </svelte:head>
 
@@ -140,7 +140,7 @@
 			<div class="aside-block">
 				<h3>Über das Journal</h3>
 				<p class="aside-prose">
-					Cedric und Hack2C dokumentieren auf nyxta.dev echte Bauprojekte rund um selbst gehostete
+					Cedric und Tom dokumentieren auf nyxta.dev echte Bauprojekte rund um selbst gehostete
 					Infrastruktur, Netzwerke, Sicherheit und kleine Web-Werkzeuge.
 				</p>
 			</div>

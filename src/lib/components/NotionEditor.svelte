@@ -1,0 +1,1375 @@
+<script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import { Editor } from '@tiptap/core';
+	import StarterKit from '@tiptap/starter-kit';
+	import { Markdown } from '@tiptap/markdown';
+	import Placeholder from '@tiptap/extension-placeholder';
+	import Image from '@tiptap/extension-image';
+	import { TableKit } from '@tiptap/extension-table';
+	import { TaskItem, TaskList } from '@tiptap/extension-list';
+	import { cleanEditorMarkdown } from '#lib/markdownClean';
+
+	interface SlashRange {
+		from: number;
+		to: number;
+	}
+
+	interface SlashItem {
+		id: string;
+		badge: string;
+		label: string;
+		description: string;
+		keywords: string[];
+		action: (ed: Editor, range: SlashRange) => void;
+	}
+
+	let {
+		value,
+		docKey,
+		uploading = false,
+		onchange,
+		onUploadImage
+	}: {
+		value: string;
+		docKey: string | number;
+		uploading?: boolean;
+		onchange: (markdown: string) => void;
+		onUploadImage: (file: File) => Promise<{ url: string; filename: string } | null>;
+	} = $props();
+
+	let rootEl: HTMLDivElement | undefined = $state();
+	let mountEl: HTMLDivElement | undefined = $state();
+	let fileInputEl: HTMLInputElement | undefined = $state();
+
+	let editor = $state<Editor | null>(null);
+	let lastEmittedMd = '';
+	let loadedDocKey: string | number | null = null;
+
+	// Editor reactive state snapshot (updated on transaction/selection)
+	let activeState = $state({
+		h2: false,
+		h3: false,
+		h4: false,
+		bold: false,
+		italic: false,
+		strike: false,
+		code: false,
+		link: false,
+		bulletList: false,
+		orderedList: false,
+		taskList: false,
+		blockquote: false,
+		codeBlock: false,
+		table: false,
+		canUndo: false,
+		canRedo: false,
+		codeLang: '',
+		linkHref: ''
+	});
+
+	// Floating bubble selection toolbar
+	let bubbleOpen = $state(false);
+	let bubblePos = $state({ top: 0, left: 0 });
+	let linkEditOpen = $state(false);
+	let linkDraft = $state('');
+
+	// Slash command menu
+	let slashOpen = $state(false);
+	let slashQuery = $state('');
+	let slashIndex = $state(0);
+	let slashPos = $state({ top: 0, left: 0 });
+	let slashRange = $state<{ from: number; to: number } | null>(null);
+
+	const CODE_LANG_PRESETS = ['bash', 'yaml', 'haproxy', 'nginx', 'ts', 'sql', 'dockerfile'];
+
+	const slashItems: SlashItem[] = [
+		{
+			id: 'h2',
+			badge: 'H2',
+			label: 'Überschrift 2',
+			description: 'Großer Abschnitts-Titel',
+			keywords: ['h2', 'heading', 'titel', 'ueberschrift', 'abschnitt'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).setHeading({ level: 2 }).run()
+		},
+		{
+			id: 'h3',
+			badge: 'H3',
+			label: 'Überschrift 3',
+			description: 'Unterabschnitt',
+			keywords: ['h3', 'heading', 'untertitel', 'ueberschrift'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).setHeading({ level: 3 }).run()
+		},
+		{
+			id: 'h4',
+			badge: 'H4',
+			label: 'Überschrift 4',
+			description: 'Kleiner Zwischentitel',
+			keywords: ['h4', 'heading', 'ueberschrift'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).setHeading({ level: 4 }).run()
+		},
+		{
+			id: 'bullet',
+			badge: '•',
+			label: 'Aufzählung',
+			description: 'Einfache Stichpunktliste',
+			keywords: ['liste', 'bullet', 'ul', 'punkte'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).toggleBulletList().run()
+		},
+		{
+			id: 'ordered',
+			badge: '1.',
+			label: 'Nummerierte Liste',
+			description: 'Schritt-für-Schritt-Reihenfolge',
+			keywords: ['nummer', 'ordered', 'ol', 'schritte', '1'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).toggleOrderedList().run()
+		},
+		{
+			id: 'todo',
+			badge: '[ ]',
+			label: 'Checkliste',
+			description: 'Aufgaben mit abhakbaren Kästchen',
+			keywords: ['todo', 'check', 'task', 'aufgaben', 'checkbox'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).toggleTaskList().run()
+		},
+		{
+			id: 'code',
+			badge: '</>',
+			label: 'Codeblock',
+			description: 'Konfiguration oder Shell-Befehle mit Kopier-Button',
+			keywords: ['code', 'pre', 'bash', 'yaml', 'config', 'snippet'],
+			action: (ed, range) =>
+				ed.chain().focus().deleteRange(range).setCodeBlock({ language: 'bash' }).run()
+		},
+		{
+			id: 'quote',
+			badge: '»',
+			label: 'Zitat / Hinweis',
+			description: 'Hervorgehobener Absatz mit Akzentlinie',
+			keywords: ['zitat', 'quote', 'blockquote', 'hinweis', 'callout'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).toggleBlockquote().run()
+		},
+		{
+			id: 'table',
+			badge: 'TBL',
+			label: 'Tabelle',
+			description: '3×3-Tabelle mit Kopfzeile',
+			keywords: ['tabelle', 'table', 'grid', 'matrix'],
+			action: (ed, range) =>
+				ed
+					.chain()
+					.focus()
+					.deleteRange(range)
+					.insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+					.run()
+		},
+		{
+			id: 'divider',
+			badge: '—',
+			label: 'Trennlinie',
+			description: 'Horizontale Linie zwischen Abschnitten',
+			keywords: ['linie', 'hr', 'divider', 'trenner'],
+			action: (ed, range) => ed.chain().focus().deleteRange(range).setHorizontalRule().run()
+		},
+		{
+			id: 'image',
+			badge: 'IMG',
+			label: 'Bild hochladen',
+			description: 'PNG, JPG, WebP oder GIF direkt einfügen',
+			keywords: ['bild', 'image', 'foto', 'screenshot', 'upload'],
+			action: (ed, range) => {
+				ed.chain().focus().deleteRange(range).run();
+				fileInputEl?.click();
+			}
+		}
+	];
+
+	const filteredSlashItems = $derived.by(() => {
+		const q = slashQuery.trim().toLowerCase();
+		if (!q) return slashItems;
+		return slashItems.filter(
+			(item) =>
+				item.label.toLowerCase().includes(q) ||
+				item.description.toLowerCase().includes(q) ||
+				item.keywords.some((k) => k.includes(q))
+		);
+	});
+
+	function clamp(val: number, min: number, max: number): number {
+		return Math.max(min, Math.min(max, val));
+	}
+
+	function syncActiveState(ed: Editor) {
+		const codeAttrs = ed.getAttributes('codeBlock') as { language?: string | null };
+		const linkAttrs = ed.getAttributes('link') as { href?: string };
+		activeState = {
+			h2: ed.isActive('heading', { level: 2 }),
+			h3: ed.isActive('heading', { level: 3 }),
+			h4: ed.isActive('heading', { level: 4 }),
+			bold: ed.isActive('bold'),
+			italic: ed.isActive('italic'),
+			strike: ed.isActive('strike'),
+			code: ed.isActive('code'),
+			link: ed.isActive('link'),
+			bulletList: ed.isActive('bulletList'),
+			orderedList: ed.isActive('orderedList'),
+			taskList: ed.isActive('taskList'),
+			blockquote: ed.isActive('blockquote'),
+			codeBlock: ed.isActive('codeBlock'),
+			table: ed.isActive('table'),
+			canUndo: ed.can().undo(),
+			canRedo: ed.can().redo(),
+			codeLang: codeAttrs.language || '',
+			linkHref: linkAttrs.href || ''
+		};
+	}
+
+	function updateSlashMenu(ed: Editor) {
+		const { selection } = ed.state;
+		if (!selection.empty || !rootEl || ed.isActive('codeBlock')) {
+			slashOpen = false;
+			slashRange = null;
+			return;
+		}
+		const fromPos = selection.$from;
+		if (!fromPos.parent.isTextblock) {
+			slashOpen = false;
+			slashRange = null;
+			return;
+		}
+		const textBefore = fromPos.parent.textBetween(0, fromPos.parentOffset, undefined, '\ufffc');
+		const match = textBefore.match(/(?:^|\s)\/([a-zA-Z0-9äöüÄÖÜß-]*)$/);
+		if (!match) {
+			slashOpen = false;
+			slashRange = null;
+			return;
+		}
+
+		const query = match[1] || '';
+		const from = fromPos.pos - query.length - 1;
+		const to = fromPos.pos;
+		const coords = ed.view.coordsAtPos(fromPos.pos);
+		const rootRect = rootEl.getBoundingClientRect();
+
+		const menuWidth = 280;
+		const maxLeft = Math.max(8, rootRect.width - menuWidth - 8);
+		const left = clamp(coords.left - rootRect.left, 8, maxLeft);
+		const top = coords.bottom - rootRect.top + 6;
+
+		slashQuery = query;
+		slashRange = { from, to };
+		slashPos = { top, left };
+		slashOpen = true;
+		slashIndex = 0;
+	}
+
+	function updateBubbleMenu(ed: Editor) {
+		if (!rootEl || !ed.isFocused) {
+			if (!linkEditOpen) bubbleOpen = false;
+			return;
+		}
+		const { selection } = ed.state;
+		if (selection.empty || ed.isActive('codeBlock')) {
+			if (!linkEditOpen) bubbleOpen = false;
+			return;
+		}
+		const text = ed.state.doc.textBetween(selection.from, selection.to).trim();
+		if (!text) {
+			if (!linkEditOpen) bubbleOpen = false;
+			return;
+		}
+
+		const start = ed.view.coordsAtPos(selection.from);
+		const end = ed.view.coordsAtPos(selection.to);
+		const rootRect = rootEl.getBoundingClientRect();
+		const center = (start.left + end.right) / 2 - rootRect.left;
+		const top = Math.max(46, Math.min(start.top, end.top) - rootRect.top - 44);
+		const left = clamp(center, 150, Math.max(150, rootRect.width - 150));
+
+		bubblePos = { top, left };
+		bubbleOpen = true;
+	}
+
+	function executeSlashItem(item: SlashItem) {
+		if (!editor || !slashRange) return;
+		const range = slashRange;
+		slashOpen = false;
+		slashRange = null;
+		slashQuery = '';
+		item.action(editor, range);
+		syncActiveState(editor);
+	}
+
+	async function handleImageUpload(file: File) {
+		if (!editor) return;
+		const out = await onUploadImage(file);
+		if (!out) return;
+		const alt = out.filename.replace(/\.[^.]+$/, '');
+		editor.chain().focus().setImage({ src: out.url, alt }).run();
+	}
+
+	function openLinkEditor() {
+		if (!editor) return;
+		linkDraft = activeState.linkHref || 'https://';
+		linkEditOpen = true;
+	}
+
+	function applyLink() {
+		if (!editor) return;
+		const href = linkDraft.trim();
+		linkEditOpen = false;
+		if (!href || href === 'https://') {
+			editor.chain().focus().unsetLink().run();
+		} else {
+			const safeHref = /^(https?:\/\/|\/|mailto:)/i.test(href) ? href : `https://${href}`;
+			editor.chain().focus().extendMarkRange('link').setLink({ href: safeHref }).run();
+		}
+		syncActiveState(editor);
+	}
+
+	function removeLink() {
+		if (!editor) return;
+		linkEditOpen = false;
+		editor.chain().focus().extendMarkRange('link').unsetLink().run();
+		syncActiveState(editor);
+	}
+
+	function updateCodeBlockLanguage(nextLang: string) {
+		if (!editor) return;
+		editor.commands.updateAttributes('codeBlock', { language: nextLang.trim() || null });
+		syncActiveState(editor);
+	}
+
+	onMount(() => {
+		if (!mountEl) return;
+
+		lastEmittedMd = value || '';
+		loadedDocKey = docKey;
+
+		const ed = new Editor({
+			element: mountEl,
+			extensions: [
+				StarterKit.configure({
+					heading: { levels: [2, 3, 4] },
+					codeBlock: { enableTabIndentation: true, tabSize: 2 },
+					link: {
+						openOnClick: false,
+						autolink: true,
+						HTMLAttributes: {
+							rel: 'noopener noreferrer'
+						}
+					}
+				}),
+				Markdown.configure({
+					markedOptions: { gfm: true }
+				}),
+				Placeholder.configure({
+					placeholder: 'Schreibe los oder tippe „/“ für Blöcke (Überschrift, Code, Tabelle, Checkliste) …'
+				}),
+				Image.configure({
+					allowBase64: false
+				}),
+				TableKit.configure({
+					table: { resizable: false }
+				}),
+				TaskList,
+				TaskItem.configure({ nested: true })
+			],
+			content: value || '',
+			contentType: 'markdown',
+			editorProps: {
+				attributes: {
+					class: 'notion-prose prose',
+					spellcheck: 'true',
+					'aria-label': 'Artikelinhalt'
+				},
+				handleKeyDown: (_view, event) => {
+					if (!slashOpen) return false;
+					const items = filteredSlashItems;
+					if (event.key === 'ArrowDown') {
+						event.preventDefault();
+						if (items.length > 0) slashIndex = (slashIndex + 1) % items.length;
+						return true;
+					}
+					if (event.key === 'ArrowUp') {
+						event.preventDefault();
+						if (items.length > 0) slashIndex = (slashIndex - 1 + items.length) % items.length;
+						return true;
+					}
+					if (event.key === 'Enter' || event.key === 'Tab') {
+						if (items.length > 0) {
+							event.preventDefault();
+							event.stopPropagation();
+							executeSlashItem(items[slashIndex] ?? items[0]);
+							return true;
+						}
+						slashOpen = false;
+						return false;
+					}
+					if (event.key === 'Escape') {
+						event.preventDefault();
+						slashOpen = false;
+						slashRange = null;
+						return true;
+					}
+					return false;
+				},
+				handleDrop: (_view, event) => {
+					const file = event.dataTransfer?.files?.[0];
+					if (file && file.type.startsWith('image/')) {
+						event.preventDefault();
+						void handleImageUpload(file);
+						return true;
+					}
+					return false;
+				},
+				handlePaste: (_view, event) => {
+					const items = event.clipboardData?.items;
+					if (!items) return false;
+					for (const item of items) {
+						if (item.type.startsWith('image/')) {
+							const file = item.getAsFile();
+							if (file) {
+								event.preventDefault();
+								void handleImageUpload(file);
+								return true;
+							}
+						}
+					}
+					return false;
+				}
+			},
+			onUpdate: ({ editor: current }) => {
+				const md = cleanEditorMarkdown(current.getMarkdown());
+				lastEmittedMd = md;
+				onchange(md);
+				syncActiveState(current);
+				updateSlashMenu(current);
+				updateBubbleMenu(current);
+			},
+			onSelectionUpdate: ({ editor: current }) => {
+				syncActiveState(current);
+				updateSlashMenu(current);
+				updateBubbleMenu(current);
+			},
+			onBlur: () => {
+				setTimeout(() => {
+					if (!linkEditOpen) bubbleOpen = false;
+				}, 160);
+			}
+		});
+
+		editor = ed;
+		syncActiveState(ed);
+	});
+
+	$effect(() => {
+		const ed = editor;
+		const nextKey = docKey;
+		const nextVal = value || '';
+		if (!ed) return;
+
+		if (nextKey !== loadedDocKey || nextVal !== lastEmittedMd) {
+			loadedDocKey = nextKey;
+			lastEmittedMd = nextVal;
+			ed.commands.setContent(nextVal, { contentType: 'markdown', emitUpdate: false });
+			syncActiveState(ed);
+			slashOpen = false;
+			bubbleOpen = false;
+		}
+	});
+
+	onDestroy(() => {
+		editor?.destroy();
+		editor = null;
+	});
+</script>
+
+<div class="notion-shell" bind:this={rootEl}>
+	<div class="ribbon" role="toolbar" aria-label="Formatierung">
+		<div class="ribbon-group">
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.h2}
+				onclick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+				title="Überschrift 2"
+			>
+				H2
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.h3}
+				onclick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
+				title="Überschrift 3"
+			>
+				H3
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.h4}
+				onclick={() => editor?.chain().focus().toggleHeading({ level: 4 }).run()}
+				title="Überschrift 4"
+			>
+				H4
+			</button>
+		</div>
+
+		<span class="rb-sep" aria-hidden="true"></span>
+
+		<div class="ribbon-group">
+			<button
+				type="button"
+				class="rb-btn rb-btn--strong"
+				class:rb-btn--active={activeState.bold}
+				onclick={() => editor?.chain().focus().toggleBold().run()}
+				title="Fett (Strg+B)"
+			>
+				B
+			</button>
+			<button
+				type="button"
+				class="rb-btn rb-btn--italic"
+				class:rb-btn--active={activeState.italic}
+				onclick={() => editor?.chain().focus().toggleItalic().run()}
+				title="Kursiv (Strg+I)"
+			>
+				I
+			</button>
+			<button
+				type="button"
+				class="rb-btn rb-btn--strike"
+				class:rb-btn--active={activeState.strike}
+				onclick={() => editor?.chain().focus().toggleStrike().run()}
+				title="Durchgestrichen"
+			>
+				S
+			</button>
+			<button
+				type="button"
+				class="rb-btn mono"
+				class:rb-btn--active={activeState.code}
+				onclick={() => editor?.chain().focus().toggleCode().run()}
+				title="Inline-Code"
+			>
+				&lt;/&gt;
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.link}
+				onclick={openLinkEditor}
+				title="Link"
+			>
+				Link
+			</button>
+		</div>
+
+		<span class="rb-sep" aria-hidden="true"></span>
+
+		<div class="ribbon-group">
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.bulletList}
+				onclick={() => editor?.chain().focus().toggleBulletList().run()}
+				title="Aufzählung"
+			>
+				Liste
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.orderedList}
+				onclick={() => editor?.chain().focus().toggleOrderedList().run()}
+				title="Nummerierte Liste"
+			>
+				1. Liste
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.taskList}
+				onclick={() => editor?.chain().focus().toggleTaskList().run()}
+				title="Checkliste"
+			>
+				Checkliste
+			</button>
+		</div>
+
+		<span class="rb-sep" aria-hidden="true"></span>
+
+		<div class="ribbon-group">
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.blockquote}
+				onclick={() => editor?.chain().focus().toggleBlockquote().run()}
+				title="Zitat"
+			>
+				Zitat
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.codeBlock}
+				onclick={() => editor?.chain().focus().toggleCodeBlock({ language: 'bash' }).run()}
+				title="Codeblock"
+			>
+				Code
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				class:rb-btn--active={activeState.table}
+				onclick={() =>
+					editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+				title="Tabelle einfügen"
+			>
+				Tabelle
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				onclick={() => editor?.chain().focus().setHorizontalRule().run()}
+				title="Trennlinie"
+			>
+				Linie
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				onclick={() => fileInputEl?.click()}
+				disabled={uploading}
+				title="Bild hochladen"
+			>
+				{uploading ? 'Lädt …' : 'Bild'}
+			</button>
+		</div>
+
+		<div class="ribbon-right">
+			<span class="slash-hint mono">/ Blöcke</span>
+			<button
+				type="button"
+				class="rb-btn"
+				onclick={() => editor?.chain().focus().undo().run()}
+				disabled={!activeState.canUndo}
+				title="Rückgängig (Strg+Z)"
+				aria-label="Rückgängig"
+			>
+				<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+					<path d="M5.5 4.5 2.5 7.5l3 3M3 7.5h7a3.5 3.5 0 1 1 0 7H7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+			<button
+				type="button"
+				class="rb-btn"
+				onclick={() => editor?.chain().focus().redo().run()}
+				disabled={!activeState.canRedo}
+				title="Wiederherstellen (Strg+Y)"
+				aria-label="Wiederherstellen"
+			>
+				<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+					<path d="M10.5 4.5 13.5 7.5l-3 3M13 7.5H6a3.5 3.5 0 1 0 0 7h2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		</div>
+	</div>
+
+	{#if activeState.codeBlock}
+		<div class="context-bar" role="region" aria-label="Codeblock-Einstellungen">
+			<label class="context-field">
+				<span>Sprache / Dateiname</span>
+				<input
+					type="text"
+					class="mono context-input"
+					value={activeState.codeLang}
+					oninput={(e) => updateCodeBlockLanguage(e.currentTarget.value)}
+					placeholder="z. B. bash oder haproxy:/etc/haproxy/haproxy.cfg"
+				/>
+			</label>
+			<div class="context-presets">
+				{#each CODE_LANG_PRESETS as lang}
+					<button
+						type="button"
+						class="ctx-chip mono"
+						class:ctx-chip--active={activeState.codeLang === lang}
+						onclick={() => updateCodeBlockLanguage(lang)}
+					>
+						{lang}
+					</button>
+				{/each}
+			</div>
+		</div>
+	{:else if activeState.table}
+		<div class="context-bar" role="region" aria-label="Tabellen-Werkzeuge">
+			<span class="context-label">Tabelle</span>
+			<button
+				type="button"
+				class="ctx-chip"
+				onclick={() => editor?.chain().focus().addRowAfter().run()}
+			>
+				+ Zeile
+			</button>
+			<button
+				type="button"
+				class="ctx-chip"
+				onclick={() => editor?.chain().focus().addColumnAfter().run()}
+			>
+				+ Spalte
+			</button>
+			<button
+				type="button"
+				class="ctx-chip"
+				onclick={() => editor?.chain().focus().deleteRow().run()}
+			>
+				Zeile entfernen
+			</button>
+			<button
+				type="button"
+				class="ctx-chip"
+				onclick={() => editor?.chain().focus().deleteColumn().run()}
+			>
+				Spalte entfernen
+			</button>
+			<button
+				type="button"
+				class="ctx-chip ctx-chip--danger"
+				onclick={() => editor?.chain().focus().deleteTable().run()}
+			>
+				Tabelle löschen
+			</button>
+		</div>
+	{/if}
+
+	<input
+		bind:this={fileInputEl}
+		type="file"
+		accept="image/png,image/jpeg,image/webp,image/gif"
+		hidden
+		onchange={(e) => {
+			const file = e.currentTarget.files?.[0];
+			if (file) void handleImageUpload(file);
+			e.currentTarget.value = '';
+		}}
+	/>
+
+	<div class="editor-mount" bind:this={mountEl}></div>
+
+	{#if bubbleOpen || linkEditOpen}
+		<div
+			class="bubble-bar"
+			style="top: {bubblePos.top}px; left: {bubblePos.left}px;"
+			role="toolbar"
+			aria-label="Textauswahl formatieren"
+		>
+			{#if linkEditOpen}
+				<form
+					class="link-form"
+					onsubmit={(e) => {
+						e.preventDefault();
+						applyLink();
+					}}
+				>
+					<input
+						type="url"
+						class="link-input mono"
+						bind:value={linkDraft}
+						placeholder="https://nyxta.dev/…"
+						aria-label="Link-Adresse"
+					/>
+					<button type="submit" class="bb-btn bb-btn--primary">OK</button>
+					{#if activeState.link}
+						<button type="button" class="bb-btn" onclick={removeLink}>Lösen</button>
+					{/if}
+					<button type="button" class="bb-btn" onclick={() => (linkEditOpen = false)}>×</button>
+				</form>
+			{:else}
+				<button
+					type="button"
+					class="bb-btn rb-btn--strong"
+					class:bb-btn--active={activeState.bold}
+					onmousedown={(e) => {
+						e.preventDefault();
+						editor?.chain().focus().toggleBold().run();
+					}}
+					title="Fett"
+				>
+					B
+				</button>
+				<button
+					type="button"
+					class="bb-btn rb-btn--italic"
+					class:bb-btn--active={activeState.italic}
+					onmousedown={(e) => {
+						e.preventDefault();
+						editor?.chain().focus().toggleItalic().run();
+					}}
+					title="Kursiv"
+				>
+					I
+				</button>
+				<button
+					type="button"
+					class="bb-btn rb-btn--strike"
+					class:bb-btn--active={activeState.strike}
+					onmousedown={(e) => {
+						e.preventDefault();
+						editor?.chain().focus().toggleStrike().run();
+					}}
+					title="Durchgestrichen"
+				>
+					S
+				</button>
+				<button
+					type="button"
+					class="bb-btn mono"
+					class:bb-btn--active={activeState.code}
+					onmousedown={(e) => {
+						e.preventDefault();
+						editor?.chain().focus().toggleCode().run();
+					}}
+					title="Inline-Code"
+				>
+					&lt;/&gt;
+				</button>
+				<span class="bb-sep" aria-hidden="true"></span>
+				<button
+					type="button"
+					class="bb-btn"
+					class:bb-btn--active={activeState.link}
+					onmousedown={(e) => {
+						e.preventDefault();
+						openLinkEditor();
+					}}
+					title="Link setzen"
+				>
+					Link
+				</button>
+				<button
+					type="button"
+					class="bb-btn"
+					class:bb-btn--active={activeState.h2}
+					onmousedown={(e) => {
+						e.preventDefault();
+						editor?.chain().focus().toggleHeading({ level: 2 }).run();
+					}}
+					title="Überschrift 2"
+				>
+					H2
+				</button>
+				<button
+					type="button"
+					class="bb-btn"
+					class:bb-btn--active={activeState.h3}
+					onmousedown={(e) => {
+						e.preventDefault();
+						editor?.chain().focus().toggleHeading({ level: 3 }).run();
+					}}
+					title="Überschrift 3"
+				>
+					H3
+				</button>
+			{/if}
+		</div>
+	{/if}
+
+	{#if slashOpen}
+		<div
+			class="slash-menu"
+			style="top: {slashPos.top}px; left: {slashPos.left}px;"
+			role="listbox"
+			aria-label="Block einfügen"
+		>
+			<div class="slash-head">
+				<span>Block einfügen</span>
+				{#if slashQuery}
+					<span class="mono slash-q">/{slashQuery}</span>
+				{/if}
+			</div>
+			{#if filteredSlashItems.length === 0}
+				<div class="slash-empty">Kein passender Block gefunden</div>
+			{:else}
+				<ul class="slash-list">
+					{#each filteredSlashItems as item, idx (item.id)}
+						<li>
+							<button
+								type="button"
+								role="option"
+								aria-selected={idx === slashIndex}
+								class="slash-item"
+								class:slash-item--active={idx === slashIndex}
+								onmouseenter={() => (slashIndex = idx)}
+								onmousedown={(e) => {
+									e.preventDefault();
+									executeSlashItem(item);
+								}}
+							>
+								<span class="slash-badge mono">{item.badge}</span>
+								<span class="slash-copy">
+									<span class="slash-label">{item.label}</span>
+									<span class="slash-desc">{item.description}</span>
+								</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
+</div>
+
+<style>
+	.notion-shell {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-height: 520px;
+	}
+
+	.ribbon {
+		position: sticky;
+		top: 0;
+		z-index: 12;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 2px;
+		padding: 7px 0;
+		margin-bottom: var(--space-4);
+		background-color: var(--bg-page);
+		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.ribbon-group {
+		display: inline-flex;
+		align-items: center;
+		gap: 1px;
+	}
+
+	.ribbon-right {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+	}
+
+	.slash-hint {
+		font-size: 10.5px;
+		color: var(--ink-muted);
+		padding: 2px 6px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		margin-right: 2px;
+		white-space: nowrap;
+	}
+
+	.rb-sep {
+		width: 1px;
+		height: 16px;
+		margin: 0 3px;
+		background-color: var(--line-hairline);
+	}
+
+	.rb-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		height: 27px;
+		padding: 0 6px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		font-size: 11.5px;
+		font-weight: 500;
+		white-space: nowrap;
+		color: var(--ink-secondary);
+		cursor: pointer;
+		transition:
+			background-color 120ms var(--ease),
+			color 120ms var(--ease),
+			border-color 120ms var(--ease);
+	}
+
+	.rb-btn:hover:not(:disabled) {
+		background-color: var(--bg-subtle);
+		color: var(--ink-primary);
+	}
+
+	.rb-btn:disabled {
+		opacity: 0.35;
+		cursor: not-allowed;
+	}
+
+	.rb-btn--active {
+		background-color: var(--accent-soft);
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.rb-btn--strong {
+		font-weight: 700;
+	}
+
+	.rb-btn--italic {
+		font-style: italic;
+		font-family: var(--font-serif);
+	}
+
+	.rb-btn--strike {
+		text-decoration: line-through;
+	}
+
+	.context-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 8px 12px;
+		margin-bottom: var(--space-4);
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
+	}
+
+	.context-label {
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--ink-primary);
+		margin-right: 4px;
+	}
+
+	.context-field {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.context-input {
+		width: 260px;
+		max-width: 100%;
+		height: 28px;
+		padding: 0 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		font-size: 12px;
+		color: var(--ink-primary);
+	}
+
+	.context-presets {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+
+	.ctx-chip {
+		height: 26px;
+		padding: 0 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		font-size: 11px;
+		color: var(--ink-secondary);
+		cursor: pointer;
+	}
+
+	.ctx-chip:hover {
+		border-color: var(--ink-muted);
+		color: var(--ink-primary);
+	}
+
+	.ctx-chip--active {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.ctx-chip--danger {
+		color: var(--status-danger);
+		border-color: var(--line-hairline);
+	}
+
+	.ctx-chip--danger:hover {
+		border-color: var(--status-danger);
+	}
+
+	.editor-mount {
+		flex: 1;
+		min-height: 460px;
+	}
+
+	.editor-mount :global(.notion-prose) {
+		min-height: 460px;
+		padding: 4px 0 120px;
+		outline: none;
+	}
+
+	.editor-mount :global(.notion-prose p.is-editor-empty:first-child::before) {
+		content: attr(data-placeholder);
+		float: left;
+		color: var(--ink-muted);
+		pointer-events: none;
+		height: 0;
+	}
+
+	.editor-mount :global(.notion-prose pre) {
+		padding: 14px 16px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		overflow-x: auto;
+	}
+
+	.editor-mount :global(.notion-prose pre code) {
+		display: block;
+		padding: 0;
+		border: 0;
+		background: none;
+		font-family: var(--font-mono);
+		font-size: 13px;
+		line-height: 1.6;
+	}
+
+	.editor-mount :global(.notion-prose img) {
+		display: block;
+		max-width: 100%;
+		height: auto;
+		margin: var(--space-4) 0;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--line-hairline);
+	}
+
+	.editor-mount :global(.notion-prose ul[data-type='taskList']) {
+		list-style: none;
+		padding-left: 0;
+	}
+
+	.editor-mount :global(.notion-prose ul[data-type='taskList'] li) {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+	}
+
+	.editor-mount :global(.notion-prose ul[data-type='taskList'] li > label) {
+		flex: none;
+		margin-top: 5px;
+		user-select: none;
+	}
+
+	.editor-mount :global(.notion-prose ul[data-type='taskList'] li > label input[type='checkbox']) {
+		width: 15px;
+		height: 15px;
+		accent-color: var(--accent);
+		cursor: pointer;
+	}
+
+	.editor-mount :global(.notion-prose ul[data-type='taskList'] li > div) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.editor-mount :global(.notion-prose ul[data-type='taskList'] li[data-checked='true'] > div) {
+		color: var(--ink-muted);
+		text-decoration: line-through;
+	}
+
+	.editor-mount :global(.notion-prose table) {
+		width: 100%;
+		border-collapse: collapse;
+		margin: var(--space-5) 0;
+	}
+
+	.editor-mount :global(.notion-prose th),
+	.editor-mount :global(.notion-prose td) {
+		border: 1px solid var(--line-hairline);
+		padding: 8px 10px;
+		min-width: 80px;
+	}
+
+	.editor-mount :global(.notion-prose th) {
+		background-color: var(--bg-subtle);
+		font-weight: 600;
+	}
+
+	.editor-mount :global(.notion-prose .selectedCell) {
+		background-color: var(--accent-soft);
+	}
+
+	/* Floating selection bubble toolbar */
+	.bubble-bar {
+		position: absolute;
+		z-index: 30;
+		transform: translateX(-50%);
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		padding: 4px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-strong);
+		background-color: var(--bg-page);
+		box-shadow: 0 6px 20px rgba(16, 18, 22, 0.12);
+	}
+
+	.bb-btn {
+		height: 28px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.bb-btn:hover {
+		background-color: var(--bg-subtle);
+	}
+
+	.bb-btn--active {
+		background-color: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.bb-btn--primary {
+		background-color: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.bb-sep {
+		width: 1px;
+		height: 16px;
+		margin: 0 2px;
+		background-color: var(--line-hairline);
+	}
+
+	.link-form {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.link-input {
+		width: 220px;
+		height: 28px;
+		padding: 0 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-subtle);
+		font-size: 12px;
+	}
+
+	/* Slash command popover */
+	.slash-menu {
+		position: absolute;
+		z-index: 35;
+		width: 280px;
+		max-height: 330px;
+		overflow-y: auto;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line-strong);
+		background-color: var(--bg-page);
+		box-shadow: 0 10px 28px rgba(16, 18, 22, 0.12);
+	}
+
+	.slash-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 7px 10px;
+		border-bottom: 1px solid var(--line-hairline);
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-muted);
+	}
+
+	.slash-q {
+		color: var(--accent);
+	}
+
+	.slash-list {
+		list-style: none;
+		padding: 4px;
+		margin: 0;
+	}
+
+	.slash-item {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 7px 8px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.slash-item--active,
+	.slash-item:hover {
+		background-color: var(--bg-subtle);
+	}
+
+	.slash-badge {
+		flex: none;
+		width: 30px;
+		height: 26px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-primary);
+	}
+
+	.slash-item--active .slash-badge {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.slash-copy {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.slash-label {
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		line-height: 1.25;
+	}
+
+	.slash-desc {
+		font-size: 11px;
+		color: var(--ink-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.slash-empty {
+		padding: 12px 10px;
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.rb-btn:focus-visible,
+	.ctx-chip:focus-visible,
+	.bb-btn:focus-visible,
+	.slash-item:focus-visible,
+	.context-input:focus-visible,
+	.link-input:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+</style>
