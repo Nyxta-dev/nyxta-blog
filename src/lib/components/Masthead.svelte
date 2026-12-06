@@ -33,8 +33,6 @@
 	<div class="wrap masthead-inner">
 		<a href="/" class="brand" aria-label="nyxta.dev Startseite">
 			<NyxtaLogo size="sm" decorative />
-			<span class="brand-sep" aria-hidden="true"></span>
-			<span class="brand-sub">Technik-Journal</span>
 		</a>
 
 		<nav class="nav-desktop" aria-label="Hauptnavigation">
@@ -118,17 +116,6 @@
 		align-items: center;
 		gap: var(--space-3);
 		min-width: 0;
-	}
-
-	.brand-sep {
-		width: 1px;
-		height: 14px;
-		background-color: var(--line-hairline);
-	}
-
-	.brand-sub {
-		font-size: 12px;
-		color: var(--ink-muted);
 	}
 
 	.nav-desktop {
@@ -252,8 +239,6 @@
 		.masthead-inner {
 			height: 56px;
 		}
-		.brand-sep,
-		.brand-sub,
 		.nav-desktop {
 			display: none;
 		}

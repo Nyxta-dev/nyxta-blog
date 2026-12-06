@@ -55,7 +55,7 @@
 
 			<h2>Charakter dieses Angebots</h2>
 			<p>
-				nyxta.dev ist ein privates, nicht-kommerzielles Technik-Journal ohne Werbung, Affiliate-Links
+				nyxta.dev ist ein privates, nicht-kommerzielles Angebot ohne Werbung, Affiliate-Links
 				oder bezahlte Beiträge.
 			</p>
 

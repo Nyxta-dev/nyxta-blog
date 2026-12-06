@@ -61,7 +61,7 @@ export function formatLlmsIndex(posts: Post[], siteUrl = getPublicSiteUrl()): st
 	const lines = [
 		'# nyxta.dev',
 		'',
-		'> Technisches Journal von Cedric und Tom über selbst gehostete Infrastruktur, Netzwerke, CrowdSec-WAFs, WireGuard und eigene Werkzeuge. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
+		'> Blog von Cedric und Tom über selbst gehostete Infrastruktur, Netzwerke, CrowdSec-WAFs, WireGuard und eigene Werkzeuge. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
 		'',
 		'## Endpunkte für Agenten',
 		'',

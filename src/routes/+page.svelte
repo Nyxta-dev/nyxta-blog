@@ -17,7 +17,7 @@
 </script>
 
 <svelte:head>
-	<title>nyxta.dev — Technik-Journal</title>
+	<title>nyxta.dev</title>
 	<meta
 		name="description"
 		content="Technische Notizen und Bauprotokolle von Cedric und Tom rund um selbst gehostete Infrastruktur, Netzwerke, Sicherheit und eigene Werkzeuge."
@@ -136,9 +136,9 @@
 			{/if}
 		</div>
 
-		<aside class="colophon-col" aria-label="Über das Journal und Themenfilter">
+		<aside class="colophon-col" aria-label="Über nyxta.dev und Themenfilter">
 			<div class="aside-block">
-				<h3>Über das Journal</h3>
+				<h3>Über nyxta.dev</h3>
 				<p class="aside-prose">
 					Cedric und Tom dokumentieren auf nyxta.dev echte Bauprojekte rund um selbst gehostete
 					Infrastruktur, Netzwerke, Sicherheit und kleine Web-Werkzeuge.

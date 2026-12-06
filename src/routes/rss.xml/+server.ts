@@ -32,7 +32,7 @@ export const GET: RequestHandler = async () => {
 	const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>nyxta.dev — Technik-Journal</title>
+    <title>nyxta.dev</title>
     <link>${escapeXml(siteUrl)}</link>
     <description>Notizen zu selbst gehosteter Infrastruktur, Netzwerken, Sicherheit und eigenen Werkzeugen.</description>
     <language>de</language>
