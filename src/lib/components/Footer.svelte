@@ -16,6 +16,8 @@
 			<a href="/llms.txt">llms.txt</a>
 			<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
 			<a href={portalUrl} target="_blank" rel="noopener noreferrer">Nyxta Portal</a>
+			<a href="/impressum">Impressum</a>
+			<a href="/datenschutz">Datenschutz</a>
 			<a href="/cms">Redaktion</a>
 		</div>
 	</div>

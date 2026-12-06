@@ -8,7 +8,7 @@
 
 <div class="wrap about-shell">
 	<div class="about-col">
-		<span class="mono about-kicker">Impressum &amp; Kolophon</span>
+		<span class="mono about-kicker">Über &amp; Kolophon</span>
 		<h1>Über nyxta.dev</h1>
 		<div class="prose">
 			<p>
@@ -25,6 +25,11 @@
 				PostgreSQL, Markdown-Editor, Bild-Upload und Anmeldung über unser bestehendes Keycloak-Realm.
 				Der komplette Quellcode liegt offen auf
 				<a href={data.site.repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>.
+			</p>
+			<h2>Rechtliches</h2>
+			<p>
+				Angaben gemäß § 5 DDG stehen im <a href="/impressum">Impressum</a>, Hinweise zum
+				Verzicht auf Tracking und Cookies in der <a href="/datenschutz">Datenschutzerklärung</a>.
 			</p>
 		</div>
 	</div>

@@ -7,6 +7,7 @@ Minimal Swiss-editorial blog and Markdown CMS for `nyxta.dev` (SvelteKit 5 + Typ
 - **Design system:** `DESIGN.md` and `src/app.css` (Archivo, Source Serif 4, IBM Plex Mono via `@fontsource`, Swiss ultramarine `#0040C1`).
 - **Storage (`src/lib/server/db.ts`):** Uses PostgreSQL when `DATABASE_URL` is set; falls back to `./data/store.json` when unset. Schema and initial seed post (`src/lib/server/seed.ts`) initialize automatically on boot.
 - **Auth (`src/lib/server/auth.ts`):** Generic OIDC + PKCE S256 (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_GROUPS`) with optional local login when `OIDC_ONLY !== 'true'`.
+- **Legal pages (`src/lib/server/legal.ts`):** `/impressum` and `/datenschutz` read operator details from `IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, and optional `IMPRINT_PHONE` so personal details stay out of the public repo.
 - **AI-Agent / Markdown Endpoints:**
   - `GET /llms.txt` — Markdown index of all published posts
   - `GET /llms-full.txt` — Full Markdown export of all published posts
