@@ -10,6 +10,7 @@
 		KNOWN_LICENSES,
 		SECTION_CONFIGS,
 		contentUrlForItem,
+		hasUpdateDraft,
 		isReviewOverdue,
 		normalizeMitreIds,
 		normalizeSlugList,
@@ -51,6 +52,7 @@
 		saving,
 		confirmDelete,
 		confirmUnpublish,
+		confirmDiscardDraft = false,
 		onClose,
 		onOpenTopicsManager,
 		onSlugChange,
@@ -79,6 +81,9 @@
 		onRequestUnpublish,
 		onCancelUnpublish,
 		onConfirmUnpublish,
+		onRequestDiscardDraft,
+		onCancelDiscardDraft,
+		onConfirmDiscardDraft,
 		onRequestDelete,
 		onCancelDelete,
 		onConfirmDelete
@@ -112,6 +117,7 @@
 		saving: boolean;
 		confirmDelete: boolean;
 		confirmUnpublish: boolean;
+		confirmDiscardDraft?: boolean;
 		onClose: () => void;
 		onOpenTopicsManager: () => void;
 		onSlugChange: (val: string) => void;
@@ -140,6 +146,9 @@
 		onRequestUnpublish: () => void;
 		onCancelUnpublish: () => void;
 		onConfirmUnpublish: () => void;
+		onRequestDiscardDraft?: () => void;
+		onCancelDiscardDraft?: () => void;
+		onConfirmDiscardDraft?: () => void;
 		onRequestDelete: () => void;
 		onCancelDelete: () => void;
 		onConfirmDelete: () => void;
@@ -154,8 +163,10 @@
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const overdue = $derived(isReviewOverdue(reviewedAt, reviewInterval));
+	const postHasUpdateDraft = $derived(hasUpdateDraft(post));
 	const sectionPrefix = $derived(`${SECTION_CONFIGS[contentType].path}/`);
 	const previewHref = $derived(contentUrlForItem({ type: contentType, slug: post.slug }));
+	const updateDraftPreviewHref = $derived(`${contentUrlForItem(post)}?preview=draft`);
 	const topicOptions = $derived.by(() => {
 		const names = configuredTopics.map((t) => t.name);
 		if (topic && !names.some((n) => n.toLowerCase() === topic.toLowerCase())) {
@@ -252,7 +263,7 @@
 					<dt>Status</dt>
 					<dd class="tabular">
 						{post.status === 'published'
-							? `Live${post.issue_number ? ` · ${formatIssueNumber(post.issue_number)}` : ''}`
+							? `${postHasUpdateDraft ? 'Live · Entwurf' : 'Live'}${post.issue_number ? ` · ${formatIssueNumber(post.issue_number)}` : ''}`
 							: statusLabel(post.status)}
 					</dd>
 				</div>
@@ -265,8 +276,14 @@
 					<dd class="tabular">{formatGermanDate(post.published_at || post.created_at)}</dd>
 				</div>
 				<div class="ins-meta-item">
-					<dt>Aktualisiert</dt>
-					<dd class="tabular">{formatGermanDate(post.updated_at)}</dd>
+					<dt>{postHasUpdateDraft ? 'Entwurf bearbeitet' : 'Aktualisiert'}</dt>
+					<dd class="tabular">
+						{formatGermanDate(
+							postHasUpdateDraft && post.draft_revision
+								? post.draft_revision.updated_at
+								: post.updated_at
+						)}
+					</dd>
 				</div>
 			</dl>
 		</section>
@@ -985,25 +1002,73 @@
 					</svg>
 					Vorschau im Browser ansehen
 				</a>
-			{:else if confirmUnpublish}
-				<div class="ins-confirm-box" role="alert">
-					<p>Beitrag von der Startseite nehmen und wieder als Entwurf führen?</p>
-					<div class="ins-confirm-btns">
+			{:else}
+				{#if postHasUpdateDraft}
+					<a
+						href={updateDraftPreviewHref}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="ins-btn ins-btn--full"
+					>
+						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M6.5 4h-3a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1H11a1 1 0 0 0 1-1v-3"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+						Änderungsentwurf im Browser ansehen
+					</a>
+
+					{#if confirmDiscardDraft && onConfirmDiscardDraft && onCancelDiscardDraft}
+						<div class="ins-confirm-box" role="alert">
+							<p>Alle unveröffentlichten Änderungen verwerfen und zur Live-Version zurückkehren?</p>
+							<div class="ins-confirm-btns">
+								<button
+									type="button"
+									class="ins-btn ins-btn--danger-solid"
+									onclick={onConfirmDiscardDraft}
+									disabled={saving}
+								>
+									Entwurf verwerfen
+								</button>
+								<button type="button" class="ins-btn" onclick={onCancelDiscardDraft}>Abbrechen</button>
+							</div>
+						</div>
+					{:else if onRequestDiscardDraft}
 						<button
 							type="button"
-							class="ins-btn ins-btn--strong"
-							onclick={onConfirmUnpublish}
+							class="ins-btn ins-btn--full"
+							onclick={onRequestDiscardDraft}
 							disabled={saving}
 						>
-							Auf Entwurf setzen
+							Änderungsentwurf verwerfen
 						</button>
-						<button type="button" class="ins-btn" onclick={onCancelUnpublish}>Abbrechen</button>
+					{/if}
+				{/if}
+
+				{#if confirmUnpublish}
+					<div class="ins-confirm-box" role="alert">
+						<p>Beitrag von der Startseite nehmen und wieder als Entwurf führen?</p>
+						<div class="ins-confirm-btns">
+							<button
+								type="button"
+								class="ins-btn ins-btn--strong"
+								onclick={onConfirmUnpublish}
+								disabled={saving}
+							>
+								Auf Entwurf setzen
+							</button>
+							<button type="button" class="ins-btn" onclick={onCancelUnpublish}>Abbrechen</button>
+						</div>
 					</div>
-				</div>
-			{:else}
-				<button type="button" class="ins-btn ins-btn--full" onclick={onRequestUnpublish}>
-					Auf Entwurf zurückziehen
-				</button>
+				{:else}
+					<button type="button" class="ins-btn ins-btn--full" onclick={onRequestUnpublish}>
+						Auf Entwurf zurückziehen
+					</button>
+				{/if}
 			{/if}
 		</section>
 

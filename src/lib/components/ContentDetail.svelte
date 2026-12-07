@@ -25,6 +25,7 @@
 		readingMinutes: number;
 		bodyHtml: string;
 		headings: ArticleHeading[];
+		isUpdateDraftPreview?: boolean;
 	}
 
 	interface GuideStepSummary {
@@ -256,6 +257,8 @@
 				</a>
 				{#if post.status !== 'published'}
 					<span class="status-dot status-dot--draft">{statusLabel(post.status)} (Vorschau)</span>
+				{:else if post.isUpdateDraftPreview}
+					<span class="status-dot status-dot--draft">Änderungsentwurf (Vorschau)</span>
 				{/if}
 			</div>
 

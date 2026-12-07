@@ -4,15 +4,18 @@ import {
 	createPost as dbCreatePost,
 	deletePost as dbDeletePost,
 	deleteRepoAsset as dbDeleteRepoAsset,
+	discardPostDraftRevision as dbDiscardPostDraftRevision,
 	listAllPosts as dbListAllPosts,
 	listConfiguredTopics as dbListConfiguredTopics,
 	listFolders as dbListFolders,
 	replaceTopicsFromGit as dbReplaceTopicsFromGit,
+	savePostDraftRevision as dbSavePostDraftRevision,
 	saveRepoAsset as dbSaveRepoAsset,
 	updatePost as dbUpdatePost,
 	type Folder,
 	type FolderInput,
 	type Post,
+	type PostDraftRevision,
 	type PostInput,
 	type TopicRecord
 } from './db';
@@ -21,7 +24,10 @@ import { tagsEqual } from '#lib/tags';
 import { slugify } from '#lib/slug';
 import {
 	DEFAULT_TOPICS,
+	applyDraftRevisionToPost,
+	draftRevisionMatchesLive,
 	formatValidationIssue,
+	hasUpdateDraft,
 	validateContentRecord
 } from '#lib/contentModel';
 import { formatPostAsMarkdown, getPublicSiteUrl } from './agentMarkdown';
@@ -95,6 +101,12 @@ export interface GitPullStore {
 	createFolder: (input: FolderInput) => Promise<Folder>;
 	createPost: (input: PostInput) => Promise<Post>;
 	updatePost: (id: number, input: Partial<PostInput>) => Promise<Post | null>;
+	savePostDraftRevision?: (
+		id: number,
+		input: Partial<PostInput>,
+		updatedBy?: string | null
+	) => Promise<Post | null>;
+	discardPostDraftRevision?: (id: number) => Promise<Post | null>;
 	deletePost: (id: number) => Promise<boolean>;
 	saveRepoAsset?: (assetPath: string, mimeType: string, data: Buffer) => Promise<void>;
 	deleteRepoAsset?: (assetPath: string) => Promise<boolean>;
@@ -109,6 +121,8 @@ const DEFAULT_PULL_STORE: GitPullStore = {
 	createFolder: dbCreateFolder,
 	createPost: dbCreatePost,
 	updatePost: dbUpdatePost,
+	savePostDraftRevision: dbSavePostDraftRevision,
+	discardPostDraftRevision: dbDiscardPostDraftRevision,
 	deletePost: dbDeletePost,
 	saveRepoAsset: dbSaveRepoAsset,
 	deleteRepoAsset: dbDeleteRepoAsset,
@@ -167,6 +181,13 @@ export function buildGitPostPath(post: Post, folders: Folder[]): string {
 	return [root, ...folderSegments, `${safeSlug}.md`].join('/');
 }
 
+export function buildGitDraftRevisionPath(post: Post, folders: Folder[]): string | null {
+	if (!hasUpdateDraft(post)) return null;
+	const folderSegments = buildFolderPathSegments(post.draft_revision.folder_id, folders);
+	const safeSlug = post.slug.replace(/[^a-z0-9-]/g, '') || `post-${post.id}`;
+	return ['drafts', ...folderSegments, `${safeSlug}.md`].join('/');
+}
+
 export function formatPostForGit(
 	post: Post,
 	folders: Folder[],
@@ -177,6 +198,19 @@ export function formatPostForGit(
 		folderPath,
 		includeStatus: true
 	});
+}
+
+export function formatDraftRevisionForGit(
+	post: Post,
+	folders: Folder[],
+	siteUrl = getPublicSiteUrl()
+): string | null {
+	if (!hasUpdateDraft(post)) return null;
+	const draftPost: Post = {
+		...applyDraftRevisionToPost(post),
+		status: 'draft'
+	};
+	return formatPostForGit(draftPost, folders, siteUrl);
 }
 
 function encodeContentsPath(filePath: string): string {
@@ -396,19 +430,84 @@ export async function syncPostToGit(
 	folders: Folder[],
 	options: {
 		previousPath?: string | null;
+		previousDraftPath?: string | null;
+		draftRevisionOnly?: boolean;
 		actor?: string;
 		fetchImpl?: typeof fetch;
 		config?: GitSyncConfig | null;
 	} = {}
 ): Promise<GitSyncResult> {
 	const nextPath = buildGitPostPath(post, folders);
+	const nextDraftPath = buildGitDraftRevisionPath(post, folders);
 	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
 	if (!cfg) {
-		return { synced: false, skipped: true, path: nextPath };
+		return {
+			synced: false,
+			skipped: true,
+			path: options.draftRevisionOnly ? nextDraftPath || options.previousDraftPath || nextPath : nextPath
+		};
 	}
 
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const actor = (options.actor || post.author_handle || 'cms').replace(/[\r\n]/g, ' ').trim();
+
+	if (options.draftRevisionOnly) {
+		try {
+			if (nextDraftPath) {
+				const draftContent = formatDraftRevisionForGit(post, folders)!;
+				const putRes = await putRemoteFile(
+					cfg,
+					nextDraftPath,
+					draftContent,
+					`cms: ${nextDraftPath} (${actor})`,
+					fetchImpl
+				);
+				if (options.previousDraftPath && options.previousDraftPath !== nextDraftPath) {
+					await deleteRemoteFile(
+						cfg,
+						options.previousDraftPath,
+						`cms: move ${options.previousDraftPath} -> ${nextDraftPath} (${actor})`,
+						fetchImpl
+					);
+				}
+				recordSuccess(putRes.commitUrl, 'push');
+				return {
+					synced: true,
+					skipped: false,
+					unchanged: putRes.unchanged,
+					path: nextDraftPath,
+					commitUrl: putRes.commitUrl
+				};
+			}
+
+			if (options.previousDraftPath) {
+				const removed = await deleteRemoteFile(
+					cfg,
+					options.previousDraftPath,
+					`cms: discard ${options.previousDraftPath} (${actor})`,
+					fetchImpl
+				);
+				recordSuccess(null, 'push');
+				return {
+					synced: true,
+					skipped: false,
+					unchanged: !removed,
+					path: options.previousDraftPath
+				};
+			}
+
+			return { synced: true, skipped: false, unchanged: true, path: nextPath };
+		} catch (err) {
+			const errorMsg = recordError(err);
+			return {
+				synced: false,
+				skipped: false,
+				path: nextDraftPath || options.previousDraftPath || nextPath,
+				error: errorMsg
+			};
+		}
+	}
+
 	const content = formatPostForGit(post, folders);
 
 	try {
@@ -420,7 +519,11 @@ export async function syncPostToGit(
 			fetchImpl
 		);
 
-		if (options.previousPath && options.previousPath !== nextPath) {
+		if (
+			options.previousPath &&
+			options.previousPath !== nextPath &&
+			options.previousPath !== nextDraftPath
+		) {
 			await deleteRemoteFile(
 				cfg,
 				options.previousPath,
@@ -429,13 +532,48 @@ export async function syncPostToGit(
 			);
 		}
 
-		recordSuccess(putRes.commitUrl, 'push');
+		let draftChanged = false;
+		let finalCommitUrl = putRes.commitUrl;
+		if (nextDraftPath) {
+			const draftContent = formatDraftRevisionForGit(post, folders)!;
+			const draftRes = await putRemoteFile(
+				cfg,
+				nextDraftPath,
+				draftContent,
+				`cms: ${nextDraftPath} (${actor})`,
+				fetchImpl
+			);
+			draftChanged = !draftRes.unchanged;
+			if (draftRes.commitUrl) finalCommitUrl = draftRes.commitUrl;
+			if (
+				options.previousDraftPath &&
+				options.previousDraftPath !== nextDraftPath &&
+				options.previousDraftPath !== nextPath
+			) {
+				await deleteRemoteFile(
+					cfg,
+					options.previousDraftPath,
+					`cms: move ${options.previousDraftPath} -> ${nextDraftPath} (${actor})`,
+					fetchImpl
+				);
+			}
+		} else if (options.previousDraftPath && options.previousDraftPath !== nextPath) {
+			const removed = await deleteRemoteFile(
+				cfg,
+				options.previousDraftPath,
+				`cms: publish ${options.previousDraftPath} -> ${nextPath} (${actor})`,
+				fetchImpl
+			);
+			if (removed) draftChanged = true;
+		}
+
+		recordSuccess(finalCommitUrl, 'push');
 		return {
 			synced: true,
 			skipped: false,
-			unchanged: putRes.unchanged,
+			unchanged: putRes.unchanged && !draftChanged,
 			path: nextPath,
-			commitUrl: putRes.commitUrl
+			commitUrl: finalCommitUrl
 		};
 	} catch (err) {
 		const errorMsg = recordError(err);
@@ -453,6 +591,7 @@ export async function deletePostFromGit(
 	} = {}
 ): Promise<GitSyncResult> {
 	const targetPath = buildGitPostPath(post, folders);
+	const draftPath = buildGitDraftRevisionPath(post, folders);
 	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
 	if (!cfg) {
 		return { synced: false, skipped: true, path: targetPath };
@@ -463,6 +602,9 @@ export async function deletePostFromGit(
 
 	try {
 		await deleteRemoteFile(cfg, targetPath, `cms: delete ${targetPath} (${actor})`, fetchImpl);
+		if (draftPath && draftPath !== targetPath) {
+			await deleteRemoteFile(cfg, draftPath, `cms: delete ${draftPath} (${actor})`, fetchImpl);
+		}
 		recordSuccess(null, 'push');
 		return { synced: true, skipped: false, path: targetPath };
 	} catch (err) {
@@ -510,6 +652,8 @@ export async function syncAllPostsToGit(
 	for (const post of posts) {
 		const expected = buildGitPostPath(post, folders);
 		expectedPaths.add(expected);
+		const expectedDraft = buildGitDraftRevisionPath(post, folders);
+		if (expectedDraft) expectedPaths.add(expectedDraft);
 		const res = await syncPostToGit(post, folders, { actor, fetchImpl, config: cfg });
 		if (res.error) {
 			errors.push(res.error);
@@ -560,22 +704,24 @@ function slugFromManagedPath(filePath: string): string {
 }
 
 /**
- * Deduplicates managed paths that resolve to the same slug, preferring `posts/` over `drafts/`.
+ * Orders managed paths so `posts/` files are always processed before `drafts/` files.
+ * Allows a published post (`posts/.../<slug>.md`) and its update draft (`drafts/.../<slug>.md`)
+ * to coexist cleanly in the content repository.
  */
-function prioritizeManagedPaths(paths: string[]): string[] {
-	const bySlug = new Map<string, string>();
+function orderManagedPathsForPull(paths: string[]): string[] {
+	const publishedBySlug = new Map<string, string>();
+	const draftBySlug = new Map<string, string>();
 	for (const filePath of paths) {
 		if (!isManagedGitMarkdownPath(filePath)) continue;
 		const slug = slugFromManagedPath(filePath);
 		if (!slug) continue;
-		const existing = bySlug.get(slug);
-		if (!existing) {
-			bySlug.set(slug, filePath);
-		} else if (filePath.startsWith('posts/') && existing.startsWith('drafts/')) {
-			bySlug.set(slug, filePath);
+		if (filePath.startsWith('posts/')) {
+			publishedBySlug.set(slug, filePath);
+		} else {
+			draftBySlug.set(slug, filePath);
 		}
 	}
-	return [...bySlug.values()];
+	return [...publishedBySlug.values(), ...draftBySlug.values()];
 }
 
 async function ensureFolderChain(
@@ -659,8 +805,9 @@ async function pullPathsFromGit(
 	const validTopicNames =
 		configuredTopics.length > 0 ? configuredTopics.map((t) => t.name) : [...DEFAULT_TOPICS];
 
-	const prioritizedUpserts = prioritizeManagedPaths(upsertPaths);
-	const upsertedSlugs = new Set<string>();
+	const orderedUpserts = orderManagedPathsForPull(upsertPaths);
+	const upsertedPaths = new Set<string>(orderedUpserts);
+	const upsertedLiveSlugs = new Set<string>();
 
 	let createdCount = 0;
 	let updatedCount = 0;
@@ -669,7 +816,7 @@ async function pullPathsFromGit(
 	let assetsSyncedCount = 0;
 
 	// 2. Sync managed Markdown files with per-file validation (invalid files do NOT block valid ones)
-	for (const filePath of prioritizedUpserts) {
+	for (const filePath of orderedUpserts) {
 		try {
 			const remote = await fetchRemoteFile(cfg, filePath, fetchImpl);
 			if (!remote || remote.contentUtf8 === null) continue;
@@ -678,6 +825,8 @@ async function pullPathsFromGit(
 
 			const existingIdx = posts.findIndex((p) => p.slug === parsed.slug);
 			const existing = existingIdx >= 0 ? posts[existingIdx] : null;
+			const isDraftRevisionForPublished =
+				filePath.startsWith('drafts/') && existing !== null && existing.status === 'published';
 
 			const folderStr =
 				parsed.folderSegments.length > 0
@@ -721,7 +870,9 @@ async function pullPathsFromGit(
 				continue;
 			}
 
-			upsertedSlugs.add(parsed.slug);
+			if (!isDraftRevisionForPublished) {
+				upsertedLiveSlugs.add(parsed.slug);
+			}
 
 			const folderId = await ensureFolderChain(parsed.folderSegments, folders, store);
 
@@ -750,6 +901,87 @@ async function pullPathsFromGit(
 				});
 				posts.push(created);
 				createdCount++;
+				continue;
+			}
+
+			if (isDraftRevisionForPublished) {
+				const base = existing.draft_revision ?? existing;
+				const nextTopic = parsed.topic ?? base.topic;
+				const nextTags = parsed.hasTagsField ? parsed.tags : base.tags;
+				const nextCoverImage = parsed.hasCoverImageField ? parsed.cover_image : base.cover_image;
+				const nextCoverCaption = parsed.hasCoverCaptionField
+					? parsed.cover_caption
+					: base.cover_caption;
+				const nextRelated = parsed.hasRelatedField ? parsed.related : base.related;
+				const nextSources = parsed.hasSourcesField ? parsed.sources : base.sources;
+
+				const candidateDraft: PostDraftRevision = {
+					slug: parsed.slug,
+					title: parsed.title,
+					type: parsed.type,
+					excerpt: parsed.excerpt,
+					body_md: parsed.body_md,
+					topic: nextTopic,
+					tags: nextTags,
+					folder_id: folderId,
+					cover_image: nextCoverImage,
+					cover_caption: nextCoverCaption,
+					reviewed_at: parsed.reviewed_at,
+					review_interval: parsed.review_interval,
+					license: parsed.license,
+					related: nextRelated,
+					sources: nextSources,
+					ai_assist: parsed.ai_assist,
+					meta: parsed.meta,
+					updated_at: new Date().toISOString(),
+					updated_by: parsed.author_handle || defaultAuthorHandle
+				};
+
+				const alreadySameAsCurrentDraft =
+					existing.draft_revision !== null &&
+					existing.draft_revision !== undefined &&
+					draftRevisionMatchesLive(existing.draft_revision, candidateDraft);
+				const matchesLiveWithNoDraft =
+					!existing.draft_revision && draftRevisionMatchesLive(existing, candidateDraft);
+
+				if (alreadySameAsCurrentDraft || matchesLiveWithNoDraft) {
+					unchangedCount++;
+					continue;
+				}
+
+				const updated = store.savePostDraftRevision
+					? await store.savePostDraftRevision(
+							existing.id,
+							{
+								slug: candidateDraft.slug,
+								title: candidateDraft.title,
+								type: candidateDraft.type,
+								excerpt: candidateDraft.excerpt,
+								body_md: candidateDraft.body_md,
+								topic: candidateDraft.topic,
+								tags: candidateDraft.tags,
+								folder_id: candidateDraft.folder_id,
+								cover_image: candidateDraft.cover_image,
+								cover_caption: candidateDraft.cover_caption,
+								reviewed_at: candidateDraft.reviewed_at,
+								review_interval: candidateDraft.review_interval,
+								license: candidateDraft.license,
+								related: candidateDraft.related,
+								sources: candidateDraft.sources,
+								ai_assist: candidateDraft.ai_assist,
+								meta: candidateDraft.meta
+							},
+							candidateDraft.updated_by
+						)
+					: await store.updatePost(existing.id, {
+							draft_revision: draftRevisionMatchesLive(existing, candidateDraft)
+								? null
+								: candidateDraft
+						});
+				if (updated) {
+					posts[existingIdx] = updated;
+					updatedCount++;
+				}
 				continue;
 			}
 
@@ -822,13 +1054,31 @@ async function pullPathsFromGit(
 	// 3. Process deleted Markdown files
 	for (const removedPath of removedPaths) {
 		if (!isManagedGitMarkdownPath(removedPath)) continue;
+		if (upsertedPaths.has(removedPath)) continue;
 		const slug = slugFromManagedPath(removedPath);
-		if (!slug || upsertedSlugs.has(slug)) continue;
+		if (!slug) continue;
 
 		try {
 			const idx = posts.findIndex((p) => p.slug === slug);
 			if (idx === -1) continue;
 			const existing = posts[idx];
+
+			if (
+				removedPath.startsWith('drafts/') &&
+				existing.status === 'published' &&
+				buildGitDraftRevisionPath(existing, folders) === removedPath
+			) {
+				const cleared = store.discardPostDraftRevision
+					? await store.discardPostDraftRevision(existing.id)
+					: await store.updatePost(existing.id, { draft_revision: null });
+				if (cleared) {
+					posts[idx] = cleared;
+					updatedCount++;
+				}
+				continue;
+			}
+
+			if (upsertedLiveSlugs.has(slug)) continue;
 			if (buildGitPostPath(existing, folders) !== removedPath) continue;
 
 			const removed = await store.deletePost(existing.id);
