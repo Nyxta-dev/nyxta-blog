@@ -327,11 +327,12 @@
 	}
 
 	.ft-row {
+		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 2px;
-		min-height: 30px;
-		padding-right: 4px;
+		gap: 4px;
+		min-height: 32px;
+		padding-right: 8px;
 		border-radius: var(--radius-sm);
 		border: 1px solid transparent;
 		transition: background-color 130ms var(--ease);
@@ -428,26 +429,49 @@
 		flex: none;
 		font-size: 12px;
 		color: var(--ink-muted);
-		padding-right: 2px;
 	}
 
 	.ft-actions {
-		flex: none;
+		position: absolute;
+		right: 4px;
+		top: 50%;
+		transform: translateY(-50%);
 		display: inline-flex;
 		align-items: center;
-		gap: 1px;
+		gap: 2px;
+		padding-left: 8px;
+		background-color: var(--bg-raised);
 		opacity: 0;
+		pointer-events: none;
 		transition: opacity 120ms var(--ease);
 	}
 
-	.ft-row:hover .ft-actions,
-	.ft-row:focus-within .ft-actions,
 	.ft-row--active .ft-actions {
+		background-color: var(--bg-page);
+	}
+
+	.ft-row:hover .ft-actions,
+	.ft-row:focus-within .ft-actions {
 		opacity: 1;
+		pointer-events: auto;
+	}
+
+	.ft-row:hover .ft-count,
+	.ft-row:focus-within .ft-count {
+		opacity: 0;
 	}
 
 	@media (hover: none), (pointer: coarse) {
 		.ft-actions {
+			position: static;
+			transform: none;
+			padding-left: 0;
+			background: transparent;
+			opacity: 1;
+			pointer-events: auto;
+		}
+		.ft-row:hover .ft-count,
+		.ft-row:focus-within .ft-count {
 			opacity: 1;
 		}
 	}

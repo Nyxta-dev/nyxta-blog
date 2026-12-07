@@ -21,6 +21,13 @@
 	--status-live: #157347;
 	--status-draft: #9a5b13;
 	--status-danger: #b91c1c;
+	--on-danger: #ffffff;
+	--danger-soft: #fef2f2;
+	--comment-bg: rgba(154, 91, 19, 0.1);
+	--comment-bg-hover: rgba(154, 91, 19, 0.16);
+	--comment-bg-active: rgba(154, 91, 19, 0.22);
+	--comment-border: rgba(154, 91, 19, 0.45);
+	--comment-ink: #854d0e;
 	--shadow-popover: 0 8px 24px rgba(16, 18, 22, 0.12);
 
 	/* Typography */
@@ -71,6 +78,13 @@
 	--status-live: #58b584;
 	--status-draft: #daa550;
 	--status-danger: #e57074;
+	--on-danger: #121214;
+	--danger-soft: rgba(229, 112, 116, 0.12);
+	--comment-bg: rgba(218, 165, 80, 0.14);
+	--comment-bg-hover: rgba(218, 165, 80, 0.22);
+	--comment-bg-active: rgba(218, 165, 80, 0.3);
+	--comment-border: rgba(218, 165, 80, 0.52);
+	--comment-ink: #e8be74;
 	--shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(234, 234, 239, 0.08);
 	color-scheme: dark;
 }
@@ -182,6 +196,25 @@ textarea {
 .mono {
 	font-family: var(--font-display);
 	font-variant-numeric: tabular-nums;
+}
+
+/* Keyboard shortcut keycap */
+.kbd {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border: 1px solid var(--line-hairline);
+	border-radius: var(--radius-xs);
+	background-color: var(--bg-subtle);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1;
+	color: var(--ink-muted);
+	white-space: nowrap;
 }
 
 /* Signature 2px ultramarine press line */

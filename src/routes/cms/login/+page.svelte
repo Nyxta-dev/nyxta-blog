@@ -59,7 +59,7 @@
 
 	.login-card {
 		width: 100%;
-		max-width: 400px;
+		max-width: 420px;
 		background-color: var(--bg-page);
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-md);
@@ -81,13 +81,13 @@
 	.login-brand {
 		display: inline-flex;
 		align-items: center;
-		gap: 10px;
+		gap: var(--space-2);
 	}
 
 	.login-head {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-2);
 	}
 
 	.login-head h1 {
@@ -102,15 +102,16 @@
 	}
 
 	.login-error {
-		padding: 10px 12px;
+		padding: var(--space-3) var(--space-4);
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--status-danger);
+		background-color: var(--danger-soft);
 		font-size: 13px;
 		color: var(--status-danger);
 	}
 
 	.login-config-note {
-		padding: 12px 14px;
+		padding: var(--space-3) var(--space-4);
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);

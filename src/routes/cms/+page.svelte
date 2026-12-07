@@ -14,6 +14,7 @@
 	import FolderTreeBranch from '#lib/components/FolderTreeBranch.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
+	import CmsQuickSwitcher, { type QuickAction } from '#lib/components/CmsQuickSwitcher.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
 	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
 	import DrawEmbedModal from '#lib/components/DrawEmbedModal.svelte';
@@ -177,10 +178,14 @@
 	let selectedId = $state<number | null>(initialData.selectedId);
 	let selectedFolderId = $state<number | 'all' | 'unfiled'>('all');
 	let filter = $state<'all' | 'draft' | 'published'>('all');
+	let postSort = $state<'updated' | 'issue' | 'title'>('updated');
 	let searchQuery = $state('');
 	let editorMode = $state<'editor' | 'markdown' | 'preview'>('editor');
 	let detailsOpen = $state(false);
 	let commentsOpen = $state(false);
+	let quickSwitcherOpen = $state(false);
+	let shortcutsOpen = $state(false);
+	let publishMenuOpen = $state(false);
 	let postComments = $state<PostComment[]>([]);
 	let activeCommentId = $state<string | null>(null);
 	let pendingCommentQuote = $state('');
@@ -217,12 +222,16 @@
 
 	let saving = $state(false);
 	let syncingGit = $state(false);
+	let syncingGitDirection = $state<'pull' | 'push' | null>(null);
 	let uploading = $state(false);
 	let dirty = $state(false);
 	let localDirty = $state(false);
 	let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastSavedAt = $state<string | null>(null);
 	let statusNotice = $state('');
 	let errorNotice = $state('');
+	let copiedRawMd = $state(false);
+	let rawCopyTimer: ReturnType<typeof setTimeout> | null = null;
 	let confirmDelete = $state(false);
 	let confirmUnpublish = $state(false);
 	let sidebarOpen = $state(false);
@@ -427,7 +436,7 @@
 
 	const filteredPosts = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
-		return postsInSelectedFolder.filter((p) => {
+		const list = postsInSelectedFolder.filter((p) => {
 			if (filter !== 'all' && p.status !== filter) return false;
 			if (!q) return true;
 			return (
@@ -438,7 +447,141 @@
 				(p.tags ?? []).some((t) => t.toLowerCase().includes(q))
 			);
 		});
+		if (postSort === 'title') {
+			return [...list].sort((a, b) =>
+				(a.title || '').localeCompare(b.title || '', 'de', { sensitivity: 'base' })
+			);
+		}
+		if (postSort === 'issue') {
+			return [...list].sort((a, b) => (b.issue_number ?? -1) - (a.issue_number ?? -1));
+		}
+		return [...list].sort(
+			(a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+		);
 	});
+
+	const effectiveSlug = $derived((slug || slugify(title)).trim());
+	const publishReadiness = $derived.by(() => {
+		const trimmedTitle = title.trim();
+		const hasTitle = Boolean(trimmedTitle) && trimmedTitle.toLowerCase() !== 'neuer entwurf';
+		const hasExcerpt = Boolean(excerpt.trim());
+		const hasBody = wordCount > 0;
+		const slugOk = slugValid && Boolean(effectiveSlug);
+		const noOpenComments = openCommentCount === 0;
+		return {
+			hasTitle,
+			hasExcerpt,
+			hasBody,
+			slugOk,
+			noOpenComments,
+			canPublish: hasBody && slugOk
+		};
+	});
+
+	const quickActions = $derived.by<QuickAction[]>(() => {
+		const list: QuickAction[] = [
+			{
+				id: 'new-post',
+				label: 'Neuen Entwurf anlegen',
+				hint: selectedFolderId === 'all' || selectedFolderId === 'unfiled' ? 'Ohne Ordner' : `In „${activeFolderName}“`,
+				keywords: ['neu', 'entwurf', 'beitrag', 'create', 'post'],
+				run: () => void requestCreateNewPost()
+			},
+			{
+				id: 'mode-editor',
+				label: 'Ansicht: Editor',
+				shortcut: 'Alt+1',
+				keywords: ['editor', 'schreiben', 'ansicht', 'modus'],
+				run: () => switchMode('editor')
+			},
+			{
+				id: 'mode-markdown',
+				label: 'Ansicht: Markdown-Quelltext',
+				shortcut: 'Alt+2',
+				keywords: ['markdown', 'quelltext', 'raw', 'md'],
+				run: () => switchMode('markdown')
+			},
+			{
+				id: 'mode-preview',
+				label: 'Ansicht: Live-Vorschau',
+				shortcut: 'Alt+3',
+				keywords: ['vorschau', 'preview', 'lesen'],
+				run: () => switchMode('preview')
+			},
+			{
+				id: 'toggle-details',
+				label: detailsOpen ? 'Beitragsdetails schließen' : 'Beitragsdetails öffnen',
+				shortcut: 'Alt+D',
+				keywords: ['details', 'slug', 'titelbild', 'tags', 'metadaten'],
+				run: toggleDetailsPanel
+			},
+			{
+				id: 'toggle-comments',
+				label: commentsOpen ? 'Kommentare schließen' : 'Redaktionskommentare öffnen',
+				hint: openCommentCount > 0 ? `${openCommentCount} offen` : undefined,
+				shortcut: 'Alt+C',
+				keywords: ['kommentare', 'review', 'feedback'],
+				run: toggleCommentsPanel
+			},
+			{
+				id: 'toggle-sidebar',
+				label: sidebarCollapsed ? 'Seitenleiste einblenden' : 'Seitenleiste ausblenden',
+				shortcut: 'Strg+\\',
+				keywords: ['seitenleiste', 'sidebar', 'fokus', 'zen'],
+				run: toggleSidebar
+			},
+			{
+				id: 'toggle-theme',
+				label: dark ? 'Hellen Modus aktivieren' : 'Dunklen Modus aktivieren',
+				keywords: ['theme', 'dark', 'light', 'dunkel', 'hell', 'farbschema'],
+				run: toggleTheme
+			}
+		];
+		if (gitSyncStatus.configured) {
+			list.push(
+				{
+					id: 'git-pull',
+					label: 'Git-Sync: Pull aus GitHub',
+					hint: gitSyncStatus.repo || undefined,
+					keywords: ['git', 'pull', 'github', 'sync', 'laden'],
+					run: () => void triggerGitPull()
+				},
+				{
+					id: 'git-push',
+					label: 'Git-Sync: Push nach GitHub',
+					hint: gitSyncStatus.repo || undefined,
+					keywords: ['git', 'push', 'github', 'sync', 'speichern'],
+					run: () => void triggerFullGitSync()
+				}
+			);
+		}
+		list.push({
+			id: 'shortcuts',
+			label: 'Tastaturkürzel anzeigen',
+			shortcut: '?',
+			keywords: ['hilfe', 'shortcuts', 'tastatur', 'befehle'],
+			run: () => (shortcutsOpen = true)
+		});
+		return list;
+	});
+
+	function resetListFilters() {
+		searchQuery = '';
+		filter = 'all';
+		selectedFolderId = 'all';
+	}
+
+	async function copyRawMarkdown() {
+		if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+		try {
+			await navigator.clipboard.writeText(bodyMd);
+			copiedRawMd = true;
+			if (rawCopyTimer) clearTimeout(rawCopyTimer);
+			rawCopyTimer = setTimeout(() => {
+				copiedRawMd = false;
+			}, 1800);
+		} catch {}
+	}
 
 	function formatSyncTime(iso: string | null): string {
 		if (!iso) return '';
@@ -474,7 +617,9 @@
 		cancelAutosaveTimer();
 		confirmDelete = false;
 		confirmUnpublish = false;
+		publishMenuOpen = false;
 		errorNotice = '';
+		statusNotice = '';
 		previewError = '';
 		restorableDraft = null;
 		inlineTagDraft = '';
@@ -493,6 +638,7 @@
 			coverCaption = '';
 			bodyMd = '';
 			previewHtml = '';
+			lastSavedAt = null;
 			dirty = false;
 			localDirty = false;
 			if (updateUrl) syncUrlPostId(null);
@@ -509,6 +655,7 @@
 		coverImage = post.cover_image || '';
 		coverCaption = post.cover_caption || '';
 		bodyMd = post.body_md;
+		lastSavedAt = post.updated_at;
 		dirty = false;
 		localDirty = false;
 		sidebarOpen = false;
@@ -688,6 +835,7 @@
 				if (selectedId === savedPost.id) {
 					slug = savedPost.slug;
 					folderId = savedPost.folder_id;
+					lastSavedAt = savedPost.updated_at;
 					if (
 						bodyMd === savedPost.body_md &&
 						title === savedPost.title &&
@@ -1046,6 +1194,8 @@
 			if (selectedId === targetPostId) {
 				slug = out.post.slug;
 				folderId = out.post.folder_id;
+				lastSavedAt = out.post.updated_at;
+				publishMenuOpen = false;
 				const currentBody =
 					editorMode === 'editor' && notionEditorRef ? notionEditorRef.getCurrentMarkdown() : bodyMd;
 				const changedDuringSave =
@@ -1495,6 +1645,7 @@
 
 	async function triggerFullGitSync() {
 		syncingGit = true;
+		syncingGitDirection = 'push';
 		errorNotice = '';
 		try {
 			const res = await fetch('/api/git-sync', {
@@ -1523,11 +1674,13 @@
 			errorNotice = e instanceof Error ? e.message : 'Git-Push fehlgeschlagen';
 		} finally {
 			syncingGit = false;
+			syncingGitDirection = null;
 		}
 	}
 
 	async function triggerGitPull() {
 		syncingGit = true;
+		syncingGitDirection = 'pull';
 		errorNotice = '';
 		try {
 			const res = await fetch('/api/git-sync', {
@@ -1581,6 +1734,7 @@
 			errorNotice = e instanceof Error ? e.message : 'Git-Pull fehlgeschlagen';
 		} finally {
 			syncingGit = false;
+			syncingGitDirection = null;
 		}
 	}
 
@@ -1592,19 +1746,77 @@
 		}
 	}
 
+	function isEditableTarget(target: EventTarget | null): boolean {
+		if (!(target instanceof HTMLElement)) return false;
+		const tag = target.tagName;
+		return (
+			tag === 'INPUT' ||
+			tag === 'TEXTAREA' ||
+			tag === 'SELECT' ||
+			target.isContentEditable ||
+			Boolean(target.closest('[contenteditable="true"]'))
+		);
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
+		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			publishMenuOpen = false;
+			shortcutsOpen = false;
+			quickSwitcherOpen = !quickSwitcherOpen;
+			return;
+		}
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
 			e.preventDefault();
 			if (!saving && selectedPost) {
 				void savePost();
 			}
+			return;
 		}
 		if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
 			e.preventDefault();
 			toggleSidebar();
+			return;
+		}
+		if (e.altKey && !e.ctrlKey && !e.metaKey && selectedPost) {
+			const k = e.key.toLowerCase();
+			if (k === '1') {
+				e.preventDefault();
+				switchMode('editor');
+				return;
+			}
+			if (k === '2') {
+				e.preventDefault();
+				switchMode('markdown');
+				return;
+			}
+			if (k === '3') {
+				e.preventDefault();
+				switchMode('preview');
+				return;
+			}
+			if (k === 'd') {
+				e.preventDefault();
+				toggleDetailsPanel();
+				return;
+			}
+			if (k === 'c') {
+				e.preventDefault();
+				toggleCommentsPanel();
+				return;
+			}
+		}
+		if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e.target)) {
+			e.preventDefault();
+			shortcutsOpen = !shortcutsOpen;
+			return;
 		}
 		if (e.key === 'Escape') {
-			if (sidebarOpen) sidebarOpen = false;
+			if (quickSwitcherOpen) quickSwitcherOpen = false;
+			else if (shortcutsOpen) shortcutsOpen = false;
+			else if (publishMenuOpen) publishMenuOpen = false;
+			else if (pendingDeleteFolder) pendingDeleteFolder = null;
+			else if (sidebarOpen) sidebarOpen = false;
 			else if (
 				(detailsOpen || commentsOpen) &&
 				typeof window !== 'undefined' &&
@@ -1745,6 +1957,16 @@
 							<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 								<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
 							</svg>
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="sb-quick-trigger"
+							title="Schnellzugriff öffnen (Strg+K)"
+							aria-label="Schnellzugriff öffnen"
+							onclick={() => (quickSwitcherOpen = true)}
+						>
+							<kbd class="kbd">Strg+K</kbd>
 						</button>
 					{/if}
 				</div>
@@ -1987,17 +2209,47 @@
 				<section class="sb-group sb-group--posts" aria-label="Beitragsliste">
 					<div class="sb-group-head">
 						<span class="sb-posts-label" title={activeFolderName}>{activeFolderName}</span>
-						<span class="tabular sb-posts-count">{filteredPosts.length}</span>
+						<div class="sb-posts-right">
+							<label class="sr-only" for="sb-post-sort">Beiträge sortieren</label>
+							<select
+								id="sb-post-sort"
+								class="sb-sort-select"
+								bind:value={postSort}
+								title="Sortierung wählen"
+							>
+								<option value="updated">Bearbeitet</option>
+								<option value="issue">Ausgabe</option>
+								<option value="title">Titel</option>
+							</select>
+							<span class="tabular sb-posts-count">{filteredPosts.length}</span>
+						</div>
 					</div>
 
 					<ul class="post-list">
 						{#if filteredPosts.length === 0}
 							<li class="post-list-empty">
-								{#if searchQuery.trim()}
-									Keine Treffer für „{searchQuery.trim()}“.
-								{:else}
-									Keine Beiträge in dieser Ansicht.
-								{/if}
+								<p class="post-list-empty-text">
+									{#if searchQuery.trim()}
+										Keine Treffer für „{searchQuery.trim()}“.
+									{:else}
+										Keine Beiträge in dieser Ansicht.
+									{/if}
+								</p>
+								<div class="post-list-empty-actions">
+									{#if searchQuery.trim() || filter !== 'all' || selectedFolderId !== 'all'}
+										<button type="button" class="mini-btn" onclick={resetListFilters}>
+											Filter zurücksetzen
+										</button>
+									{/if}
+									<button
+										type="button"
+										class="mini-btn mini-btn--primary"
+										onclick={requestCreateNewPost}
+										disabled={saving}
+									>
+										Neuer Entwurf
+									</button>
+								</div>
 							</li>
 						{:else}
 							{#each filteredPosts as post (post.id)}
@@ -2023,7 +2275,11 @@
 												class:row-dot--live={post.status === 'published'}
 												class:row-dot--draft={post.status === 'draft'}
 												title={post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
+												aria-hidden="true"
 											></span>
+											<span class="sr-only">
+												{post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
+											</span>
 										</div>
 										<div class="post-row-meta">
 											<span class="tabular row-num">
@@ -2083,7 +2339,7 @@
 								<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 									<path d="M8 2.5v9M4.5 8.5L8 12l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 								</svg>
-								{syncingGit ? '…' : 'Pull'}
+								{syncingGitDirection === 'pull' ? 'Lädt …' : 'Pull'}
 							</button>
 							<button
 								type="button"
@@ -2095,7 +2351,7 @@
 								<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 									<path d="M8 13.5v-9M4.5 7.5L8 4l3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 								</svg>
-								{syncingGit ? '…' : 'Push'}
+								{syncingGitDirection === 'push' ? 'Sendet …' : 'Push'}
 							</button>
 						</div>
 					{/if}
@@ -2120,6 +2376,9 @@
 								{/if}
 							</div>
 						{/if}
+						{#if gitSyncStatus.lastError}
+							<p class="git-detail-err" role="alert">{gitSyncStatus.lastError}</p>
+						{/if}
 					</div>
 				{/if}
 
@@ -2133,6 +2392,19 @@
 						</span>
 					</div>
 					<div class="sb-footer-tools">
+						<button
+							type="button"
+							class="icon-btn"
+							aria-label="Tastaturkürzel anzeigen"
+							title="Tastaturkürzel (?)"
+							onclick={() => (shortcutsOpen = true)}
+						>
+							<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.4" />
+								<path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.7c0 1-1.3 1.3-1.6 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+								<circle cx="8" cy="11.3" r="0.75" fill="currentColor" />
+							</svg>
+						</button>
 						<button
 							type="button"
 							class="icon-btn"
@@ -2200,14 +2472,14 @@
 						</span>
 
 						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
-							{#if errorNotice}
-								<span class="notice-err" role="alert">{errorNotice}</span>
-							{:else if saving}
+							{#if saving}
 								<span class="notice-muted">Speichert …</span>
 							{:else if dirty}
 								<span class="notice-dirty">Ungespeichert</span>
 							{:else if statusNotice}
 								<span class="notice-muted">{statusNotice}</span>
+							{:else if lastSavedAt}
+								<span class="notice-muted tabular">Gespeichert · {formatSyncTime(lastSavedAt)}</span>
 							{/if}
 						</div>
 					</div>
@@ -2219,6 +2491,7 @@
 								class="mode-btn"
 								class:mode-btn--active={editorMode === 'editor'}
 								aria-pressed={editorMode === 'editor'}
+								title="Visueller Editor (Alt+1)"
 								onclick={() => switchMode('editor')}
 							>
 								Editor
@@ -2228,6 +2501,7 @@
 								class="mode-btn"
 								class:mode-btn--active={editorMode === 'markdown'}
 								aria-pressed={editorMode === 'markdown'}
+								title="Markdown-Quelltext (Alt+2)"
 								onclick={() => switchMode('markdown')}
 							>
 								Markdown
@@ -2237,6 +2511,7 @@
 								class="mode-btn"
 								class:mode-btn--active={editorMode === 'preview'}
 								aria-pressed={editorMode === 'preview'}
+								title="Live-Vorschau (Alt+3)"
 								onclick={() => switchMode('preview')}
 							>
 								Vorschau
@@ -2354,17 +2629,114 @@
 							>
 								{saving ? 'Speichert …' : 'Speichern'}
 							</button>
-							<button
-								type="button"
-								class="tb-btn tb-btn--primary"
-								onclick={() => savePost('published')}
-								disabled={saving}
-							>
-								Veröffentlichen
-							</button>
+							<div class="publish-anchor">
+								<button
+									type="button"
+									class="tb-btn tb-btn--primary"
+									aria-expanded={publishMenuOpen}
+									aria-haspopup="dialog"
+									onclick={() => (publishMenuOpen = !publishMenuOpen)}
+									disabled={saving}
+								>
+									Veröffentlichen
+								</button>
+
+								{#if publishMenuOpen}
+									<div
+										class="publish-popover"
+										role="dialog"
+										aria-label="Vor Veröffentlichung prüfen"
+									>
+										<div class="pub-head">
+											<span class="pub-title">Vor Veröffentlichung prüfen</span>
+											<span class="pub-url">/posts/{effectiveSlug || '…'}</span>
+										</div>
+										<ul class="pub-checks">
+											<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle ? '✓' : '!'}</span>
+												<span>{publishReadiness.hasTitle ? 'Titel gesetzt' : 'Titel fehlt oder ist noch „Neuer Entwurf“'}</span>
+											</li>
+											<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt} class:pub-check--warn={!publishReadiness.hasExcerpt}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt ? '✓' : '!'}</span>
+												<span>{publishReadiness.hasExcerpt ? 'Kurzbeschreibung vorhanden' : 'Kurzbeschreibung für Startseite & RSS fehlt'}</span>
+											</li>
+											<li class="pub-check" class:pub-check--ok={publishReadiness.hasBody} class:pub-check--err={!publishReadiness.hasBody}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
+												<span>{publishReadiness.hasBody ? `Artikeltext (${wordCount} Wörter)` : 'Artikeltext ist leer'}</span>
+											</li>
+											<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk} class:pub-check--err={!publishReadiness.slugOk}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.slugOk ? '✓' : '×'}</span>
+												<span>{publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
+												{#if !publishReadiness.slugOk}
+													<button
+														type="button"
+														class="pub-fix-btn"
+														onclick={() => {
+															publishMenuOpen = false;
+															detailsOpen = true;
+															commentsOpen = false;
+														}}
+													>
+														Details
+													</button>
+												{/if}
+											</li>
+											{#if !publishReadiness.noOpenComments}
+												<li class="pub-check pub-check--warn">
+													<span class="pub-mark" aria-hidden="true">!</span>
+													<span>{openCommentCount} {openCommentCount === 1 ? 'offener Kommentar' : 'offene Kommentare'}</span>
+													<button
+														type="button"
+														class="pub-fix-btn"
+														onclick={() => {
+															publishMenuOpen = false;
+															commentsOpen = true;
+															detailsOpen = false;
+														}}
+													>
+														Prüfen
+													</button>
+												</li>
+											{/if}
+										</ul>
+										<div class="pub-actions">
+											<button
+												type="button"
+												class="mini-btn mini-btn--primary"
+												disabled={!publishReadiness.canPublish || saving}
+												onclick={() => void savePost('published')}
+											>
+												{saving ? 'Veröffentlicht …' : 'Jetzt veröffentlichen'}
+											</button>
+											<button
+												type="button"
+												class="mini-btn"
+												onclick={() => (publishMenuOpen = false)}
+											>
+												Abbrechen
+											</button>
+										</div>
+									</div>
+								{/if}
+							</div>
 						{/if}
 					</div>
 				</header>
+
+				{#if errorNotice}
+					<div class="guard-banner guard-banner--danger" role="alert">
+						<span>{errorNotice}</span>
+						<div class="guard-actions">
+							<button
+								type="button"
+								class="mini-btn"
+								onclick={() => (errorNotice = '')}
+							>
+								Schließen
+							</button>
+						</div>
+					</div>
+				{/if}
 
 				{#if restorableDraft}
 					<div class="guard-banner guard-banner--info" role="status">
@@ -2453,6 +2825,19 @@
 												placeholder="Thema …"
 											/>
 										</label>
+
+										{#if !coverImage}
+											<button
+												type="button"
+												class="meta-chip meta-chip--action"
+												onclick={() => {
+													detailsOpen = true;
+													commentsOpen = false;
+												}}
+											>
+												+ Titelbild
+											</button>
+										{/if}
 									</div>
 
 									<div class="doc-stats tabular">
@@ -2555,6 +2940,13 @@
 														e.currentTarget.value = '';
 													}}
 												/>
+												<button
+													type="button"
+													class="raw-action-btn"
+													onclick={() => void copyRawMarkdown()}
+												>
+													{copiedRawMd ? 'Kopiert' : 'Kopieren'}
+												</button>
 												<button
 													type="button"
 													class="raw-action-btn"
@@ -2667,6 +3059,7 @@
 					{#if detailsOpen}
 						<CmsDetailsInspector
 							post={selectedPost}
+							currentTitle={title}
 							{slug}
 							{slugValid}
 							{publishedSlugChanged}
@@ -2789,6 +3182,57 @@
 	</div>
 </div>
 
+{#if quickSwitcherOpen}
+	<CmsQuickSwitcher
+		{posts}
+		{folders}
+		selectedPostId={selectedId}
+		actions={quickActions}
+		onSelectPost={(post) => void requestSelectPost(post)}
+		onClose={() => (quickSwitcherOpen = false)}
+	/>
+{/if}
+
+{#if shortcutsOpen}
+	<div class="sc-backdrop" role="presentation" onclick={() => (shortcutsOpen = false)}>
+		<div
+			class="sc-dialog"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="sc-title"
+			tabindex="-1"
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => {
+				if (e.key === 'Escape') shortcutsOpen = false;
+			}}
+		>
+			<header class="sc-head">
+				<h2 id="sc-title" class="sc-title">Tastaturkürzel</h2>
+				<button
+					type="button"
+					class="icon-btn"
+					aria-label="Schließen"
+					onclick={() => (shortcutsOpen = false)}
+				>
+					<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+					</svg>
+				</button>
+			</header>
+			<div class="sc-body">
+				<div class="sc-row"><span>Schnellzugriff (Beiträge &amp; Aktionen)</span><kbd class="kbd">Strg+K</kbd></div>
+				<div class="sc-row"><span>Beitrag speichern</span><kbd class="kbd">Strg+S</kbd></div>
+				<div class="sc-row"><span>Seitenleiste ein-/ausblenden</span><kbd class="kbd">Strg+\</kbd></div>
+				<div class="sc-row"><span>Editor / Markdown / Vorschau</span><span><kbd class="kbd">Alt+1</kbd> <kbd class="kbd">Alt+2</kbd> <kbd class="kbd">Alt+3</kbd></span></div>
+				<div class="sc-row"><span>Beitragsdetails umschalten</span><kbd class="kbd">Alt+D</kbd></div>
+				<div class="sc-row"><span>Redaktionskommentare umschalten</span><kbd class="kbd">Alt+C</kbd></div>
+				<div class="sc-row"><span>Ausgewählten Text kommentieren</span><kbd class="kbd">Strg+Alt+M</kbd></div>
+				<div class="sc-row"><span>Block-Menü im Editor</span><kbd class="kbd">/</kbd></div>
+			</div>
+		</div>
+	</div>
+{/if}
+
 {#if drawPickerTarget && drawStatus.configured && drawStatus.publicUrl}
 	<DrawPickerModal
 		drawPublicUrl={drawStatus.publicUrl}
@@ -2885,7 +3329,7 @@
 		flex: 1;
 		min-height: 0;
 		display: grid;
-		grid-template-columns: 272px minmax(0, 1fr);
+		grid-template-columns: 296px minmax(0, 1fr);
 		position: relative;
 	}
 
@@ -2995,7 +3439,7 @@
 	.sb-search {
 		width: 100%;
 		height: 32px;
-		padding: 0 28px 0 30px;
+		padding: 0 60px 0 32px;
 		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
@@ -3010,6 +3454,22 @@
 
 	.sb-search:hover {
 		border-color: var(--ink-secondary);
+	}
+
+	.sb-quick-trigger {
+		position: absolute;
+		right: 4px;
+		display: inline-flex;
+		align-items: center;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.sb-quick-trigger:hover :global(.kbd) {
+		border-color: var(--line-control);
+		color: var(--ink-primary);
 	}
 
 	.sb-search-clear {
@@ -3153,6 +3613,35 @@
 		white-space: nowrap;
 	}
 
+	.sb-posts-right {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.sb-sort-select {
+		height: 24px;
+		padding: 0 4px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-muted);
+		cursor: pointer;
+		transition:
+			border-color 120ms var(--ease),
+			color 120ms var(--ease),
+			background-color 120ms var(--ease);
+	}
+
+	.sb-sort-select:hover {
+		border-color: var(--line-hairline);
+		background-color: var(--bg-page);
+		color: var(--ink-primary);
+	}
+
 	.sb-posts-count {
 		font-size: 12px;
 		color: var(--ink-muted);
@@ -3260,7 +3749,7 @@
 
 	.ft-special {
 		width: 100%;
-		min-height: 30px;
+		min-height: 32px;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -3321,14 +3810,28 @@
 
 	.post-list-empty {
 		padding: 16px 8px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
 		font-size: 12.5px;
 		color: var(--ink-muted);
+	}
+
+	.post-list-empty-text {
+		margin: 0;
+		line-height: 1.45;
+	}
+
+	.post-list-empty-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 
 	.post-row {
 		width: 100%;
 		text-align: left;
-		padding: 9px 10px;
+		padding: 8px 12px;
 		border-radius: var(--radius-sm);
 		border: 1px solid transparent;
 		background: transparent;
@@ -3544,6 +4047,14 @@
 		gap: 8px;
 		font-size: 11.5px;
 		color: var(--ink-muted);
+	}
+
+	.git-detail-err {
+		margin: 4px 0 0;
+		font-size: 11.5px;
+		line-height: 1.4;
+		color: var(--status-danger);
+		word-break: break-word;
 	}
 
 	.sb-footer {
@@ -3807,21 +4318,136 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-width: 17px;
-		height: 17px;
+		min-width: 18px;
+		height: 18px;
 		padding: 0 5px;
-		border-radius: 999px;
-		background-color: rgba(217, 119, 6, 0.16);
-		color: #b45309;
+		border-radius: var(--radius-xs);
+		background-color: var(--comment-bg);
+		color: var(--comment-ink);
 		font-size: 11px;
 		font-weight: 600;
 		font-variant-numeric: tabular-nums;
 		line-height: 1;
 	}
 
-	:global([data-theme='dark']) .comments-count-badge {
-		background-color: rgba(245, 158, 11, 0.22);
-		color: #fbbf24;
+	/* Publish Pre-Flight Popover */
+	.publish-anchor {
+		position: relative;
+	}
+
+	.publish-popover {
+		position: absolute;
+		top: calc(100% + 8px);
+		right: 0;
+		z-index: 50;
+		width: min(320px, calc(100vw - 24px));
+		padding: 16px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-md);
+		background-color: var(--bg-page);
+		box-shadow: var(--shadow-popover);
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.pub-head {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.pub-title {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-primary);
+	}
+
+	.pub-url {
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		color: var(--ink-muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.pub-checks {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.pub-check {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12.5px;
+		line-height: 1.35;
+		color: var(--ink-secondary);
+	}
+
+	.pub-mark {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		border-radius: var(--radius-xs);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 11px;
+		font-weight: 600;
+	}
+
+	.pub-check--ok .pub-mark {
+		color: var(--status-live);
+		background-color: var(--bg-subtle);
+	}
+
+	.pub-check--warn {
+		color: var(--ink-primary);
+	}
+
+	.pub-check--warn .pub-mark {
+		color: var(--status-draft);
+		background-color: var(--comment-bg);
+	}
+
+	.pub-check--err {
+		color: var(--status-danger);
+	}
+
+	.pub-check--err .pub-mark {
+		color: var(--status-danger);
+		background-color: var(--danger-soft);
+	}
+
+	.pub-fix-btn {
+		margin-left: auto;
+		flex: none;
+		border: 0;
+		padding: 2px 6px;
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-subtle);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--accent);
+		cursor: pointer;
+	}
+
+	.pub-fix-btn:hover {
+		background-color: var(--accent-soft);
+	}
+
+	.pub-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-top: 4px;
+		border-top: 1px solid var(--line-hairline);
 	}
 
 	/* Guard Banners */
@@ -3831,7 +4457,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: 10px;
+		gap: 12px;
 		padding: 10px 20px;
 		background-color: var(--bg-subtle);
 		border-bottom: 1px solid var(--status-draft);
@@ -3841,6 +4467,13 @@
 
 	.guard-banner--info {
 		border-bottom-color: var(--accent);
+	}
+
+	.guard-banner--danger {
+		background-color: var(--danger-soft);
+		border-bottom-color: var(--status-danger);
+		color: var(--status-danger);
+		font-weight: 500;
 	}
 
 	.guard-actions {
@@ -3888,27 +4521,52 @@
 		display: inline-flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 4px;
+		gap: 8px;
 	}
 
 	.meta-chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
-		height: 26px;
-		padding: 0 7px;
-		border-radius: var(--radius-xs);
+		gap: 6px;
+		height: 28px;
+		padding: 0 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
 		color: var(--ink-muted);
 		font-size: 12.5px;
 		transition:
 			background-color 130ms var(--ease),
+			border-color 130ms var(--ease),
 			color 130ms var(--ease);
 	}
 
 	.meta-chip:hover,
 	.meta-chip:focus-within {
-		background-color: var(--bg-subtle);
+		border-color: var(--line-control);
+		background-color: var(--bg-page);
 		color: var(--ink-primary);
+	}
+
+	.meta-chip:focus-within {
+		border-color: var(--accent);
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+
+	.meta-chip--action {
+		background: transparent;
+		border-style: dashed;
+		font-weight: 500;
+		color: var(--ink-muted);
+		cursor: pointer;
+	}
+
+	.meta-chip--action:hover {
+		border-style: solid;
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
 	}
 
 	.meta-chip-select,
@@ -3924,7 +4582,7 @@
 	}
 
 	.meta-chip-input {
-		width: 118px;
+		width: 144px;
 		cursor: text;
 	}
 
@@ -4017,24 +4675,29 @@
 
 	.sheet-cover-edit {
 		position: absolute;
-		right: 10px;
-		bottom: 10px;
-		height: 28px;
-		padding: 0 10px;
-		border: 1px solid var(--line-hairline);
+		right: 12px;
+		bottom: 12px;
+		height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-primary);
 		cursor: pointer;
-		opacity: 0;
-		transition: opacity 140ms var(--ease);
+		opacity: 0.9;
+		transition:
+			opacity 140ms var(--ease),
+			border-color 140ms var(--ease),
+			background-color 140ms var(--ease);
 	}
 
 	.sheet-cover:hover .sheet-cover-edit,
-	.sheet-cover:focus-within .sheet-cover-edit {
+	.sheet-cover:focus-within .sheet-cover-edit,
+	.sheet-cover-edit:hover {
 		opacity: 1;
+		border-color: var(--accent);
 	}
 
 	/* Raw Markdown Mode */
@@ -4045,6 +4708,11 @@
 		border-radius: var(--radius-md);
 		overflow: hidden;
 		margin-top: 4px;
+		transition: border-color 140ms var(--ease);
+	}
+
+	.raw-pane:focus-within {
+		border-color: var(--accent);
 	}
 
 	.raw-head {
@@ -4057,9 +4725,9 @@
 	}
 
 	.raw-head-title {
-		font-family: var(--font-mono);
 		font-size: 12px;
-		color: var(--ink-muted);
+		font-weight: 500;
+		color: var(--ink-secondary);
 	}
 
 	.raw-head-actions {
@@ -4388,9 +5056,8 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px;
-		margin-top: -6px;
-		margin-bottom: 14px;
+		gap: 8px;
+		margin-bottom: 8px;
 	}
 
 	.doc-tag-chip {
@@ -4398,12 +5065,11 @@
 		align-items: center;
 		gap: 4px;
 		height: 24px;
-		padding: 0 5px 0 8px;
+		padding: 0 4px 0 8px;
 		border-radius: var(--radius-xs);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-family: var(--font-mono);
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-secondary);
 	}
@@ -4432,12 +5098,11 @@
 		flex: 1 1 160px;
 		min-width: 120px;
 		height: 24px;
-		padding: 0 4px;
-		border: 0;
+		padding: 0 6px;
+		border: 1px solid transparent;
 		border-radius: var(--radius-xs);
 		background: transparent;
-		font-family: var(--font-mono);
-		font-size: 12px;
+		font-size: 12.5px;
 		color: var(--ink-primary);
 		outline: none;
 	}
@@ -4447,21 +5112,89 @@
 	}
 
 	.doc-tag-input:focus {
+		border-color: var(--line-control);
 		background-color: var(--bg-subtle);
 	}
 
 	.preview-tag-chip {
 		display: inline-flex;
 		align-items: center;
-		height: 22px;
-		padding: 0 7px;
+		height: 24px;
+		padding: 0 8px;
 		border-radius: var(--radius-xs);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
-		font-family: var(--font-mono);
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-secondary);
+	}
+
+	/* Keyboard Shortcuts Dialog */
+	.sc-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 16px;
+		background-color: rgba(16, 18, 22, 0.36);
+	}
+
+	.sc-dialog {
+		width: 100%;
+		max-width: 440px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-md);
+		background-color: var(--bg-page);
+		box-shadow: var(--shadow-popover);
+		overflow: hidden;
+	}
+
+	.sc-head {
+		height: 48px;
+		padding: 0 16px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.sc-title {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink-primary);
+	}
+
+	.sc-body {
+		padding: 12px 16px 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.sc-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		min-height: 28px;
+		font-size: 13px;
+		color: var(--ink-secondary);
+	}
+
+	.sc-row > span:last-child {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.sb-sort-select:focus-visible,
+	.sb-quick-trigger:focus-visible,
+	.pub-fix-btn:focus-visible,
+	.folder-create-input:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	.editor-mode-wrap[hidden] {

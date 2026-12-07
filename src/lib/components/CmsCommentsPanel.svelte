@@ -83,6 +83,10 @@
 		}
 	}
 
+	function autofocus(node: HTMLInputElement) {
+		node.focus();
+	}
+
 	function openReply(commentId: string) {
 		if (replyOpenFor === commentId) {
 			replyOpenFor = null;
@@ -207,7 +211,7 @@
 			}}
 		></textarea>
 		<div class="cm-composer-foot">
-			<span class="cm-shortcut">Strg+Enter</span>
+			<span class="cm-shortcut"><kbd class="kbd">Strg</kbd> + <kbd class="kbd">Enter</kbd></span>
 			<button
 				type="submit"
 				class="cm-submit-btn"
@@ -218,7 +222,7 @@
 		</div>
 	</form>
 
-	<div class="cm-scroll" bind:this={listEl}>
+	<div class="cm-scroll" role="tabpanel" aria-label={filter === 'open' ? 'Offene Kommentare' : 'Erledigte Kommentare'} bind:this={listEl}>
 		{#if visibleComments.length === 0}
 			<div class="cm-empty">
 				{#if filter === 'open'}
@@ -285,7 +289,7 @@
 										class="cm-del-cancel"
 										onclick={() => (confirmDeleteFor = null)}
 									>
-										Nein
+										Abbrechen
 									</button>
 								{:else}
 									<button
@@ -357,6 +361,7 @@
 									id="cm-reply-{comment.id}"
 									type="text"
 									class="cm-reply-input"
+									use:autofocus
 									bind:value={replyDraft}
 									placeholder="Antworten …"
 									disabled={replyBusy}
@@ -516,10 +521,10 @@
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
-		gap: 6px;
-		padding: 6px 8px;
-		border-left: 2px solid var(--accent);
-		border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+		gap: 8px;
+		padding: 8px 10px;
+		border: 1px solid var(--accent);
+		border-radius: var(--radius-sm);
 		background-color: var(--accent-soft);
 	}
 
@@ -561,12 +566,12 @@
 		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-subtle);
-		font-family: var(--font-sans);
-		font-size: 12.5px;
-		line-height: 1.45;
+		font-family: var(--font-display);
+		font-size: 13px;
+		line-height: 1.48;
 		color: var(--ink-primary);
 		resize: vertical;
-		min-height: 64px;
+		min-height: 68px;
 		max-height: 160px;
 	}
 
@@ -588,8 +593,10 @@
 	}
 
 	.cm-shortcut {
-		font-family: var(--font-mono);
-		font-size: 10.5px;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 11px;
 		color: var(--ink-muted);
 	}
 
@@ -664,8 +671,8 @@
 	}
 
 	.cm-card--active {
-		border-color: #d97706;
-		box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.25);
+		border-color: var(--status-draft);
+		background-color: var(--bg-page);
 	}
 
 	.cm-card--resolved {
@@ -740,7 +747,7 @@
 	}
 
 	.cm-icon-btn--done {
-		color: #157347;
+		color: var(--status-live);
 	}
 
 	.cm-icon-btn--danger:hover {
@@ -749,8 +756,8 @@
 
 	.cm-del-confirm,
 	.cm-del-cancel {
-		height: 22px;
-		padding: 0 6px;
+		height: 24px;
+		padding: 0 8px;
 		border-radius: var(--radius-xs);
 		font-size: 11px;
 		font-weight: 500;
@@ -760,7 +767,7 @@
 	.cm-del-confirm {
 		border: 1px solid var(--status-danger);
 		background-color: var(--status-danger);
-		color: #ffffff;
+		color: var(--on-danger);
 	}
 
 	.cm-del-cancel {
@@ -771,18 +778,20 @@
 
 	.cm-quote-btn {
 		width: 100%;
-		padding: 5px 8px;
-		border: 0;
-		border-left: 2px solid #d97706;
-		border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-		background-color: rgba(217, 119, 6, 0.08);
+		padding: 6px 10px;
+		border: 1px solid var(--comment-border);
+		border-radius: var(--radius-sm);
+		background-color: var(--comment-bg);
 		text-align: left;
 		cursor: pointer;
-		transition: background-color 140ms var(--ease);
+		transition:
+			background-color 140ms var(--ease),
+			border-color 140ms var(--ease);
 	}
 
 	.cm-quote-btn:hover {
-		background-color: rgba(217, 119, 6, 0.15);
+		background-color: var(--comment-bg-hover);
+		border-color: var(--status-draft);
 	}
 
 	.cm-quote-text {
@@ -874,7 +883,7 @@
 		border: 1px solid var(--line-control);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-subtle);
-		font-family: var(--font-sans);
+		font-family: var(--font-display);
 		font-size: 12px;
 		color: var(--ink-primary);
 	}

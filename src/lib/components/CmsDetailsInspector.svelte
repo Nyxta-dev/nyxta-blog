@@ -1,10 +1,12 @@
 <script lang="ts">
 	import type { Post } from '#lib/server/db';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
+	import { formatGermanDate, formatIssueNumber, slugify } from '#lib/slug';
 	import { MAX_TAGS_PER_POST, normalizeSingleTag, normalizeTags } from '#lib/tags';
 
 	let {
 		post,
+		currentTitle = '',
 		slug,
 		slugValid,
 		publishedSlugChanged,
@@ -44,6 +46,7 @@
 		onConfirmDelete
 	}: {
 		post: Post;
+		currentTitle?: string;
 		slug: string;
 		slugValid: boolean;
 		publishedSlugChanged: boolean;
@@ -86,6 +89,40 @@
 	let coverFileInput: HTMLInputElement | undefined = $state();
 	let manualUrlOpen = $state(false);
 	let tagDraft = $state('');
+	let coverDragOver = $state(false);
+	let copiedUrl = $state(false);
+	let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const generatedSlug = $derived(slugify(currentTitle || post.title || ''));
+	const canRegenerateSlug = $derived(
+		Boolean(generatedSlug) && generatedSlug !== slug.trim()
+	);
+
+	async function copyPublicUrl() {
+		const targetSlug = (slug || post.slug || '').trim();
+		if (!targetSlug || typeof navigator === 'undefined' || !navigator.clipboard) return;
+		const fullUrl =
+			typeof window !== 'undefined'
+				? `${window.location.origin}/posts/${targetSlug}`
+				: `/posts/${targetSlug}`;
+		try {
+			await navigator.clipboard.writeText(fullUrl);
+			copiedUrl = true;
+			if (copyTimer) clearTimeout(copyTimer);
+			copyTimer = setTimeout(() => {
+				copiedUrl = false;
+			}, 1800);
+		} catch {}
+	}
+
+	function handleCoverDrop(e: DragEvent) {
+		e.preventDefault();
+		coverDragOver = false;
+		const file = e.dataTransfer?.files?.[0];
+		if (file && file.type.startsWith('image/')) {
+			onUploadCoverFile(file);
+		}
+	}
 
 	const availableSuggestions = $derived.by(() => {
 		const activeLower = new Set(tags.map((t) => t.toLowerCase()));
@@ -136,6 +173,31 @@
 	</header>
 
 	<div class="ins-scroll">
+		<section class="ins-section ins-section--meta" aria-label="Beitragsinformationen">
+			<dl class="ins-meta-grid">
+				<div class="ins-meta-item">
+					<dt>Status</dt>
+					<dd class="tabular">
+						{post.status === 'published'
+							? `Live${post.issue_number ? ` · ${formatIssueNumber(post.issue_number)}` : ''}`
+							: 'Entwurf'}
+					</dd>
+				</div>
+				<div class="ins-meta-item">
+					<dt>Autor</dt>
+					<dd>{post.author_name}</dd>
+				</div>
+				<div class="ins-meta-item">
+					<dt>{post.published_at ? 'Veröffentlicht' : 'Erstellt'}</dt>
+					<dd class="tabular">{formatGermanDate(post.published_at || post.created_at)}</dd>
+				</div>
+				<div class="ins-meta-item">
+					<dt>Aktualisiert</dt>
+					<dd class="tabular">{formatGermanDate(post.updated_at)}</dd>
+				</div>
+			</dl>
+		</section>
+
 		<section class="ins-section">
 			<h3 class="ins-section-title">Einordnung &amp; Adresse</h3>
 
@@ -221,7 +283,30 @@
 			</div>
 
 			<div class="ins-field">
-				<label for="cms-slug-input">URL-Slug</label>
+				<div class="ins-field-head">
+					<label for="cms-slug-input">URL-Slug</label>
+					<div class="ins-field-actions">
+						{#if canRegenerateSlug}
+							<button
+								type="button"
+								class="ins-text-btn"
+								title="Slug aus aktuellem Titel erzeugen"
+								onclick={() => onSlugChange(generatedSlug)}
+							>
+								Aus Titel
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="ins-text-btn"
+							class:ins-text-btn--ok={copiedUrl}
+							disabled={!slug.trim() && !post.slug}
+							onclick={() => void copyPublicUrl()}
+						>
+							{copiedUrl ? 'Kopiert' : 'URL kopieren'}
+						</button>
+					</div>
+				</div>
 				<div class="slug-box" class:slug-box--invalid={!slugValid}>
 					<span class="slug-prefix">/posts/</span>
 					<input
@@ -320,7 +405,19 @@
 					</div>
 				{/if}
 			{:else}
-				<div class="cover-empty">
+				<button
+					type="button"
+					class="cover-empty"
+					class:cover-empty--drag={coverDragOver}
+					disabled={uploading}
+					onclick={() => coverFileInput?.click()}
+					ondragover={(e) => {
+						e.preventDefault();
+						coverDragOver = true;
+					}}
+					ondragleave={() => (coverDragOver = false)}
+					ondrop={handleCoverDrop}
+				>
 					<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
 						<rect
 							x="2.5"
@@ -340,8 +437,8 @@
 							stroke-linejoin="round"
 						/>
 					</svg>
-					<span>Optionales Titelbild oder Drawing</span>
-				</div>
+					<span>{coverDragOver ? 'Bild hier ablegen' : 'Bild wählen oder ablegen'}</span>
+				</button>
 			{/if}
 
 			<input
@@ -588,6 +685,41 @@
 		border-bottom: 0;
 	}
 
+	.ins-section--meta {
+		padding: 12px 16px;
+		background-color: var(--bg-page);
+	}
+
+	.ins-meta-grid {
+		margin: 0;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px 12px;
+	}
+
+	.ins-meta-item {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.ins-meta-item dt {
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-muted);
+	}
+
+	.ins-meta-item dd {
+		margin: 0;
+		font-size: 12.5px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.ins-section-head {
 		display: flex;
 		align-items: center;
@@ -604,7 +736,20 @@
 	.ins-field {
 		display: flex;
 		flex-direction: column;
-		gap: 5px;
+		gap: 4px;
+	}
+
+	.ins-field-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	.ins-field-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 	}
 
 	.ins-field label {
@@ -656,13 +801,12 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-		height: 22px;
-		padding: 0 5px 0 7px;
+		height: 24px;
+		padding: 0 4px 0 8px;
 		border-radius: var(--radius-xs);
 		border: 1px solid var(--accent);
 		background-color: var(--accent-soft);
-		font-family: var(--font-mono);
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--accent);
 	}
@@ -706,14 +850,13 @@
 	}
 
 	.ins-tag-suggest {
-		height: 22px;
-		padding: 0 7px;
+		height: 24px;
+		padding: 0 8px;
 		border-radius: var(--radius-xs);
 		border: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
-		font-family: var(--font-mono);
-		font-size: 11px;
-		color: var(--ink-muted);
+		font-size: 11.5px;
+		color: var(--ink-secondary);
 		cursor: pointer;
 		transition:
 			border-color 120ms var(--ease),
@@ -819,6 +962,7 @@
 	.cover-empty {
 		aspect-ratio: 16 / 9;
 		width: 100%;
+		padding: 12px;
 		border-radius: var(--radius-md);
 		border: 1px dashed var(--line-control);
 		background-color: var(--bg-page);
@@ -827,8 +971,25 @@
 		align-items: center;
 		justify-content: center;
 		gap: 8px;
-		font-size: 12px;
-		color: var(--ink-muted);
+		font-size: 12.5px;
+		color: var(--ink-secondary);
+		cursor: pointer;
+		transition:
+			border-color 140ms var(--ease),
+			background-color 140ms var(--ease),
+			color 140ms var(--ease);
+	}
+
+	.cover-empty:hover:not(:disabled),
+	.cover-empty--drag {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.cover-empty:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
 	}
 
 	.cover-draw-bar {
@@ -956,7 +1117,7 @@
 	.ins-btn--danger-solid {
 		background-color: var(--status-danger);
 		border-color: var(--status-danger);
-		color: #ffffff;
+		color: var(--on-danger);
 	}
 
 	.ins-btn--danger-solid:hover:not(:disabled) {
@@ -972,9 +1133,23 @@
 		font-weight: 500;
 		color: var(--ink-muted);
 		cursor: pointer;
+		transition: color 120ms var(--ease);
 	}
 
-	.ins-text-btn--danger:hover {
+	.ins-text-btn:hover:not(:disabled) {
+		color: var(--accent);
+	}
+
+	.ins-text-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.ins-text-btn--ok {
+		color: var(--status-live);
+	}
+
+	.ins-text-btn--danger:hover:not(:disabled) {
 		color: var(--status-danger);
 	}
 
@@ -1030,7 +1205,8 @@
 	.ins-control:focus-visible,
 	.ins-btn:focus-visible,
 	.ins-text-btn:focus-visible,
-	.ins-disclosure-btn:focus-visible {
+	.ins-disclosure-btn:focus-visible,
+	.cover-empty:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}

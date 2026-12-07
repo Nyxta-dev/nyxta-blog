@@ -774,7 +774,8 @@
 </script>
 
 <div class="notion-shell" bind:this={rootEl}>
-	<div class="ribbon" role="toolbar" aria-label="Formatierung">
+	<div class="editor-sticky-chrome">
+		<div class="ribbon" role="toolbar" aria-label="Formatierung">
 		<div class="ribbon-group">
 			<button
 				type="button"
@@ -1041,15 +1042,19 @@
 		</div>
 
 		<div class="ribbon-right">
+			{#if uploading}
+				<span class="rb-upload-state" role="status" aria-live="polite">Lädt Bild …</span>
+			{/if}
 			<button
 				type="button"
 				class="rb-slash-btn"
 				onmousedown={(e) => e.preventDefault()}
 				onclick={triggerSlashFromButton}
 				title="Block-Menü öffnen (oder „/“ tippen)"
-				aria-label="Block-Menü öffnen"
+				aria-label="Block einfügen"
 			>
-				/
+				<span>Block</span>
+				<kbd class="kbd">/</kbd>
 			</button>
 			<button
 				type="button"
@@ -1138,7 +1143,7 @@
 			</button>
 			<button
 				type="button"
-				class="ctx-chip ctx-chip--danger"
+				class="ctx-chip ctx-chip--danger ctx-chip--push"
 				onclick={() => editor?.chain().focus().deleteTable().run()}
 			>
 				Tabelle löschen
@@ -1222,6 +1227,7 @@
 			</div>
 		</div>
 	{/if}
+	</div>
 
 	<input
 		bind:this={fileInputEl}
@@ -1520,16 +1526,20 @@
 		min-height: 520px;
 	}
 
-	.ribbon {
+	.editor-sticky-chrome {
 		position: sticky;
 		top: 0;
 		z-index: 12;
+		background-color: var(--bg-page);
+		margin-bottom: 20px;
+	}
+
+	.ribbon {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 2px;
-		padding: 6px 0;
-		margin-bottom: 18px;
+		gap: 4px;
+		padding: 8px 0;
 		background-color: var(--bg-page);
 		border-top: 1px solid var(--line-hairline);
 		border-bottom: 1px solid var(--line-hairline);
@@ -1538,14 +1548,22 @@
 	.ribbon-group {
 		display: inline-flex;
 		align-items: center;
-		gap: 1px;
+		gap: 2px;
 	}
 
 	.ribbon-right {
 		margin-left: auto;
 		display: inline-flex;
 		align-items: center;
-		gap: 2px;
+		gap: 4px;
+	}
+
+	.rb-upload-state {
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--accent);
+		padding: 0 8px;
+		white-space: nowrap;
 	}
 
 	.rb-sep {
@@ -1560,10 +1578,10 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 5px;
-		min-width: 28px;
-		height: 28px;
-		padding: 0 6px;
+		gap: 4px;
+		min-width: 32px;
+		height: 32px;
+		padding: 0 8px;
 		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
 		background: transparent;
@@ -1575,7 +1593,12 @@
 		transition:
 			background-color 120ms var(--ease),
 			color 120ms var(--ease),
-			border-color 120ms var(--ease);
+			border-color 120ms var(--ease),
+			transform 100ms var(--ease);
+	}
+
+	.rb-btn:active:not(:disabled) {
+		transform: scale(0.97);
 	}
 
 	.rb-btn--heading {
@@ -1612,25 +1635,32 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 26px;
-		height: 26px;
-		margin-right: 2px;
+		gap: 6px;
+		height: 32px;
+		padding: 0 8px;
+		margin-right: 4px;
 		border: 1px solid var(--line-hairline);
-		border-radius: var(--radius-xs);
-		background-color: var(--bg-subtle);
-		font-family: var(--font-mono);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
 		font-size: 12px;
 		font-weight: 500;
-		color: var(--ink-muted);
+		color: var(--ink-secondary);
 		cursor: pointer;
 		transition:
 			border-color 120ms var(--ease),
-			color 120ms var(--ease);
+			background-color 120ms var(--ease),
+			color 120ms var(--ease),
+			transform 100ms var(--ease);
 	}
 
 	.rb-slash-btn:hover {
 		border-color: var(--line-control);
+		background-color: var(--bg-subtle);
 		color: var(--ink-primary);
+	}
+
+	.rb-slash-btn:active {
+		transform: scale(0.97);
 	}
 
 	/* Contextual Block Bar */
@@ -1639,8 +1669,8 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-		padding: 10px 12px;
-		margin-bottom: 16px;
+		padding: 8px 12px;
+		margin-top: 8px;
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-md);
 		background-color: var(--bg-subtle);
@@ -1734,6 +1764,11 @@
 
 	.ctx-chip--danger:hover:not(:disabled) {
 		border-color: var(--status-danger);
+		background-color: var(--danger-soft);
+	}
+
+	.ctx-chip--push {
+		margin-left: auto;
 	}
 
 	.draw-ctx-row {
@@ -2135,9 +2170,9 @@
 		position: absolute;
 		top: -1.4em;
 		left: -2px;
-		padding: 2px 5px;
-		border-radius: 3px 3px 3px 0;
-		font-family: var(--font-sans);
+		padding: 2px 6px;
+		border-radius: var(--radius-xs);
+		font-family: var(--font-display);
 		font-size: 11px;
 		font-style: normal;
 		font-weight: 600;
@@ -2150,27 +2185,27 @@
 	}
 
 	.editor-mount :global(.comment-highlight) {
-		background-color: rgba(217, 119, 6, 0.14);
-		border-bottom: 2px solid rgba(217, 119, 6, 0.58);
-		border-radius: 2px;
-		padding: 0 1px;
+		background-color: var(--comment-bg);
+		border-bottom: 2px solid var(--comment-border);
+		border-radius: var(--radius-xs);
+		padding: 0 2px;
 		cursor: pointer;
 		transition:
-			background-color 140ms ease,
-			border-color 140ms ease;
+			background-color 140ms var(--ease),
+			border-color 140ms var(--ease);
 	}
 
 	.editor-mount :global(.comment-highlight:hover) {
-		background-color: rgba(217, 119, 6, 0.24);
+		background-color: var(--comment-bg-hover);
 	}
 
 	.editor-mount :global(.comment-highlight--active) {
-		background-color: rgba(217, 119, 6, 0.28);
-		border-bottom-color: #d97706;
+		background-color: var(--comment-bg-active);
+		border-bottom-color: var(--status-draft);
 	}
 
 	.editor-mount :global(.comment-highlight--resolved) {
-		background-color: rgba(113, 113, 122, 0.12);
+		background-color: var(--bg-raised);
 		border-bottom-style: dashed;
 		border-bottom-color: var(--ink-muted);
 	}
@@ -2178,6 +2213,21 @@
 	.editor-mount :global(.comment-highlight--pending) {
 		background-color: var(--accent-soft);
 		border-bottom: 2px solid var(--accent);
+	}
+
+	@media (hover: none), (pointer: coarse) {
+		.rb-btn,
+		.rb-slash-btn {
+			min-width: 36px;
+			height: 36px;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.rb-btn:active:not(:disabled),
+		.rb-slash-btn:active {
+			transform: none;
+		}
 	}
 
 	@media (max-width: 760px) {
