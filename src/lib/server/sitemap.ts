@@ -80,6 +80,7 @@ export function buildRobotsTxt(siteUrl: string): string {
 Allow: /
 Disallow: /cms
 Disallow: /api/
+Disallow: /stats/
 
 Sitemap: ${base}/sitemap.xml
 `;

@@ -73,8 +73,9 @@
 
 			<h2>Datenschutz</h2>
 			<p>
-				Informationen zum Umgang mit technischen Verbindungsdaten und zum Verzicht auf Cookies und
-				Tracking findest du in unserer <a href="/datenschutz">Datenschutzerklärung</a>.
+				Informationen zum Umgang mit technischen Verbindungsdaten, zum Verzicht auf Cookies sowie zur
+				selbst gehosteten, cookielosen Reichweitenmessung findest du in unserer
+				<a href="/datenschutz">Datenschutzerklärung</a>.
 			</p>
 		</div>
 	</article>

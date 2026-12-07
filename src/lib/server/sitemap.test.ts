@@ -55,6 +55,7 @@ describe('sitemap.xml & robots.txt', () => {
 		expect(txt).toContain('Allow: /');
 		expect(txt).toContain('Disallow: /cms');
 		expect(txt).toContain('Disallow: /api/');
+		expect(txt).toContain('Disallow: /stats/');
 		expect(txt).toContain('Sitemap: https://nyxta.dev/sitemap.xml');
 	});
 });

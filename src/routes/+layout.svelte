@@ -21,7 +21,25 @@
 	let { data, children } = $props();
 
 	const isCms = $derived(page.url.pathname.startsWith('/cms'));
+	const showAnalytics = $derived(
+		Boolean(data.analytics.enabled && data.analytics.websiteId && !isCms && !data.session)
+	);
 </script>
+
+<svelte:head>
+	{#if showAnalytics}
+		<script
+			defer
+			src={data.analytics.scriptSrc}
+			data-website-id={data.analytics.websiteId}
+			data-host-url={data.analytics.hostUrl}
+			data-domains={data.analytics.domains ?? undefined}
+			data-do-not-track="true"
+			data-exclude-search="true"
+			data-exclude-hash="true"
+		></script>
+	{/if}
+</svelte:head>
 
 {#if isCms}
 	{@render children()}

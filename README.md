@@ -12,6 +12,7 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 - **KI-Agenten & Markdown-First:** Jeder Beitrag ist direkt als Roh-Markdown mit YAML-Frontmatter unter `/posts/<slug>.md` sowie per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt` und `/llms-full.txt` sowie eine `AGENTS.md` für das Setup.
 - **Selbst gehostete Schriften:** `Archivo`, `Source Serif 4` und `IBM Plex Mono` lokal eingebettet über `@fontsource` (keine externen Requests).
 - **Impressum & Datenschutz (`/impressum`, `/datenschutz`):** Konfigurierbar über Umgebungsvariablen (`IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, optional `IMPRINT_PHONE`), damit keine Privatadressen im öffentlichen Repository landen.
+- **Datenschutzfreundliche Webanalyse (optional, selbst gehostetes Umami):** Cookielose Reichweitenmessung über First-Party-Proxy (`/stats/script.js`, `/stats/api/send`) bei gesetzten `UMAMI_INTERNAL_URL` und `UMAMI_WEBSITE_ID`. Keine Drittanbieter-Verbindungen, keine Cookies, server- und clientseitige Respektierung von `DNT`/`Sec-GPC`, automatischer Ausschluss von `/cms` und angemeldeten Redakteuren sowie Opt-out-Schalter unter `/datenschutz`.
 
 ## Schnellstart lokal
 

@@ -2,11 +2,15 @@
 	let { data } = $props();
 	const legal = $derived(data.legal);
 	const hasAddress = $derived(Boolean(legal.name && legal.street && legal.city));
+	const analyticsConfigured = $derived(Boolean(data.analyticsConfigured));
 </script>
 
 <svelte:head>
 	<title>Datenschutz — nyxta.dev</title>
-	<meta name="description" content="Datenschutzerklärung für nyxta.dev: kein Tracking, keine Werbe-Cookies, lokale Schriftarten und selbst gehostete Infrastruktur." />
+	<meta
+		name="description"
+		content="Datenschutzerklärung für nyxta.dev: keine Cookies für Leser, lokale Schriftarten, selbst gehostete Infrastruktur und datensparsamer Betrieb."
+	/>
 </svelte:head>
 
 <div class="wrap legal-shell">
@@ -15,9 +19,17 @@
 
 		<div class="prose">
 			<p>
-				Kurzfassung: Auf nyxta.dev gibt es kein Tracking, keine Webanalyse, keine Werbung, keine
-				eingebundenen Drittanbieter-Skripte und für reguläre Leserinnen und Leser keine Cookies. Wir
-				erheben keine Nutzerprofile und sammeln keine persönlichen Daten.
+				Kurzfassung: Auf nyxta.dev gibt es keine Werbe-Tracker, keine Drittanbieter-Skripte und für
+				reguläre Leserinnen und Leser <strong>keine Cookies</strong>.
+				{#if analyticsConfigured}
+					Für eine rein aggregierte, datensparsame Reichweitenmessung setzen wir ausschließlich eine
+					selbst gehostete, cookiefreie Umami-Instanz über unseren eigenen First-Party-Proxy
+					(<code>/stats/</code>) ein und respektieren <code>Do Not Track</code> sowie
+					<code>Global Privacy Control</code>.
+				{:else}
+					Es findet keine Webanalyse statt; es wird kein Cookie-Banner benötigt, weil keine
+					einwilligungspflichtigen Dienste geladen werden.
+				{/if}
 			</p>
 
 			<h2>1. Verantwortlicher</h2>
@@ -48,8 +60,8 @@
 				Bei jedem Aufruf der Website verarbeitet der Webserver bzw. Reverse-Proxy aus technischen
 				Gründen kurzzeitig Verbindungsdaten (IP-Adresse, Zeitstempel, aufgerufene URL,
 				HTTP-Statuscode, übertragene Datenmenge und User-Agent). Diese Verarbeitung ist notwendig, um
-				die Seite auszuliefern und automatisierte Angriffe, Scanner sowie Missbrauch über unsere
-				selbst betriebene Web Application Firewall (CrowdSec) abzuwehren.
+				die Seite und Dateidownloads auszuliefern und automatisierte Angriffe, Scanner sowie Missbrauch
+				über unsere selbst betriebene Web Application Firewall (CrowdSec) abzuwehren.
 			</p>
 			<p>
 				Rechtsgrundlage ist unser berechtigtes Interesse an einem sicheren und stabilen Betrieb der
@@ -59,12 +71,29 @@
 				Angriffserkennung nicht mehr erforderlich sind.
 			</p>
 
-			<h2>3. Keine Cookies, kein Tracking, lokale Schriftarten</h2>
+			<h2>3. Keine Cookies, lokale Schriftarten &amp; datensparsame Reichweitenmessung</h2>
 			<p>
-				Beim Lesen von nyxta.dev werden <strong>keine Cookies</strong> gesetzt. Alle verwendeten
-				Schriftarten (<code>Archivo</code>, <code>Source Serif 4</code> und <code>IBM Plex Mono</code>)
-				werden direkt von unserem eigenen Server ausgeliefert — dein Browser baut beim Besuch keine
-				Verbindungen zu externen Font-CDNs, Analyse-Anbietern oder sozialen Netzwerken auf.
+				Beim Lesen, Filtern und Durchsuchen von nyxta.dev sowie beim Herunterladen von Vorlagen werden
+				<strong>keine Cookies</strong> gesetzt. Alle verwendeten Schriftarten
+				(<code>Montserrat</code> und <code>IBM Plex Mono</code>) werden direkt von unserem eigenen
+				Server ausgeliefert — dein Browser baut beim Besuch keine Verbindungen zu externen Font-CDNs,
+				Analyse-Anbietern oder sozialen Netzwerken auf.
+			</p>
+			{#if analyticsConfigured}
+				<p>
+					<strong>Cookiefreie Reichweitenmessung (Umami, selbst gehostet):</strong> Zur technischen
+					Einordnung, welche Beiträge und Bibliotheksbereiche gelesen werden, verwenden wir eine
+					selbst gehostete Umami-Instanz über den eigenen Endpunkt <code>/stats/</code>. Dabei werden
+					weder Cookies noch <code>localStorage</code>-Kennungen gesetzt und keine Daten an Dritte
+					übertragen. Signale wie <code>DNT: 1</code> oder <code>Sec-GPC: 1</code> sowie angemeldete
+					Redaktionssitzungen schalten die Erfassung vollständig ab (Rechtsgrundlage: Art. 6 Abs. 1
+					lit. f DSGVO).
+				</p>
+			{/if}
+			<p>
+				<strong>Suche und Filter:</strong> Filter- und Suchparameter (z. B. <code>?topic=…</code>,
+				<code>?mitre=…</code>, <code>?q=…</code>) werden ausschließlich als URL-Parameter verarbeitet,
+				um Suchergebnisse teilbar zu machen. Es werden dabei keine personenbezogenen Profile gebildet.
 			</p>
 			<p>
 				<strong>Hell-/Dunkelmodus (localStorage):</strong> Wenn du oben rechts aktiv zwischen hellem
@@ -74,30 +103,41 @@
 				erfolgt allein auf deinen ausdrücklichen Wunsch (§ 25 Abs. 2 Nr. 2 TDDDG).
 			</p>
 
-			<h2>4. Redaktionsbereich (/cms)</h2>
+			<h2>4. Externe Links und gekennzeichnete Partnerlinks</h2>
+			<p>
+				Unsere Inhalte enthalten Links zu externen Dokumentationen, Standards (z. B. MITRE ATT&amp;CK)
+				und gegebenenfalls als <strong>„Werbung“</strong> gekennzeichnete Partnerlinks (siehe
+				<a href="/partnerhinweise">Partnerhinweise</a>). Erst wenn du aktiv auf einen externen Link
+				klickst, verlässt du nyxta.dev; ab diesem Zeitpunkt gilt die Datenschutzerklärung des jeweiligen
+				Zielanbieters. Durch <code>Referrer-Policy: strict-origin-when-cross-origin</code> wird dabei
+				höchstens der Ursprung (<code>nyxta.dev</code>), nicht aber der vollständige Pfad übertragen.
+			</p>
+
+			<h2>5. Redaktionsbereich (/cms)</h2>
 			<p>
 				Der Bereich unter <code>/cms</code> ist ein geschlossener Zugang ausschließlich für die
-				Autorinnen und Autoren dieses Blogs. Erst beim gezielten Aufruf der Anmeldung werden
+				Autorinnen und Autoren dieses Angebots. Erst beim gezielten Aufruf der Anmeldung werden
 				technisch notwendige, verschlüsselt übertragene <code>HttpOnly</code>-Cookies
 				(<code>nyxta_blog_oidc</code>, <code>nyxta_blog_session</code>) für die Anmeldung über unseren
 				eigenen Identitätsdienst gesetzt (§ 25 Abs. 2 Nr. 2 TDDDG, Art. 6 Abs. 1 lit. f DSGVO).
 				Normale Besucherinnen und Besucher erhalten diese Cookies zu keinem Zeitpunkt.
 			</p>
 
-			<h2>5. Kontaktaufnahme per E-Mail</h2>
+			<h2>6. Kontaktaufnahme per E-Mail</h2>
 			<p>
 				Wenn du uns per E-Mail kontaktierst, verwenden wir deine Angaben ausschließlich zur
 				Bearbeitung deiner Nachricht (Art. 6 Abs. 1 lit. b bzw. lit. f DSGVO) und löschen sie, sobald
 				das Anliegen abgeschlossen ist und keine gesetzlichen Aufbewahrungspflichten entgegenstehen.
 			</p>
 
-			<h2>6. Deine Rechte</h2>
+			<h2>7. Deine Rechte</h2>
 			<p>
 				Du hast nach der DSGVO das Recht auf Auskunft (Art. 15), Berichtigung (Art. 16), Löschung
 				(Art. 17), Einschränkung der Verarbeitung (Art. 18), Datenübertragbarkeit (Art. 20) sowie
 				Widerspruch gegen Verarbeitungen auf Grundlage von Art. 6 Abs. 1 lit. f DSGVO (Art. 21).
-				Hinweis: Da wir für reguläre Seitenbesuche keine Nutzerkonten und kein Tracking betreiben,
-				liegen uns über normale Besuche in der Regel keine personenbezogenen Bestandsdaten vor.
+				Hinweis: Da wir für reguläre Seitenbesuche keine Nutzerkonten und keine personenbezogenen
+				Profile betreiben, liegen uns über normale Besuche in der Regel keine personenbezogenen
+				Bestandsdaten vor.
 			</p>
 			<p>
 				Zudem hast du das Recht, dich bei einer Datenschutz-Aufsichtsbehörde zu beschweren (Art. 77

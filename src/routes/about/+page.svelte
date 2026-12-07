@@ -34,8 +34,9 @@
 			</p>
 			<h2>Rechtliches</h2>
 			<p>
-				Angaben gemäß § 5 DDG stehen im <a href="/impressum">Impressum</a>, Hinweise zum
-				Verzicht auf Tracking und Cookies in der <a href="/datenschutz">Datenschutzerklärung</a>.
+				Angaben gemäß § 5 DDG stehen im <a href="/impressum">Impressum</a>, Hinweise zum Verzicht auf
+				Cookies sowie zu unserer selbst gehosteten, cookielosen Reichweitenmessung in der
+				<a href="/datenschutz">Datenschutzerklärung</a>.
 			</p>
 		</div>
 	</div>
