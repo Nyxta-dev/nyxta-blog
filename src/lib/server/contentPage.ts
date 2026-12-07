@@ -1,0 +1,242 @@
+import { error, redirect } from '@sveltejs/kit';
+import {
+	getPostBySlug,
+	listDrawingUploadSummaries,
+	listFolders,
+	listMitreTechniques,
+	listPublishedPosts,
+	listTags,
+	listTopics,
+	type Post
+} from './db';
+import { estimateReadingMinutes, renderMarkdownWithHeadings, sanitizeRenderedHtml } from './markdown';
+import {
+	autoLinkGlossaryHtml,
+	findBacklinks,
+	resolveGuideSteps,
+	resolveRelatedPosts
+} from './linking';
+import { formatPostAsMarkdown, markdownResponse } from './agentMarkdown';
+import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
+import {
+	SECTION_CONFIGS,
+	contentUrlForItem,
+	getLicenseInfo,
+	isComplianceTopic,
+	isReviewOverdue,
+	markdownUrlForItem,
+	type ContentType
+} from '#lib/contentModel';
+
+export interface FolderFilterOption {
+	value: string;
+	label: string;
+	count: number;
+}
+
+export async function loadSectionOverview(type: ContentType, url: URL) {
+	const activeTopic = url.searchParams.get('topic')?.trim() || '';
+	const activeFolder = url.searchParams.get('folder')?.trim() || '';
+	const activeTag = url.searchParams.get('tag')?.trim() || '';
+	const activeMitre = url.searchParams.get('mitre')?.trim().toUpperCase() || '';
+	const activeQuery = url.searchParams.get('q')?.trim() || '';
+
+	const [items, allOfType, topics, tags, mitreTechniques, folders] = await Promise.all([
+		listPublishedPosts({
+			type,
+			topic: activeTopic || undefined,
+			folder: activeFolder || undefined,
+			tag: activeTag || undefined,
+			mitre: activeMitre || undefined,
+			q: activeQuery || undefined
+		}),
+		listPublishedPosts({ type }),
+		listTopics(type),
+		listTags(type),
+		listMitreTechniques(type),
+		listFolders()
+	]);
+
+	// Build folder options actually present among published items of this type
+	const folderMap = new Map<string, FolderFilterOption>();
+	for (const p of allOfType) {
+		if (p.folder_id === null) continue;
+		const segs = buildFolderPathSegments(p.folder_id, folders);
+		const value = segs.join('/');
+		const label = buildFolderBreadcrumb(p.folder_id, folders);
+		if (!value || !label) continue;
+		const existing = folderMap.get(value);
+		if (existing) existing.count++;
+		else folderMap.set(value, { value, label, count: 1 });
+	}
+	const folderOptions = [...folderMap.values()].sort((a, b) =>
+		a.label.localeCompare(b.label, 'de', { sensitivity: 'base' })
+	);
+
+	const enriched = items.map((p) => ({
+		...p,
+		url: contentUrlForItem(p),
+		folderLabel: buildFolderBreadcrumb(p.folder_id, folders),
+		readingMinutes: estimateReadingMinutes(p.body_md),
+		licenseInfo: getLicenseInfo(p.license, p.type)
+	}));
+
+	return {
+		section: SECTION_CONFIGS[type],
+		items: enriched,
+		totalInSection: allOfType.length,
+		activeTopic,
+		activeFolder,
+		activeTag,
+		activeMitre,
+		activeQuery,
+		topics,
+		tags,
+		mitreTechniques,
+		folderOptions
+	};
+}
+
+export async function loadContentDetail(options: {
+	slug: string;
+	expectedType: ContentType;
+	includeDrafts: boolean;
+	url: URL;
+	setHeaders?: (headers: Record<string, string>) => void;
+}) {
+	const post = await getPostBySlug(options.slug, options.includeDrafts);
+	if (!post) {
+		error(404, 'Inhalt nicht gefunden');
+	}
+
+	if (post.status !== 'published') {
+		options.setHeaders?.({ 'Cache-Control': 'private, no-store' });
+	}
+
+	// Preserve existing /posts/<slug> links by redirecting non-beitrag items to their canonical section URL
+	if (post.type !== options.expectedType) {
+		const target = contentUrlForItem(post);
+		redirect(post.status === 'published' ? 301 : 302, `${target}${options.url.search}`);
+	}
+
+	const [allPublished, drawingUploads, folders] = await Promise.all([
+		listPublishedPosts(),
+		listDrawingUploadSummaries(),
+		listFolders()
+	]);
+	const drawingUploadUrls = new Set(drawingUploads.map((u) => u.url));
+	const glossaryEntries = allPublished.filter((p) => p.type === 'glossar');
+
+	const sameTypePublished = allPublished.filter((p) => p.type === post.type);
+	const idx = sameTypePublished.findIndex((p) => p.slug === post.slug);
+	const newerPost = idx > 0 ? sameTypePublished[idx - 1] : null;
+	const olderPost = idx >= 0 && idx < sameTypePublished.length - 1 ? sameTypePublished[idx + 1] : null;
+
+	const rendered = renderMarkdownWithHeadings(post.body_md, { drawingUploadUrls });
+	const bodyHtml = sanitizeRenderedHtml(autoLinkGlossaryHtml(rendered.html, glossaryEntries, post.slug));
+
+	const relatedPosts = resolveRelatedPosts(post, allPublished);
+	const backlinks = findBacklinks(post.slug, allPublished);
+	const licenseInfo = getLicenseInfo(post.license, post.type);
+	const complianceNotice = isComplianceTopic(post.topic);
+	const reviewOverdue = isReviewOverdue(post.reviewed_at, post.review_interval);
+
+	// Guided view for `leitfaden` (Issue #6)
+	let guideSteps: Array<{
+		stepNumber: number;
+		slug: string;
+		title: string;
+		excerpt: string;
+		url: string;
+		stepUrl: string;
+		estimated_time?: string;
+		readingMinutes: number;
+	}> = [];
+	let activeStep: {
+		stepNumber: number;
+		totalSteps: number;
+		post: Post;
+		bodyHtml: string;
+		readingMinutes: number;
+		prevUrl: string | null;
+		nextUrl: string | null;
+		prevTitle: string | null;
+		nextTitle: string | null;
+		overviewUrl: string;
+	} | null = null;
+
+	if (post.type === 'leitfaden') {
+		const resolved = resolveGuideSteps(post, allPublished);
+		const overviewUrl = contentUrlForItem(post);
+		guideSteps = resolved.map((stepPost, i) => ({
+			stepNumber: i + 1,
+			slug: stepPost.slug,
+			title: stepPost.title,
+			excerpt: stepPost.excerpt || stepPost.meta?.short || '',
+			url: contentUrlForItem(stepPost),
+			stepUrl: `${overviewUrl}?schritt=${i + 1}`,
+			estimated_time: stepPost.meta?.estimated_time,
+			readingMinutes: estimateReadingMinutes(stepPost.body_md)
+		}));
+
+		const rawStep = options.url.searchParams.get('schritt');
+		if (rawStep !== null) {
+			const requestedNum = Number.parseInt(rawStep, 10);
+			if (Number.isFinite(requestedNum) && requestedNum >= 1 && requestedNum <= resolved.length) {
+				const stepPost = resolved[requestedNum - 1];
+				const stepRendered = renderMarkdownWithHeadings(stepPost.body_md, { drawingUploadUrls });
+				const stepBodyHtml = sanitizeRenderedHtml(
+					autoLinkGlossaryHtml(stepRendered.html, glossaryEntries, stepPost.slug)
+				);
+				const prevStep = requestedNum > 1 ? resolved[requestedNum - 2] : null;
+				const nextStep = requestedNum < resolved.length ? resolved[requestedNum] : null;
+				activeStep = {
+					stepNumber: requestedNum,
+					totalSteps: resolved.length,
+					post: stepPost,
+					bodyHtml: stepBodyHtml,
+					readingMinutes: estimateReadingMinutes(stepPost.body_md),
+					prevUrl: prevStep ? `${overviewUrl}?schritt=${requestedNum - 1}` : null,
+					nextUrl: nextStep ? `${overviewUrl}?schritt=${requestedNum + 1}` : null,
+					prevTitle: prevStep?.title ?? null,
+					nextTitle: nextStep?.title ?? null,
+					overviewUrl
+				};
+			}
+		}
+	}
+
+	return {
+		section: SECTION_CONFIGS[post.type],
+		post: {
+			...post,
+			canonicalPath: contentUrlForItem(post),
+			markdownPath: markdownUrlForItem(post),
+			folderLabel: buildFolderBreadcrumb(post.folder_id, folders),
+			coverIsDrawing: Boolean(post.cover_image && drawingUploadUrls.has(post.cover_image)),
+			readingMinutes: estimateReadingMinutes(post.body_md),
+			bodyHtml,
+			headings: rendered.headings
+		},
+		licenseInfo,
+		complianceNotice,
+		reviewOverdue,
+		relatedPosts,
+		backlinks,
+		guideSteps,
+		activeStep,
+		newerPost: newerPost ? { ...newerPost, url: contentUrlForItem(newerPost) } : null,
+		olderPost: olderPost ? { ...olderPost, url: contentUrlForItem(olderPost) } : null
+	};
+}
+
+export async function serveMarkdownPost(slug: string, includeDrafts: boolean): Promise<Response> {
+	const [post, folders] = await Promise.all([getPostBySlug(slug, includeDrafts), listFolders()]);
+	if (!post) {
+		error(404, 'Inhalt nicht gefunden');
+	}
+	const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
+	return markdownResponse(formatPostAsMarkdown(post, undefined, { folderPath }), {
+		'Cache-Control': post.status === 'published' ? 'public, max-age=120' : 'private, no-store'
+	});
+}

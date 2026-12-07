@@ -31,6 +31,7 @@ for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
 function makePost(overrides: Partial<Post> & Pick<Post, 'id' | 'slug' | 'title'>): Post {
 	return {
 		issue_number: 1,
+		type: 'beitrag',
 		excerpt: 'Kurzfassung',
 		body_md: 'Inhalt',
 		topic: 'SOC',
@@ -41,6 +42,13 @@ function makePost(overrides: Partial<Post> & Pick<Post, 'id' | 'slug' | 'title'>
 		author_name: 'Cedric',
 		author_handle: 'cedric',
 		status: 'published',
+		reviewed_at: '2026-12-01',
+		review_interval: '12m',
+		license: 'CC-BY-SA-4.0',
+		related: [],
+		sources: [],
+		ai_assist: null,
+		meta: {},
 		published_at: '2026-12-01T10:00:00Z',
 		created_at: '2026-12-01T10:00:00Z',
 		updated_at: '2026-12-01T10:00:00Z',
@@ -81,11 +89,11 @@ describe('getUmamiDashboardConfig & range helpers', () => {
 			dashboardUrl: null
 		});
 
-		process.env.UMAMI_INTERNAL_URL = 'http://analytics.tenant-root.svc.cozy.local';
+		process.env.UMAMI_INTERNAL_URL = 'http://umami.internal:3000';
 		process.env.UMAMI_WEBSITE_ID = VALID_UUID;
 		process.env.UMAMI_API_PREFIX = '/../bad';
 		process.env.UMAMI_TIMEZONE = 'Not/A_Zone';
-		process.env.UMAMI_DASHBOARD_URL = 'https://analytics.nyxta.dev/';
+		process.env.UMAMI_DASHBOARD_URL = 'https://umami.nyxta.dev/';
 
 		expect(getUmamiDashboardConfig()).toMatchObject({
 			trackingConfigured: true,
@@ -93,7 +101,7 @@ describe('getUmamiDashboardConfig & range helpers', () => {
 			authMode: 'none',
 			apiPrefix: '/api',
 			timezone: 'Europe/Berlin',
-			dashboardUrl: 'https://analytics.nyxta.dev'
+			dashboardUrl: 'https://umami.nyxta.dev'
 		});
 
 		process.env.UMAMI_API_TOKEN = 'umami_secret_token';
@@ -189,14 +197,23 @@ describe('Umami response normalizers (v2 & v3)', () => {
 });
 
 describe('enrichPagesWithPosts', () => {
-	it('matches post paths to CMS content and aggregates sections and topics', () => {
+	it('matches canonical and legacy paths to CMS content and aggregates sections and topics', () => {
 		const posts: Post[] = [
 			makePost({
 				id: 10,
 				issue_number: 4,
+				type: 'beitrag',
 				slug: 'crowdsec-waf',
 				title: 'CrowdSec WAF im Betrieb',
 				topic: 'Netzwerk'
+			}),
+			makePost({
+				id: 22,
+				issue_number: null,
+				type: 'use-case',
+				slug: 'kerberoasting',
+				title: 'Kerberoasting erkennen',
+				topic: 'Detection Engineering'
 			})
 		];
 
@@ -204,26 +221,39 @@ describe('enrichPagesWithPosts', () => {
 			[
 				{ label: '/posts/crowdsec-waf/', value: 80, sharePct: 0 },
 				{ label: '/posts/crowdsec-waf?ref=hn', value: 20, sharePct: 0 },
-				{ label: '/', value: 60, sharePct: 0 },
-				{ label: '/kontakt', value: 40, sharePct: 0 },
+				{ label: '/use-cases/kerberoasting', value: 50, sharePct: 0 },
+				{ label: '/posts/kerberoasting', value: 10, sharePct: 0 },
+				{ label: '/', value: 40, sharePct: 0 },
 				{ label: '/cms/analytics', value: 999, sharePct: 0 }
 			],
 			posts
 		);
 
+		// /cms/* must be excluded; /posts/crowdsec-waf/ and ?ref=hn merged to 100
 		expect(result.pages.map((p) => [p.path, p.views, p.editUrl])).toEqual([
 			['/posts/crowdsec-waf', 100, '/cms?id=10'],
-			['/', 60, null],
-			['/kontakt', 40, null]
+			['/use-cases/kerberoasting', 50, '/cms?id=22'],
+			['/', 40, null],
+			['/posts/kerberoasting', 10, '/cms?id=22']
 		]);
 
+		expect(result.pages[0]).toMatchObject({
+			title: 'CrowdSec WAF im Betrieb',
+			issueNumber: 4,
+			sectionKey: 'beitrag',
+			topic: 'Netzwerk',
+			sharePct: 50
+		});
+
 		expect(result.sections).toEqual([
-			{ key: 'post', label: 'Beiträge', views: 100, sharePct: 50, matchedPages: 1 },
-			{ key: 'site', label: 'Startseite & Meta', views: 100, sharePct: 50, matchedPages: 2 }
+			{ key: 'beitrag', label: 'Beiträge', views: 100, sharePct: 50, matchedPages: 1 },
+			{ key: 'use-case', label: 'Use Cases', views: 60, sharePct: 30, matchedPages: 2 },
+			{ key: 'site', label: 'Startseite & Meta', views: 40, sharePct: 20, matchedPages: 1 }
 		]);
 
 		expect(result.topics).toEqual([
-			{ topic: 'Netzwerk', views: 100, sharePct: 100, pages: 1 }
+			{ topic: 'Netzwerk', views: 100, sharePct: 62.5, pages: 1 },
+			{ topic: 'Detection Engineering', views: 60, sharePct: 37.5, pages: 2 }
 		]);
 	});
 });
@@ -242,11 +272,14 @@ describe('fetchAnalyticsDashboard', () => {
 	it('returns setup states cleanly when unconfigured or missing credentials, and supports demo mode', async () => {
 		const unconfigured = await fetchAnalyticsDashboard({ range: '30d', posts: samplePosts });
 		expect(unconfigured.status).toBe('not_configured');
+		expect(unconfigured.summary).toBeNull();
 
-		process.env.UMAMI_INTERNAL_URL = 'http://analytics.internal';
+		process.env.UMAMI_INTERNAL_URL = 'http://umami.internal:3000';
 		process.env.UMAMI_WEBSITE_ID = VALID_UUID;
 		const missingCreds = await fetchAnalyticsDashboard({ range: '30d', posts: samplePosts });
 		expect(missingCreds.status).toBe('missing_credentials');
+		expect(missingCreds.setup.trackingConfigured).toBe(true);
+		expect(missingCreds.setup.apiConfigured).toBe(false);
 
 		const demo = await fetchAnalyticsDashboard({ range: '7d', posts: samplePosts, demo: true });
 		expect(demo.status).toBe('ready');
@@ -255,45 +288,61 @@ describe('fetchAnalyticsDashboard', () => {
 		expect(demo.pages.some((p) => p.postId === 7 && p.editUrl === '/cms?id=7')).toBe(true);
 	});
 
-	it('authenticates with bearer token and fetches Umami v3 stats and metrics', async () => {
-		process.env.UMAMI_INTERNAL_URL = 'http://analytics.internal';
+	it('authenticates via login, retries on 401, and falls back from type=path to type=url', async () => {
+		process.env.UMAMI_INTERNAL_URL = 'http://umami.internal:3000';
 		process.env.UMAMI_WEBSITE_ID = VALID_UUID;
-		process.env.UMAMI_API_TOKEN = 'umami_test_token';
+		process.env.UMAMI_USERNAME = 'viewer';
+		process.env.UMAMI_PASSWORD = 'secret';
 
+		let loginCalls = 0;
+		let statsCalls = 0;
 		const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = new URL(String(input));
-			expect((init?.headers as Record<string, string>)?.Authorization).toBe(
-				'Bearer umami_test_token'
-			);
 
+			if (url.pathname === '/api/auth/login') {
+				loginCalls += 1;
+				return new Response(JSON.stringify({ token: `jwt-${loginCalls}` }), { status: 200 });
+			}
+
+			const authHeader = (init?.headers as Record<string, string>)?.Authorization;
 			if (url.pathname.endsWith('/stats')) {
+				statsCalls += 1;
+				if (statsCalls === 1) {
+					return new Response('Unauthorized', { status: 401 });
+				}
+				expect(authHeader).toBe('Bearer jwt-2');
 				return new Response(
 					JSON.stringify({
-						pageviews: 420,
-						visitors: 210,
-						visits: 260,
-						bounces: 78,
-						totaltime: 31200,
-						comparison: { pageviews: 350, visitors: 175, visits: 200, bounces: 80, totaltime: 20000 }
+						pageviews: { value: 420, prev: 350 },
+						visitors: { value: 210, prev: 175 },
+						visits: { value: 260, prev: 200 },
+						bounces: { value: 78, prev: 80 },
+						totaltime: { value: 31200, prev: 20000 }
 					}),
 					{ status: 200 }
 				);
 			}
+
 			if (url.pathname.endsWith('/active')) {
 				return new Response(JSON.stringify({ visitors: 2 }), { status: 200 });
 			}
+
 			if (url.pathname.endsWith('/pageviews')) {
 				return new Response(
 					JSON.stringify({
-						pageviews: [{ x: '2026-12-07T00:00:00Z', y: 420 }],
-						sessions: [{ x: '2026-12-07T00:00:00Z', y: 260 }]
+						pageviews: [{ x: '2026-12-07', y: 420 }],
+						sessions: [{ x: '2026-12-07', y: 260 }]
 					}),
 					{ status: 200 }
 				);
 			}
+
 			if (url.pathname.endsWith('/metrics')) {
 				const type = url.searchParams.get('type');
 				if (type === 'path') {
+					return new Response('Bad Request', { status: 400 });
+				}
+				if (type === 'url') {
 					return new Response(
 						JSON.stringify([
 							{ x: '/posts/siem-architektur', y: 300 },
@@ -302,8 +351,12 @@ describe('fetchAnalyticsDashboard', () => {
 						{ status: 200 }
 					);
 				}
+				if (type === 'referrer') {
+					return new Response(JSON.stringify([{ x: 'duckduckgo.com', y: 180 }]), { status: 200 });
+				}
 				return new Response(JSON.stringify([]), { status: 200 });
 			}
+
 			return new Response('Not Found', { status: 404 });
 		}) as unknown as typeof fetch;
 
@@ -313,7 +366,9 @@ describe('fetchAnalyticsDashboard', () => {
 			fetchImpl: mockFetch
 		});
 
+		expect(loginCalls).toBe(2);
 		expect(payload.status).toBe('ready');
+		expect(payload.demo).toBe(false);
 		expect(payload.summary?.activeVisitors).toBe(2);
 		expect(payload.summary?.pageviews.value).toBe(420);
 		expect(payload.pages[0]).toMatchObject({
@@ -323,5 +378,8 @@ describe('fetchAnalyticsDashboard', () => {
 			editUrl: '/cms?id=7',
 			views: 300
 		});
+		expect(payload.referrers).toEqual([
+			{ label: 'duckduckgo.com', value: 180, sharePct: 100 }
+		]);
 	});
 });

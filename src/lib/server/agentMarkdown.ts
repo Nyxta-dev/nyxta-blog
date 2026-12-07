@@ -1,5 +1,14 @@
 import type { Post } from './db';
 import { formatIssueNumber } from '#lib/slug';
+import {
+	CONTENT_TYPES,
+	SECTION_CONFIGS,
+	contentUrlForItem,
+	defaultLicenseForType,
+	markdownUrlForItem,
+	normalizeContentType,
+	type ContentType
+} from '#lib/contentModel';
 
 export function getPublicSiteUrl(): string {
 	return (process.env.PUBLIC_SITE_URL || process.env.ORIGIN || 'https://nyxta.dev').replace(/\/+$/, '');
@@ -7,6 +16,10 @@ export function getPublicSiteUrl(): string {
 
 function yamlEscape(value: string): string {
 	return JSON.stringify(value);
+}
+
+function yamlStringArray(values: string[]): string {
+	return `[${values.map((v) => yamlEscape(v)).join(', ')}]`;
 }
 
 export interface MarkdownExportOptions {
@@ -19,15 +32,20 @@ export function formatPostAsMarkdown(
 	siteUrl = getPublicSiteUrl(),
 	options: MarkdownExportOptions = {}
 ): string {
-	const canonical = `${siteUrl}/posts/${post.slug}`;
+	const type = normalizeContentType(post.type);
+	const canonical = `${siteUrl}${contentUrlForItem({ type, slug: post.slug })}`;
+	const markdownUrl = `${siteUrl}${markdownUrlForItem({ type, slug: post.slug })}`;
+	const license = (post.license || '').trim() || defaultLicenseForType(type);
+
 	const lines = [
 		'---',
 		`title: ${yamlEscape(post.title)}`,
+		`type: ${yamlEscape(type)}`,
 		`issue: ${yamlEscape(formatIssueNumber(post.issue_number))}`,
 		`topic: ${yamlEscape(post.topic)}`
 	];
 	if (Array.isArray(post.tags) && post.tags.length > 0) {
-		lines.push(`tags: [${post.tags.map((t) => yamlEscape(t)).join(', ')}]`);
+		lines.push(`tags: ${yamlStringArray(post.tags)}`);
 	}
 	if (options.includeStatus) {
 		lines.push(`status: ${yamlEscape(post.status)}`);
@@ -39,10 +57,27 @@ export function formatPostAsMarkdown(
 		`author: ${yamlEscape(post.author_name)}`,
 		`slug: ${yamlEscape(post.slug)}`,
 		`url: ${yamlEscape(canonical)}`,
-		`markdown_url: ${yamlEscape(`${canonical}.md`)}`,
+		`markdown_url: ${yamlEscape(markdownUrl)}`,
 		`published_at: ${yamlEscape(post.published_at || post.updated_at)}`,
 		`updated_at: ${yamlEscape(post.updated_at)}`
 	);
+	if (post.reviewed_at) {
+		lines.push(`reviewed_at: ${yamlEscape(post.reviewed_at)}`);
+	}
+	if (post.review_interval) {
+		lines.push(`review_interval: ${yamlEscape(post.review_interval)}`);
+	}
+	lines.push(`license: ${yamlEscape(license)}`);
+
+	if (post.ai_assist) {
+		lines.push(`ai_assist: ${yamlEscape(post.ai_assist)}`);
+	}
+	if (Array.isArray(post.related) && post.related.length > 0) {
+		lines.push(`related: ${yamlStringArray(post.related)}`);
+	}
+	if (Array.isArray(post.sources) && post.sources.length > 0) {
+		lines.push(`sources: ${yamlStringArray(post.sources)}`);
+	}
 	if (post.excerpt) {
 		lines.push(`excerpt: ${yamlEscape(post.excerpt)}`);
 	}
@@ -55,6 +90,33 @@ export function formatPostAsMarkdown(
 	if (post.cover_caption) {
 		lines.push(`cover_caption: ${yamlEscape(post.cover_caption)}`);
 	}
+
+	// Type-specific fields
+	const meta = post.meta ?? {};
+	if (meta.short) lines.push(`short: ${yamlEscape(meta.short)}`);
+	if (meta.aliases && meta.aliases.length > 0) lines.push(`aliases: ${yamlStringArray(meta.aliases)}`);
+	if (meta.en_term) lines.push(`en_term: ${yamlEscape(meta.en_term)}`);
+	if (meta.data_sources && meta.data_sources.length > 0) {
+		lines.push(`data_sources: ${yamlStringArray(meta.data_sources)}`);
+	}
+	if (meta.mitre_attack && meta.mitre_attack.length > 0) {
+		lines.push(`mitre_attack: ${yamlStringArray(meta.mitre_attack)}`);
+	}
+	if (meta.severity) lines.push(`severity: ${yamlEscape(meta.severity)}`);
+	if (meta.maturity) lines.push(`maturity: ${yamlEscape(meta.maturity)}`);
+	if (meta.false_positives && meta.false_positives.length > 0) {
+		lines.push(`false_positives: ${yamlStringArray(meta.false_positives)}`);
+	}
+	if (meta.format) lines.push(`format: ${yamlEscape(meta.format)}`);
+	if (meta.rule_file) lines.push(`rule_file: ${yamlEscape(meta.rule_file)}`);
+	if (meta.tested_with && meta.tested_with.length > 0) {
+		lines.push(`tested_with: ${yamlStringArray(meta.tested_with)}`);
+	}
+	if (meta.download) lines.push(`download: ${yamlEscape(meta.download)}`);
+	if (meta.audience) lines.push(`audience: ${yamlEscape(meta.audience)}`);
+	if (meta.steps && meta.steps.length > 0) lines.push(`steps: ${yamlStringArray(meta.steps)}`);
+	if (meta.estimated_time) lines.push(`estimated_time: ${yamlEscape(meta.estimated_time)}`);
+
 	lines.push('---', '', `# ${post.title}`, '');
 	if (post.excerpt) {
 		lines.push(`> ${post.excerpt}`, '');
@@ -63,48 +125,103 @@ export function formatPostAsMarkdown(
 	return lines.join('\n');
 }
 
-export function formatLlmsIndex(posts: Post[], siteUrl = getPublicSiteUrl()): string {
+export interface LlmsIndexOptions {
+	sectionType?: ContentType;
+}
+
+export function formatLlmsIndex(
+	posts: Post[],
+	siteUrl = getPublicSiteUrl(),
+	options: LlmsIndexOptions = {}
+): string {
+	const published = posts.filter((p) => p.status === 'published');
+	const filtered = options.sectionType
+		? published.filter((p) => normalizeContentType(p.type) === options.sectionType)
+		: published;
+
+	const heading = options.sectionType
+		? `# nyxta.dev — ${SECTION_CONFIGS[options.sectionType].label}`
+		: '# nyxta.dev';
+
 	const lines = [
-		'# nyxta.dev',
+		heading,
 		'',
-		'> Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM, SOC, Erkennungsregeln, Ingest-Pipelines, Use Cases und Sicherheitsprozesse. Jeder Beitrag steht direkt als reines Markdown unter `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
+		'> Wissenssammlung und Security-Bibliothek von Cedric und Tom: Beiträge, Glossar, Use Cases, Erkennungsregeln, Vorlagen und Leitfäden. Jeder Inhalt steht als reines Markdown unter `/<bereich>/<slug>.md`, `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
 		'',
 		'## Endpunkte für Agenten',
 		'',
-		`- [Vollständige Markdown-Ausgabe aller Beiträge](${siteUrl}/llms-full.txt)`,
+		`- [Vollständige Markdown-Ausgabe aller Inhalte](${siteUrl}/llms-full.txt)`,
 		`- [RSS-2.0-Feed](${siteUrl}/rss.xml)`,
 		`- [XML-Sitemap](${siteUrl}/sitemap.xml)`,
+		`- [Suche & Filter](${siteUrl}/suche)`,
 		`- [Quellcode des Blog-CMS](https://github.com/Nyxta-dev/nyxta-blog)`,
-		'',
-		'## Veröffentlichte Beiträge',
 		''
 	];
 
-	for (const post of posts) {
-		const date = (post.published_at || post.updated_at).slice(0, 10);
-		const summary = post.excerpt ? `: ${post.excerpt}` : '';
-		const tagSuffix =
-			Array.isArray(post.tags) && post.tags.length > 0 ? ` · ${post.tags.join(', ')}` : '';
-		lines.push(
-			`- [${formatIssueNumber(post.issue_number)} ${post.title}](${siteUrl}/posts/${post.slug}.md) (${post.topic}${tagSuffix}, ${date})${summary}`
-		);
+	if (!options.sectionType) {
+		lines.push('## Bereiche', '');
+		for (const t of CONTENT_TYPES) {
+			const cfg = SECTION_CONFIGS[t];
+			const count = filtered.filter((p) => normalizeContentType(p.type) === t).length;
+			lines.push(`- [${cfg.label}](${siteUrl}${cfg.path}) (${count}) — ${cfg.description}`);
+		}
+		lines.push('');
 	}
-	lines.push('');
+
+	const typesToRender: ContentType[] = options.sectionType ? [options.sectionType] : [...CONTENT_TYPES];
+	for (const t of typesToRender) {
+		const cfg = SECTION_CONFIGS[t];
+		const group = filtered.filter((p) => normalizeContentType(p.type) === t);
+		if (group.length === 0 && !options.sectionType) continue;
+
+		lines.push(`## ${cfg.label}`, '');
+		if (group.length === 0) {
+			lines.push('_Noch keine veröffentlichten Inhalte in diesem Bereich._', '');
+			continue;
+		}
+
+		for (const post of group) {
+			const date = (post.published_at || post.updated_at).slice(0, 10);
+			const summaryText = post.excerpt || post.meta?.short || '';
+			const summary = summaryText ? `: ${summaryText}` : '';
+			const tagSuffix =
+				Array.isArray(post.tags) && post.tags.length > 0 ? ` · ${post.tags.join(', ')}` : '';
+			const license = (post.license || '').trim() || defaultLicenseForType(t);
+			const mdUrl = `${siteUrl}${markdownUrlForItem({ type: t, slug: post.slug })}`;
+			const prefix = t === 'beitrag' ? `${formatIssueNumber(post.issue_number)} ` : '';
+			lines.push(
+				`- [${prefix}${post.title}](${mdUrl}) (${post.topic}${tagSuffix}, ${date}, Lizenz: ${license})${summary}`
+			);
+		}
+		lines.push('');
+	}
+
 	return lines.join('\n');
 }
 
-export function formatLlmsFull(posts: Post[], siteUrl = getPublicSiteUrl()): string {
+export function formatLlmsFull(
+	posts: Post[],
+	siteUrl = getPublicSiteUrl(),
+	resolveFolderPath?: (folderId: number | null) => string | null
+): string {
+	const published = posts.filter((p) => p.status === 'published');
 	const header = [
 		'# nyxta.dev — Vollständige Markdown-Ausgabe',
 		'',
 		`Quelle: ${siteUrl}`,
-		`Beiträge: ${posts.length}`,
+		`Inhalte: ${published.length}`,
 		'',
 		'---',
 		''
 	].join('\n');
 
-	const bodies = posts.map((p) => formatPostAsMarkdown(p, siteUrl)).join('\n---\n\n');
+	const bodies = published
+		.map((p) =>
+			formatPostAsMarkdown(p, siteUrl, {
+				folderPath: resolveFolderPath ? resolveFolderPath(p.folder_id) : null
+			})
+		)
+		.join('\n---\n\n');
 	return header + bodies;
 }
 

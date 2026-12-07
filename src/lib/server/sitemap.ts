@@ -1,4 +1,5 @@
 import type { Post } from './db';
+import { CONTENT_TYPES, SECTION_CONFIGS, contentUrlForItem } from '#lib/contentModel';
 
 function escapeXml(value: string): string {
 	return value
@@ -39,15 +40,23 @@ export function buildSitemapXml(siteUrl: string, posts: Post[]): string {
 
 	const entries: Array<{ loc: string; lastmod?: string | null; changefreq: string; priority: string }> = [
 		{ loc: `${base}/`, lastmod: latestIso, changefreq: 'weekly', priority: '1.0' },
+		...CONTENT_TYPES.map((t) => ({
+			loc: `${base}${SECTION_CONFIGS[t].path}`,
+			lastmod: latestIso,
+			changefreq: 'weekly',
+			priority: '0.8'
+		})),
+		{ loc: `${base}/suche`, changefreq: 'weekly', priority: '0.7' },
 		{ loc: `${base}/about`, changefreq: 'monthly', priority: '0.6' },
 		{ loc: `${base}/kontakt`, changefreq: 'monthly', priority: '0.6' },
+		{ loc: `${base}/partnerhinweise`, changefreq: 'yearly', priority: '0.3' },
 		{ loc: `${base}/impressum`, changefreq: 'yearly', priority: '0.3' },
 		{ loc: `${base}/datenschutz`, changefreq: 'yearly', priority: '0.3' }
 	];
 
 	for (const post of published) {
 		entries.push({
-			loc: `${base}/posts/${encodeURIComponent(post.slug)}`,
+			loc: `${base}${contentUrlForItem(post)}`,
 			lastmod: toIsoDate(post.updated_at || post.published_at || post.created_at),
 			changefreq: 'monthly',
 			priority: '0.8'

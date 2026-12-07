@@ -93,9 +93,30 @@ function createMarkdownParser(options: RenderMarkdownOptions = {}) {
 			const text = this.parser.parseInline(tokens);
 			const safeHref = href || '#';
 			const isExternal = /^https?:\/\//i.test(safeHref);
-			const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
-			const relAttr = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
-			return `<a href="${escapeHtml(safeHref)}"${titleAttr}${relAttr}>${text}</a>`;
+			const rawTitle = (title || '').trim();
+			const isSponsored = /^(?:werbung|affiliate|anzeige|sponsored)\b/i.test(rawTitle);
+			const cleanTitle = rawTitle.replace(/^(?:werbung|affiliate|anzeige|sponsored)\s*[:–-]?\s*/i, '').trim();
+			const titleAttr = cleanTitle
+				? ` title="${escapeHtml(cleanTitle)}"`
+				: isSponsored
+					? ' title="Partnerlink (Werbung)"'
+					: '';
+			const relValue = isExternal
+				? isSponsored
+					? 'noopener noreferrer sponsored'
+					: 'noopener noreferrer'
+				: isSponsored
+					? 'sponsored'
+					: '';
+			const relAttr = isExternal
+				? ` target="_blank" rel="${relValue}"`
+				: relValue
+					? ` rel="${relValue}"`
+					: '';
+			const adBadge = isSponsored
+				? ' <span class="ad-label" aria-label="Werbung">Werbung</span>'
+				: '';
+			return `<a href="${escapeHtml(safeHref)}"${titleAttr}${relAttr}>${text}</a>${adBadge}`;
 		},
 		image({ href, title, text }: Tokens.Image): string {
 			const safeHref = href || '';
@@ -158,13 +179,13 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		input: ['type', 'checked', 'disabled', 'aria-label'],
 		figure: ['class'],
 		div: ['class', 'tabindex', 'role', 'aria-label'],
-		span: ['class'],
+		span: ['class', 'aria-label'],
 		button: ['type', 'class', 'data-copy-code', 'aria-label'],
 		th: ['align'],
 		td: ['align']
 	},
 	allowedClasses: {
-		a: ['heading-anchor'],
+		a: ['heading-anchor', 'glossary-autolink'],
 		div: ['code-frame', 'code-frame-head', 'table-wrap', 'drawing-frame'],
 		span: [
 			'code-frame-label',
@@ -173,7 +194,8 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 			'hl-comment',
 			'hl-keyword',
 			'hl-string',
-			'hl-number'
+			'hl-number',
+			'ad-label'
 		],
 		figure: ['prose-figure', 'prose-figure--drawing'],
 		button: ['code-copy-btn']
@@ -202,6 +224,10 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 	allowProtocolRelative: false
 };
 
+export function sanitizeRenderedHtml(html: string): string {
+	return sanitizeHtml(html, SANITIZE_OPTIONS);
+}
+
 export function renderMarkdownWithHeadings(
 	markdown: string,
 	options: RenderMarkdownOptions = {}
@@ -212,7 +238,7 @@ export function renderMarkdownWithHeadings(
 	const { instance, headings } = createMarkdownParser(options);
 	const raw = instance.parse(markdown || '', { async: false }) as string;
 	return {
-		html: sanitizeHtml(raw, SANITIZE_OPTIONS),
+		html: sanitizeRenderedHtml(raw),
 		headings
 	};
 }

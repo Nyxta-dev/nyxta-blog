@@ -3,20 +3,55 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import pg from 'pg';
 import { INITIAL_SEED_POSTS } from './seed';
+import {
+	ALLOWED_IMAGE_MIME,
+	MAX_BACKUP_RESTORE_ENTRIES,
+	MAX_UPLOAD_BYTES,
+	isAllowedUploadMime,
+	isSafeUploadId,
+	normalizeBaseMime,
+	validateImageBuffer
+} from './security';
 import { isValidSlug, slugify } from '#lib/slug';
-import { wouldCreateFolderCycle, type Folder } from '#lib/folders';
+import { buildFolderBreadcrumb, buildFolderPathSegments, wouldCreateFolderCycle, type Folder } from '#lib/folders';
 import { normalizeDrawCrop, type DrawCropRect } from '#lib/drawTypes';
 import { normalizeTags } from '#lib/tags';
+import {
+	DEFAULT_TOPICS,
+	defaultLicenseForType,
+	normalizeAiAssist,
+	normalizeContentMeta,
+	normalizeContentStatus,
+	normalizeContentType,
+	normalizeReviewedAt,
+	normalizeSlugList,
+	normalizeStringList,
+	parseReviewInterval,
+	type AiAssistLevel,
+	type ContentMeta,
+	type ContentStatus,
+	type ContentType
+} from '#lib/contentModel';
 
 export type { Folder };
 
 const { Pool } = pg;
+
+export interface TopicRecord {
+	id: number;
+	name: string;
+	slug: string;
+	sort_order: number;
+	created_at: string;
+	updated_at: string;
+}
 
 export interface Post {
 	id: number;
 	issue_number: number | null;
 	slug: string;
 	title: string;
+	type: ContentType;
 	excerpt: string;
 	body_md: string;
 	topic: string;
@@ -26,7 +61,14 @@ export interface Post {
 	cover_caption: string | null;
 	author_name: string;
 	author_handle: string;
-	status: 'draft' | 'published';
+	status: ContentStatus;
+	reviewed_at: string | null;
+	review_interval: string | null;
+	license: string;
+	related: string[];
+	sources: string[];
+	ai_assist: AiAssistLevel | null;
+	meta: ContentMeta;
 	published_at: string | null;
 	created_at: string;
 	updated_at: string;
@@ -35,6 +77,7 @@ export interface Post {
 export interface PostInput {
 	slug?: string;
 	title: string;
+	type?: ContentType;
 	excerpt: string;
 	body_md: string;
 	topic: string;
@@ -44,7 +87,23 @@ export interface PostInput {
 	cover_caption?: string | null;
 	author_name: string;
 	author_handle: string;
-	status: 'draft' | 'published';
+	status: ContentStatus;
+	reviewed_at?: string | null;
+	review_interval?: string | null;
+	license?: string;
+	related?: string[];
+	sources?: string[];
+	ai_assist?: AiAssistLevel | null;
+	meta?: ContentMeta;
+}
+
+export interface PublishedFilter {
+	type?: ContentType;
+	topic?: string;
+	folder?: string;
+	tag?: string;
+	mitre?: string;
+	q?: string;
 }
 
 export interface FolderInput {
@@ -90,6 +149,28 @@ export interface UploadRecord {
 	draw_space: DrawSpace | null;
 	draw_exported_at: string | null;
 	draw_crop: DrawCropRect | null;
+}
+
+export interface UploadBackupEntry {
+	id: string;
+	filename: string;
+	mime_type: string;
+	data_base64: string;
+	created_by: string;
+	created_at: string;
+	source_kind: UploadSourceKind;
+	draw_drawing_id: string | null;
+	draw_drawing_name: string | null;
+	draw_space: DrawSpace | null;
+	draw_exported_at: string | null;
+	draw_crop: DrawCropRect | null;
+}
+
+export interface RepoAssetRecord {
+	path: string;
+	mime_type: string;
+	data: Buffer;
+	updated_at: string;
 }
 
 export interface SessionRecord {
@@ -140,10 +221,17 @@ export interface TagCount {
 	count: number;
 }
 
+export interface MitreCount {
+	technique: string;
+	count: number;
+}
+
 interface LocalStoreFile {
 	nextPostId: number;
 	nextIssueNumber: number;
 	nextFolderId: number;
+	nextTopicId: number;
+	topics: TopicRecord[];
 	folders: Folder[];
 	posts: Post[];
 	uploads: Array<
@@ -166,6 +254,12 @@ interface LocalStoreFile {
 			draw_crop?: DrawCropRect | null;
 		}
 	>;
+	repoAssets: Array<{
+		path: string;
+		mime_type: string;
+		data_base64: string;
+		updated_at: string;
+	}>;
 	sessions: SessionRecord[];
 	comments?: PostComment[];
 }
@@ -173,6 +267,11 @@ interface LocalStoreFile {
 let pool: pg.Pool | null = null;
 let initialized = false;
 let initPromise: Promise<void> | null = null;
+
+export function resetDbInitForTests(): void {
+	initialized = false;
+	initPromise = null;
+}
 
 export function getDbMode(): 'postgres' | 'local' {
 	return process.env.DATABASE_URL ? 'postgres' : 'local';
@@ -182,36 +281,121 @@ function getLocalStorePath(): string {
 	return process.env.LOCAL_DATA_PATH || path.resolve(process.cwd(), 'data', 'store.json');
 }
 
+function normalizePostRecord(raw: Partial<Post>): Post {
+	const type = normalizeContentType(raw.type);
+	const status = normalizeContentStatus(raw.status);
+	const reviewInterval = parseReviewInterval(raw.review_interval)?.normalized ?? null;
+	const license = (raw.license || '').trim() || defaultLicenseForType(type);
+	return {
+		id: Number(raw.id ?? 0),
+		issue_number: raw.issue_number === null || raw.issue_number === undefined ? null : Number(raw.issue_number),
+		slug: String(raw.slug ?? ''),
+		title: String(raw.title ?? 'Ohne Titel'),
+		type,
+		excerpt: String(raw.excerpt ?? ''),
+		body_md: String(raw.body_md ?? ''),
+		topic: String(raw.topic ?? DEFAULT_TOPICS[0]),
+		tags: normalizeTags(raw.tags),
+		folder_id: typeof raw.folder_id === 'number' ? raw.folder_id : null,
+		cover_image: raw.cover_image ? String(raw.cover_image) : null,
+		cover_caption: raw.cover_caption ? String(raw.cover_caption) : null,
+		author_name: String(raw.author_name ?? 'Redaktion'),
+		author_handle: String(raw.author_handle ?? 'editor'),
+		status,
+		reviewed_at: normalizeReviewedAt(raw.reviewed_at),
+		review_interval: reviewInterval,
+		license,
+		related: normalizeSlugList(raw.related),
+		sources: normalizeStringList(raw.sources, 40),
+		ai_assist: normalizeAiAssist(raw.ai_assist),
+		meta: normalizeContentMeta(raw.meta),
+		published_at: raw.published_at ? String(raw.published_at) : null,
+		created_at: String(raw.created_at ?? new Date().toISOString()),
+		updated_at: String(raw.updated_at ?? new Date().toISOString())
+	};
+}
+
+function seedDefaultTopics(now: string, existingPosts: Post[] = []): TopicRecord[] {
+	const topics: TopicRecord[] = [];
+	const seen = new Set<string>();
+	let id = 1;
+	for (const name of DEFAULT_TOPICS) {
+		seen.add(name.toLowerCase());
+		topics.push({
+			id,
+			name,
+			slug: slugify(name),
+			sort_order: id,
+			created_at: now,
+			updated_at: now
+		});
+		id++;
+	}
+	// Preserve any legacy topic already referenced by existing posts so zero data is lost
+	for (const p of existingPosts) {
+		const t = p.topic?.trim();
+		if (!t || seen.has(t.toLowerCase())) continue;
+		seen.add(t.toLowerCase());
+		topics.push({
+			id,
+			name: t,
+			slug: slugify(t) || `thema-${id}`,
+			sort_order: id,
+			created_at: now,
+			updated_at: now
+		});
+		id++;
+	}
+	return topics;
+}
+
 function readLocalStore(): LocalStoreFile {
 	const filePath = getLocalStorePath();
 	if (!fs.existsSync(filePath)) {
 		const now = new Date().toISOString();
-		const seeded: Post[] = INITIAL_SEED_POSTS.map((p, idx) => ({
-			id: idx + 1,
-			issue_number: p.issue_number,
-			slug: p.slug,
-			title: p.title,
-			excerpt: p.excerpt,
-			body_md: p.body_md,
-			topic: p.topic,
-			tags: normalizeTags(p.tags),
-			folder_id: null,
-			cover_image: p.cover_image,
-			cover_caption: p.cover_caption,
-			author_name: p.author_name,
-			author_handle: p.author_handle,
-			status: p.status,
-			published_at: p.published_at,
-			created_at: now,
-			updated_at: now
-		}));
+		const shouldSeed = process.env.DISABLE_SEED !== 'true';
+		const seeded: Post[] = shouldSeed
+			? INITIAL_SEED_POSTS.map((p, idx) =>
+					normalizePostRecord({
+						id: idx + 1,
+						issue_number: p.issue_number,
+						slug: p.slug,
+						title: p.title,
+						type: p.type ?? 'beitrag',
+						excerpt: p.excerpt,
+						body_md: p.body_md,
+						topic: p.topic,
+						tags: normalizeTags(p.tags),
+						folder_id: null,
+						cover_image: p.cover_image,
+						cover_caption: p.cover_caption,
+						author_name: p.author_name,
+						author_handle: p.author_handle,
+						status: p.status,
+						reviewed_at: p.reviewed_at ?? null,
+						review_interval: p.review_interval ?? '12m',
+						license: p.license ?? defaultLicenseForType(p.type ?? 'beitrag'),
+						related: p.related ?? [],
+						sources: p.sources ?? [],
+						ai_assist: p.ai_assist ?? null,
+						meta: p.meta ?? {},
+						published_at: p.published_at,
+						created_at: now,
+						updated_at: now
+					})
+				)
+			: [];
+		const topics = seedDefaultTopics(now, seeded);
 		const initial: LocalStoreFile = {
 			nextPostId: seeded.length + 1,
 			nextIssueNumber: seeded.length + 1,
 			nextFolderId: 1,
+			nextTopicId: topics.length + 1,
+			topics,
 			folders: [],
 			posts: seeded,
 			uploads: [],
+			repoAssets: [],
 			sessions: [],
 			comments: []
 		};
@@ -221,18 +405,34 @@ function readLocalStore(): LocalStoreFile {
 	const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<LocalStoreFile>;
 	const folders = Array.isArray(parsed.folders) ? parsed.folders : [];
 	const maxFolderId = folders.reduce((m, f) => Math.max(m, f.id), 0);
-	const posts: Post[] = (parsed.posts ?? []).map((p) => ({
-		...p,
-		tags: normalizeTags(p.tags),
-		folder_id: typeof p.folder_id === 'number' ? p.folder_id : null
-	}));
+	const posts: Post[] = (parsed.posts ?? []).map((p) => normalizePostRecord(p));
+
+	const now = new Date().toISOString();
+	let topics: TopicRecord[];
+	if (Array.isArray(parsed.topics) && parsed.topics.length > 0) {
+		topics = parsed.topics.map((t, idx) => ({
+			id: Number(t.id ?? idx + 1),
+			name: String(t.name),
+			slug: String(t.slug || slugify(String(t.name))),
+			sort_order: Number(t.sort_order ?? idx + 1),
+			created_at: String(t.created_at ?? now),
+			updated_at: String(t.updated_at ?? now)
+		}));
+	} else {
+		topics = seedDefaultTopics(now, posts);
+	}
+	const maxTopicId = topics.reduce((m, t) => Math.max(m, t.id), 0);
+
 	return {
 		nextPostId: parsed.nextPostId ?? posts.length + 1,
 		nextIssueNumber: parsed.nextIssueNumber ?? posts.length + 1,
 		nextFolderId: parsed.nextFolderId ?? maxFolderId + 1,
+		nextTopicId: parsed.nextTopicId ?? maxTopicId + 1,
+		topics,
 		folders,
 		posts,
 		uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
+		repoAssets: Array.isArray(parsed.repoAssets) ? parsed.repoAssets : [],
 		sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
 		comments: Array.isArray(parsed.comments) ? parsed.comments : []
 	};
@@ -271,6 +471,15 @@ async function ensureInitialized(): Promise<void> {
 
 		const db = getPool();
 		await db.query(`
+			CREATE TABLE IF NOT EXISTS topics (
+				id SERIAL PRIMARY KEY,
+				name TEXT UNIQUE NOT NULL,
+				slug TEXT UNIQUE NOT NULL,
+				sort_order INT NOT NULL DEFAULT 0,
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
+
 			CREATE TABLE IF NOT EXISTS folders (
 				id SERIAL PRIMARY KEY,
 				name TEXT NOT NULL,
@@ -285,16 +494,24 @@ async function ensureInitialized(): Promise<void> {
 				issue_number INT UNIQUE,
 				slug TEXT UNIQUE NOT NULL,
 				title TEXT NOT NULL,
+				type TEXT NOT NULL DEFAULT 'beitrag',
 				excerpt TEXT NOT NULL DEFAULT '',
 				body_md TEXT NOT NULL DEFAULT '',
-				topic TEXT NOT NULL DEFAULT 'Notizen',
+				topic TEXT NOT NULL DEFAULT 'SOC',
 				tags TEXT[] NOT NULL DEFAULT '{}',
 				folder_id INT REFERENCES folders(id) ON DELETE SET NULL,
 				cover_image TEXT,
 				cover_caption TEXT,
 				author_name TEXT NOT NULL,
 				author_handle TEXT NOT NULL,
-				status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+				status TEXT NOT NULL DEFAULT 'draft',
+				reviewed_at TEXT,
+				review_interval TEXT,
+				license TEXT NOT NULL DEFAULT 'CC-BY-SA-4.0',
+				related TEXT[] NOT NULL DEFAULT '{}',
+				sources TEXT[] NOT NULL DEFAULT '{}',
+				ai_assist TEXT,
+				meta JSONB NOT NULL DEFAULT '{}'::jsonb,
 				published_at TIMESTAMPTZ,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -302,6 +519,17 @@ async function ensureInitialized(): Promise<void> {
 
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS folder_id INT REFERENCES folders(id) ON DELETE SET NULL;
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}';
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'beitrag';
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS review_interval TEXT;
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS license TEXT NOT NULL DEFAULT 'CC-BY-SA-4.0';
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS related TEXT[] NOT NULL DEFAULT '{}';
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS sources TEXT[] NOT NULL DEFAULT '{}';
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS ai_assist TEXT;
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+			ALTER TABLE posts DROP CONSTRAINT IF EXISTS posts_status_check;
+			ALTER TABLE posts ADD CONSTRAINT posts_status_check CHECK (status IN ('draft', 'review', 'published'));
 
 			CREATE TABLE IF NOT EXISTS uploads (
 				id TEXT PRIMARY KEY,
@@ -324,6 +552,13 @@ async function ensureInitialized(): Promise<void> {
 			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_space TEXT;
 			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_exported_at TIMESTAMPTZ;
 			ALTER TABLE uploads ADD COLUMN IF NOT EXISTS draw_crop JSONB;
+
+			CREATE TABLE IF NOT EXISTS repo_assets (
+				path TEXT PRIMARY KEY,
+				mime_type TEXT NOT NULL,
+				data BYTEA NOT NULL,
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
 
 			CREATE TABLE IF NOT EXISTS sessions (
 				id TEXT PRIMARY KEY,
@@ -357,25 +592,54 @@ async function ensureInitialized(): Promise<void> {
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion TEXT;
 
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
+			CREATE INDEX IF NOT EXISTS idx_posts_type_status ON posts (type, status);
 			CREATE INDEX IF NOT EXISTS idx_posts_folder_id ON posts (folder_id);
 			CREATE INDEX IF NOT EXISTS idx_posts_tags ON posts USING GIN (tags);
+			CREATE INDEX IF NOT EXISTS idx_posts_related ON posts USING GIN (related);
+			CREATE INDEX IF NOT EXISTS idx_posts_meta ON posts USING GIN (meta);
 			CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders (parent_id);
+			CREATE INDEX IF NOT EXISTS idx_topics_sort ON topics (sort_order ASC, id ASC);
 			CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 			CREATE INDEX IF NOT EXISTS idx_post_comments_post_id ON post_comments (post_id, created_at ASC);
 		`);
 
+		const topicCountRes = await db.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM topics');
+		if (Number(topicCountRes.rows[0]?.count || '0') === 0) {
+			for (let i = 0; i < DEFAULT_TOPICS.length; i++) {
+				const name = DEFAULT_TOPICS[i];
+				await db.query(
+					`INSERT INTO topics (name, slug, sort_order) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING`,
+					[name, slugify(name), i + 1]
+				);
+			}
+			// Preserve any legacy topic names already stored on existing posts
+			const existingTopicsRes = await db.query<{ topic: string }>('SELECT DISTINCT topic FROM posts');
+			let order = DEFAULT_TOPICS.length + 1;
+			for (const row of existingTopicsRes.rows) {
+				const t = row.topic?.trim();
+				if (!t) continue;
+				await db.query(
+					`INSERT INTO topics (name, slug, sort_order) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING`,
+					[t, slugify(t) || `thema-${order}`, order]
+				);
+				order++;
+			}
+		}
+
 		const countRes = await db.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM posts');
 		if (Number(countRes.rows[0]?.count || '0') === 0 && process.env.DISABLE_SEED !== 'true') {
 			for (const p of INITIAL_SEED_POSTS) {
+				const type = p.type ?? 'beitrag';
 				await db.query(
 					`INSERT INTO posts
-						(issue_number, slug, title, excerpt, body_md, topic, tags, cover_image, cover_caption, author_name, author_handle, status, published_at)
-					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+						(issue_number, slug, title, type, excerpt, body_md, topic, tags, cover_image, cover_caption, author_name, author_handle, status, reviewed_at, review_interval, license, related, sources, ai_assist, meta, published_at)
+					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb, $21)
 					 ON CONFLICT (slug) DO NOTHING`,
 					[
 						p.issue_number,
 						p.slug,
 						p.title,
+						type,
 						p.excerpt,
 						p.body_md,
 						p.topic,
@@ -385,6 +649,13 @@ async function ensureInitialized(): Promise<void> {
 						p.author_name,
 						p.author_handle,
 						p.status,
+						p.reviewed_at ?? null,
+						p.review_interval ?? '12m',
+						p.license ?? defaultLicenseForType(type),
+						p.related ?? [],
+						p.sources ?? [],
+						p.ai_assist ?? null,
+						JSON.stringify(normalizeContentMeta(p.meta)),
 						p.published_at
 					]
 				);
@@ -401,6 +672,17 @@ async function ensureInitialized(): Promise<void> {
 	}
 }
 
+function mapPgTopic(row: Record<string, unknown>): TopicRecord {
+	return {
+		id: Number(row.id),
+		name: String(row.name),
+		slug: String(row.slug),
+		sort_order: Number(row.sort_order ?? 0),
+		created_at: new Date(String(row.created_at)).toISOString(),
+		updated_at: new Date(String(row.updated_at)).toISOString()
+	};
+}
+
 function mapPgFolder(row: Record<string, unknown>): Folder {
 	return {
 		id: Number(row.id),
@@ -413,21 +695,30 @@ function mapPgFolder(row: Record<string, unknown>): Folder {
 }
 
 function mapPgPost(row: Record<string, unknown>): Post {
+	const type = normalizeContentType(row.type);
 	return {
 		id: Number(row.id),
 		issue_number: row.issue_number === null || row.issue_number === undefined ? null : Number(row.issue_number),
 		slug: String(row.slug),
 		title: String(row.title),
+		type,
 		excerpt: String(row.excerpt ?? ''),
 		body_md: String(row.body_md ?? ''),
-		topic: String(row.topic ?? 'Notizen'),
+		topic: String(row.topic ?? DEFAULT_TOPICS[0]),
 		tags: normalizeTags(row.tags),
 		folder_id: row.folder_id === null || row.folder_id === undefined ? null : Number(row.folder_id),
 		cover_image: row.cover_image ? String(row.cover_image) : null,
 		cover_caption: row.cover_caption ? String(row.cover_caption) : null,
 		author_name: String(row.author_name),
 		author_handle: String(row.author_handle),
-		status: row.status === 'published' ? 'published' : 'draft',
+		status: normalizeContentStatus(row.status),
+		reviewed_at: normalizeReviewedAt(row.reviewed_at),
+		review_interval: parseReviewInterval(row.review_interval)?.normalized ?? null,
+		license: (row.license ? String(row.license).trim() : '') || defaultLicenseForType(type),
+		related: normalizeSlugList(row.related),
+		sources: normalizeStringList(row.sources, 40),
+		ai_assist: normalizeAiAssist(row.ai_assist),
+		meta: normalizeContentMeta(row.meta),
 		published_at: row.published_at ? new Date(String(row.published_at)).toISOString() : null,
 		created_at: new Date(String(row.created_at)).toISOString(),
 		updated_at: new Date(String(row.updated_at)).toISOString()
@@ -440,6 +731,293 @@ export async function checkDatabaseHealth(): Promise<boolean> {
 	await getPool().query('SELECT 1');
 	return true;
 }
+
+// ============================================================================
+// Topics (Issue #8)
+// ============================================================================
+
+export async function listConfiguredTopics(): Promise<TopicRecord[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return [...readLocalStore().topics].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+	}
+	const res = await getPool().query('SELECT * FROM topics ORDER BY sort_order ASC, id ASC');
+	return res.rows.map(mapPgTopic);
+}
+
+export async function createTopic(nameRaw: string): Promise<TopicRecord> {
+	await ensureInitialized();
+	const name = nameRaw.trim().slice(0, 80);
+	if (!name) throw new Error('Themenname darf nicht leer sein');
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		if (store.topics.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
+			throw new Error(`Das Thema „${name}“ existiert bereits`);
+		}
+		const maxSort = store.topics.reduce((m, t) => Math.max(m, t.sort_order), 0);
+		const existingSlugs = new Set(store.topics.map((t) => t.slug));
+		const slug = resolveUniqueSlug(slugify(name), existingSlugs, 'thema');
+		const topic: TopicRecord = {
+			id: store.nextTopicId++,
+			name,
+			slug,
+			sort_order: maxSort + 1,
+			created_at: now,
+			updated_at: now
+		};
+		store.topics.push(topic);
+		writeLocalStore(store);
+		return topic;
+	}
+
+	const db = getPool();
+	const dup = await db.query('SELECT id FROM topics WHERE LOWER(name) = LOWER($1) LIMIT 1', [name]);
+	if (dup.rows[0]) {
+		throw new Error(`Das Thema „${name}“ existiert bereits`);
+	}
+	const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM topics');
+	const slug = resolveUniqueSlug(slugify(name), new Set(slugsRes.rows.map((r) => r.slug)), 'thema');
+	const maxRes = await db.query<{ next_order: number }>('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM topics');
+	const sortOrder = Number(maxRes.rows[0]?.next_order || 1);
+	const res = await db.query(
+		`INSERT INTO topics (name, slug, sort_order) VALUES ($1, $2, $3) RETURNING *`,
+		[name, slug, sortOrder]
+	);
+	return mapPgTopic(res.rows[0]);
+}
+
+export async function updateTopic(
+	id: number,
+	input: { name?: string; sort_order?: number }
+): Promise<TopicRecord | null> {
+	await ensureInitialized();
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const idx = store.topics.findIndex((t) => t.id === id);
+		if (idx === -1) return null;
+		const current = store.topics[idx];
+		const nextName = input.name !== undefined ? input.name.trim().slice(0, 80) : current.name;
+		if (!nextName) throw new Error('Themenname darf nicht leer sein');
+		if (
+			nextName.toLowerCase() !== current.name.toLowerCase() &&
+			store.topics.some((t) => t.id !== id && t.name.toLowerCase() === nextName.toLowerCase())
+		) {
+			throw new Error(`Das Thema „${nextName}“ existiert bereits`);
+		}
+		const existingSlugs = new Set(store.topics.filter((t) => t.id !== id).map((t) => t.slug));
+		const nextSlug =
+			nextName !== current.name
+				? resolveUniqueSlug(slugify(nextName), existingSlugs, 'thema')
+				: current.slug;
+		const nextOrder =
+			typeof input.sort_order === 'number' && Number.isFinite(input.sort_order)
+				? Math.trunc(input.sort_order)
+				: current.sort_order;
+
+		const updated: TopicRecord = {
+			...current,
+			name: nextName,
+			slug: nextSlug,
+			sort_order: nextOrder,
+			updated_at: now
+		};
+		store.topics[idx] = updated;
+
+		if (nextName !== current.name) {
+			for (const p of store.posts) {
+				if (p.topic.toLowerCase() === current.name.toLowerCase()) {
+					p.topic = nextName;
+					p.updated_at = now;
+				}
+			}
+		}
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const db = getPool();
+	const curRes = await db.query('SELECT * FROM topics WHERE id = $1 LIMIT 1', [id]);
+	if (!curRes.rows[0]) return null;
+	const current = mapPgTopic(curRes.rows[0]);
+	const nextName = input.name !== undefined ? input.name.trim().slice(0, 80) : current.name;
+	if (!nextName) throw new Error('Themenname darf nicht leer sein');
+
+	if (nextName.toLowerCase() !== current.name.toLowerCase()) {
+		const dup = await db.query('SELECT id FROM topics WHERE id <> $1 AND LOWER(name) = LOWER($2) LIMIT 1', [
+			id,
+			nextName
+		]);
+		if (dup.rows[0]) throw new Error(`Das Thema „${nextName}“ existiert bereits`);
+	}
+	const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM topics WHERE id <> $1', [id]);
+	const nextSlug =
+		nextName !== current.name
+			? resolveUniqueSlug(slugify(nextName), new Set(slugsRes.rows.map((r) => r.slug)), 'thema')
+			: current.slug;
+	const nextOrder =
+		typeof input.sort_order === 'number' && Number.isFinite(input.sort_order)
+			? Math.trunc(input.sort_order)
+			: current.sort_order;
+
+	const res = await db.query(
+		`UPDATE topics SET name = $1, slug = $2, sort_order = $3, updated_at = NOW() WHERE id = $4 RETURNING *`,
+		[nextName, nextSlug, nextOrder, id]
+	);
+	if (nextName !== current.name) {
+		await db.query(`UPDATE posts SET topic = $1, updated_at = NOW() WHERE LOWER(topic) = LOWER($2)`, [
+			nextName,
+			current.name
+		]);
+	}
+	return res.rows[0] ? mapPgTopic(res.rows[0]) : null;
+}
+
+export async function reorderTopics(orderedIds: number[]): Promise<TopicRecord[]> {
+	await ensureInitialized();
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const orderMap = new Map<number, number>();
+		orderedIds.forEach((id, idx) => orderMap.set(id, idx + 1));
+		let nextOrder = orderedIds.length + 1;
+		for (const t of store.topics) {
+			const assigned = orderMap.get(t.id);
+			t.sort_order = assigned ?? nextOrder++;
+			t.updated_at = now;
+		}
+		store.topics.sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+		writeLocalStore(store);
+		return [...store.topics];
+	}
+
+	const db = getPool();
+	for (let i = 0; i < orderedIds.length; i++) {
+		await db.query('UPDATE topics SET sort_order = $1, updated_at = NOW() WHERE id = $2', [
+			i + 1,
+			orderedIds[i]
+		]);
+	}
+	return listConfiguredTopics();
+}
+
+export async function deleteTopic(id: number): Promise<boolean> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const target = store.topics.find((t) => t.id === id);
+		if (!target) return false;
+		const inUse = store.posts.some((p) => p.topic.toLowerCase() === target.name.toLowerCase());
+		if (inUse) {
+			throw new Error(`Thema „${target.name}“ wird noch von Inhalten verwendet und kann nicht gelöscht werden`);
+		}
+		store.topics = store.topics.filter((t) => t.id !== id);
+		writeLocalStore(store);
+		return true;
+	}
+
+	const db = getPool();
+	const curRes = await db.query('SELECT * FROM topics WHERE id = $1 LIMIT 1', [id]);
+	if (!curRes.rows[0]) return false;
+	const target = mapPgTopic(curRes.rows[0]);
+	const usedRes = await db.query<{ count: string }>(
+		'SELECT COUNT(*)::text AS count FROM posts WHERE LOWER(topic) = LOWER($1)',
+		[target.name]
+	);
+	if (Number(usedRes.rows[0]?.count || '0') > 0) {
+		throw new Error(`Thema „${target.name}“ wird noch von Inhalten verwendet und kann nicht gelöscht werden`);
+	}
+	const res = await db.query('DELETE FROM topics WHERE id = $1', [id]);
+	return (res.rowCount ?? 0) > 0;
+}
+
+export async function replaceTopicsFromGit(topicNames: string[]): Promise<TopicRecord[]> {
+	await ensureInitialized();
+	const cleaned: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of topicNames) {
+		const name = raw.trim().slice(0, 80);
+		if (!name || seen.has(name.toLowerCase())) continue;
+		seen.add(name.toLowerCase());
+		cleaned.push(name);
+	}
+	if (cleaned.length === 0) {
+		for (const d of DEFAULT_TOPICS) cleaned.push(d);
+	}
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const existingByName = new Map(store.topics.map((t) => [t.name.toLowerCase(), t]));
+		const nextTopics: TopicRecord[] = [];
+		const usedSlugs = new Set<string>();
+
+		for (let i = 0; i < cleaned.length; i++) {
+			const name = cleaned[i];
+			const existing = existingByName.get(name.toLowerCase());
+			const slug = resolveUniqueSlug(slugify(name), usedSlugs, 'thema');
+			usedSlugs.add(slug);
+			nextTopics.push({
+				id: existing ? existing.id : store.nextTopicId++,
+				name,
+				slug,
+				sort_order: i + 1,
+				created_at: existing ? existing.created_at : now,
+				updated_at: now
+			});
+		}
+		store.topics = nextTopics;
+		writeLocalStore(store);
+		return [...store.topics];
+	}
+
+	const db = getPool();
+	const current = await listConfiguredTopics();
+	const nextLower = new Set(cleaned.map((c) => c.toLowerCase()));
+	const remaining: TopicRecord[] = [];
+	for (const t of current) {
+		if (!nextLower.has(t.name.toLowerCase())) {
+			const usedRes = await db.query<{ count: string }>(
+				'SELECT COUNT(*)::text AS count FROM posts WHERE LOWER(topic) = LOWER($1)',
+				[t.name]
+			);
+			if (Number(usedRes.rows[0]?.count || '0') === 0) {
+				await db.query('DELETE FROM topics WHERE id = $1', [t.id]);
+				continue;
+			}
+		}
+		remaining.push(t);
+	}
+	const existingByLower = new Map(remaining.map((t) => [t.name.toLowerCase(), t]));
+	const usedSlugs = new Set(remaining.map((t) => t.slug));
+	for (let i = 0; i < cleaned.length; i++) {
+		const name = cleaned[i];
+		const existing = existingByLower.get(name.toLowerCase());
+		if (existing) {
+			await db.query(
+				`UPDATE topics SET name = $1, sort_order = $2, updated_at = NOW() WHERE id = $3`,
+				[name, i + 1, existing.id]
+			);
+		} else {
+			const slug = resolveUniqueSlug(slugify(name), usedSlugs, 'thema');
+			usedSlugs.add(slug);
+			await db.query(`INSERT INTO topics (name, slug, sort_order) VALUES ($1, $2, $3)`, [
+				name,
+				slug,
+				i + 1
+			]);
+		}
+	}
+	return listConfiguredTopics();
+}
+
+// ============================================================================
+// Folders
+// ============================================================================
 
 export async function listFolders(): Promise<Folder[]> {
 	await ensureInitialized();
@@ -614,58 +1192,131 @@ async function normalizeFolderId(folderId: number | null | undefined): Promise<n
 	return exists ? exists.id : null;
 }
 
-export async function listPublishedPosts(
-	filter?: string | { topic?: string; tag?: string }
-): Promise<Post[]> {
-	await ensureInitialized();
-	const topic = typeof filter === 'string' ? filter : filter?.topic;
-	const tag = typeof filter === 'string' ? undefined : filter?.tag;
-	const cleanTopic = topic?.trim() || undefined;
-	const cleanTag = tag?.trim() || undefined;
+// ============================================================================
+// Posts & Search (Issues #3, #4, #9)
+// ============================================================================
 
+function matchesFolderFilter(post: Post, folderFilter: string, folders: Folder[]): boolean {
+	if (!folderFilter) return true;
+	const clean = folderFilter.trim().toLowerCase();
+	if (!clean) return true;
+	if (post.folder_id === null) return false;
+	if (/^\d+$/.test(clean) && Number(clean) === post.folder_id) return true;
+	const pathSegments = buildFolderPathSegments(post.folder_id, folders);
+	const pathStr = pathSegments.join('/').toLowerCase();
+	if (pathStr === clean || pathStr.startsWith(`${clean}/`)) return true;
+	const breadcrumb = buildFolderBreadcrumb(post.folder_id, folders).toLowerCase();
+	if (breadcrumb === clean) return true;
+	return pathSegments.some((seg) => seg.toLowerCase() === clean);
+}
+
+function matchesMitreFilter(post: Post, mitreFilter: string): boolean {
+	if (!mitreFilter) return true;
+	const clean = mitreFilter.trim().toUpperCase();
+	if (!clean) return true;
+	const list = post.meta?.mitre_attack ?? [];
+	return list.some((id) => {
+		const upper = id.toUpperCase();
+		return upper === clean || upper.startsWith(`${clean}.`);
+	});
+}
+
+function matchesSearchQuery(post: Post, query: string): boolean {
+	if (!query) return true;
+	const terms = query
+		.trim()
+		.toLowerCase()
+		.split(/\s+/)
+		.filter(Boolean);
+	if (terms.length === 0) return true;
+	const haystack = [
+		post.title,
+		post.excerpt,
+		post.body_md,
+		post.topic,
+		post.author_name,
+		post.slug,
+		...post.tags,
+		post.meta?.short ?? '',
+		post.meta?.en_term ?? '',
+		...(post.meta?.aliases ?? []),
+		...(post.meta?.mitre_attack ?? []),
+		...(post.meta?.data_sources ?? []),
+		post.meta?.format ?? '',
+		post.meta?.audience ?? ''
+	]
+		.join(' ')
+		.toLowerCase();
+	return terms.every((term) => haystack.includes(term));
+}
+
+export async function listPublishedPosts(filter?: string | PublishedFilter): Promise<Post[]> {
+	await ensureInitialized();
+	const opts: PublishedFilter = typeof filter === 'string' ? { topic: filter } : (filter ?? {});
+	const cleanType = opts.type;
+	const cleanTopic = opts.topic?.trim() || undefined;
+	const cleanFolder = opts.folder?.trim() || undefined;
+	const cleanTag = opts.tag?.trim() || undefined;
+	const cleanMitre = opts.mitre?.trim() || undefined;
+	const cleanQuery = opts.q?.trim() || undefined;
+
+	let posts: Post[];
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
-		const tagLower = cleanTag?.toLowerCase();
-		return store.posts
-			.filter(
-				(p) =>
-					p.status === 'published' &&
-					(!cleanTopic || p.topic === cleanTopic) &&
-					(!tagLower || p.tags.some((t) => t.toLowerCase() === tagLower))
-			)
+		posts = store.posts
+			.filter((p) => p.status === 'published')
 			.sort((a, b) => (b.issue_number ?? 0) - (a.issue_number ?? 0));
+	} else {
+		const conditions = [`status = 'published'`];
+		const values: unknown[] = [];
+		if (cleanType) {
+			values.push(cleanType);
+			conditions.push(`type = $${values.length}`);
+		}
+		if (cleanTopic) {
+			values.push(cleanTopic.toLowerCase());
+			conditions.push(`LOWER(topic) = $${values.length}`);
+		}
+		if (cleanTag) {
+			values.push(cleanTag.toLowerCase());
+			conditions.push(`EXISTS (SELECT 1 FROM unnest(tags) AS t WHERE LOWER(t) = $${values.length})`);
+		}
+
+		const res = await getPool().query(
+			`SELECT * FROM posts WHERE ${conditions.join(' AND ')} ORDER BY issue_number DESC NULLS LAST, published_at DESC`,
+			values
+		);
+		posts = res.rows.map(mapPgPost);
 	}
 
-	const conditions = [`status = 'published'`];
-	const values: unknown[] = [];
-	if (cleanTopic) {
-		values.push(cleanTopic);
-		conditions.push(`topic = $${values.length}`);
-	}
-	if (cleanTag) {
-		values.push(cleanTag.toLowerCase());
-		conditions.push(`EXISTS (SELECT 1 FROM unnest(tags) AS t WHERE LOWER(t) = $${values.length})`);
-	}
+	const folders = cleanFolder ? await listFolders() : [];
+	const topicLower = cleanTopic?.toLowerCase();
+	const tagLower = cleanTag?.toLowerCase();
 
-	const res = await getPool().query(
-		`SELECT * FROM posts WHERE ${conditions.join(' AND ')} ORDER BY issue_number DESC NULLS LAST, published_at DESC`,
-		values
-	);
-	return res.rows.map(mapPgPost);
+	return posts.filter((p) => {
+		if (cleanType && p.type !== cleanType) return false;
+		if (topicLower && p.topic.toLowerCase() !== topicLower) return false;
+		if (tagLower && !p.tags.some((t) => t.toLowerCase() === tagLower)) return false;
+		if (cleanFolder && !matchesFolderFilter(p, cleanFolder, folders)) return false;
+		if (cleanMitre && !matchesMitreFilter(p, cleanMitre)) return false;
+		if (cleanQuery && !matchesSearchQuery(p, cleanQuery)) return false;
+		return true;
+	});
 }
 
 export async function listAllPosts(): Promise<Post[]> {
 	await ensureInitialized();
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
+		const rank = (s: ContentStatus) => (s === 'draft' ? 0 : s === 'review' ? 1 : 2);
 		return [...store.posts].sort((a, b) => {
-			if (a.status !== b.status) return a.status === 'draft' ? -1 : 1;
+			if (a.status !== b.status) return rank(a.status) - rank(b.status);
 			return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
 		});
 	}
 
 	const res = await getPool().query(
-		`SELECT * FROM posts ORDER BY CASE WHEN status = 'draft' THEN 0 ELSE 1 END, updated_at DESC`
+		`SELECT * FROM posts ORDER BY CASE WHEN status = 'draft' THEN 0 WHEN status = 'review' THEN 1 ELSE 2 END, updated_at DESC`
 	);
 	return res.rows.map(mapPgPost);
 }
@@ -694,28 +1345,35 @@ export async function getPostById(id: number): Promise<Post | null> {
 	return res.rows[0] ? mapPgPost(res.rows[0]) : null;
 }
 
-export async function listTopics(): Promise<TopicCount[]> {
+export async function listTopics(type?: ContentType): Promise<TopicCount[]> {
 	await ensureInitialized();
-	if (getDbMode() === 'local') {
-		const counts = new Map<string, number>();
-		for (const p of readLocalStore().posts) {
-			if (p.status !== 'published') continue;
-			counts.set(p.topic, (counts.get(p.topic) || 0) + 1);
-		}
-		return [...counts.entries()]
-			.map(([topic, count]) => ({ topic, count }))
-			.sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic, 'de'));
-	}
+	const [posts, configured] = await Promise.all([
+		listPublishedPosts(type ? { type } : undefined),
+		listConfiguredTopics()
+	]);
+	const orderMap = new Map<string, number>();
+	configured.forEach((t, idx) => orderMap.set(t.name.toLowerCase(), idx));
 
-	const res = await getPool().query<{ topic: string; count: string }>(
-		`SELECT topic, COUNT(*)::text AS count FROM posts WHERE status = 'published' GROUP BY topic ORDER BY COUNT(*) DESC, topic ASC`
-	);
-	return res.rows.map((r) => ({ topic: r.topic, count: Number(r.count) }));
+	const counts = new Map<string, { label: string; count: number }>();
+	for (const p of posts) {
+		const key = p.topic.toLowerCase();
+		const cur = counts.get(key);
+		if (cur) cur.count += 1;
+		else counts.set(key, { label: p.topic, count: 1 });
+	}
+	return [...counts.values()]
+		.map(({ label, count }) => ({ topic: label, count }))
+		.sort((a, b) => {
+			const oa = orderMap.get(a.topic.toLowerCase()) ?? 9999;
+			const ob = orderMap.get(b.topic.toLowerCase()) ?? 9999;
+			if (oa !== ob) return oa - ob;
+			return b.count - a.count || a.topic.localeCompare(b.topic, 'de');
+		});
 }
 
-export async function listTags(): Promise<TagCount[]> {
+export async function listTags(type?: ContentType): Promise<TagCount[]> {
 	await ensureInitialized();
-	const posts = await listPublishedPosts();
+	const posts = await listPublishedPosts(type ? { type } : undefined);
 	const counts = new Map<string, { label: string; count: number }>();
 	for (const p of posts) {
 		const seenInPost = new Set<string>();
@@ -736,34 +1394,66 @@ export async function listTags(): Promise<TagCount[]> {
 		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'de', { sensitivity: 'base' }));
 }
 
+export async function listMitreTechniques(type?: ContentType): Promise<MitreCount[]> {
+	await ensureInitialized();
+	const posts = await listPublishedPosts(type ? { type } : undefined);
+	const counts = new Map<string, number>();
+	for (const p of posts) {
+		for (const tech of p.meta?.mitre_attack ?? []) {
+			const upper = tech.toUpperCase();
+			counts.set(upper, (counts.get(upper) || 0) + 1);
+		}
+	}
+	return [...counts.entries()]
+		.map(([technique, count]) => ({ technique, count }))
+		.sort((a, b) => b.count - a.count || a.technique.localeCompare(b.technique, 'en'));
+}
+
 export async function createPost(input: PostInput): Promise<Post> {
 	await ensureInitialized();
 	const rawSlug = input.slug?.trim() ? slugify(input.slug) : slugify(input.title);
 	const folderId = await normalizeFolderId(input.folder_id);
 	const tags = normalizeTags(input.tags);
+	const type = normalizeContentType(input.type);
+	const status = normalizeContentStatus(input.status);
+	const reviewedAt = normalizeReviewedAt(input.reviewed_at);
+	const reviewInterval = parseReviewInterval(input.review_interval)?.normalized ?? null;
+	const license = (input.license || '').trim() || defaultLicenseForType(type);
+	const related = normalizeSlugList(input.related);
+	const sources = normalizeStringList(input.sources, 40);
+	const aiAssist = normalizeAiAssist(input.ai_assist);
+	const meta = normalizeContentMeta(input.meta);
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
 		const existing = new Set(store.posts.map((p) => p.slug));
 		const slug = resolveUniqueSlug(rawSlug, existing);
-		const isPub = input.status === 'published';
+		const isPub = status === 'published';
 		const issueNumber = isPub ? store.nextIssueNumber++ : null;
 		const post: Post = {
 			id: store.nextPostId++,
 			issue_number: issueNumber,
 			slug,
 			title: input.title.trim() || 'Ohne Titel',
+			type,
 			excerpt: input.excerpt.trim(),
 			body_md: input.body_md,
-			topic: input.topic.trim() || 'Notizen',
+			topic: input.topic.trim() || DEFAULT_TOPICS[0],
 			tags,
 			folder_id: folderId,
 			cover_image: input.cover_image?.trim() || null,
 			cover_caption: input.cover_caption?.trim() || null,
 			author_name: input.author_name,
 			author_handle: input.author_handle,
-			status: input.status,
+			status,
+			reviewed_at: reviewedAt,
+			review_interval: reviewInterval,
+			license,
+			related,
+			sources,
+			ai_assist: aiAssist,
+			meta,
 			published_at: isPub ? now : null,
 			created_at: now,
 			updated_at: now
@@ -776,7 +1466,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 	const db = getPool();
 	const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM posts');
 	const slug = resolveUniqueSlug(rawSlug, new Set(slugsRes.rows.map((r) => r.slug)));
-	const isPub = input.status === 'published';
+	const isPub = status === 'published';
 	let issueNumber: number | null = null;
 	if (isPub) {
 		const maxRes = await db.query<{ next_num: number }>('SELECT COALESCE(MAX(issue_number), 0) + 1 AS next_num FROM posts');
@@ -785,23 +1475,31 @@ export async function createPost(input: PostInput): Promise<Post> {
 
 	const res = await db.query(
 		`INSERT INTO posts
-			(issue_number, slug, title, excerpt, body_md, topic, tags, folder_id, cover_image, cover_caption, author_name, author_handle, status, published_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			(issue_number, slug, title, type, excerpt, body_md, topic, tags, folder_id, cover_image, cover_caption, author_name, author_handle, status, reviewed_at, review_interval, license, related, sources, ai_assist, meta, published_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22)
 		 RETURNING *`,
 		[
 			issueNumber,
 			slug,
 			input.title.trim() || 'Ohne Titel',
+			type,
 			input.excerpt.trim(),
 			input.body_md,
-			input.topic.trim() || 'Notizen',
+			input.topic.trim() || DEFAULT_TOPICS[0],
 			tags,
 			folderId,
 			input.cover_image?.trim() || null,
 			input.cover_caption?.trim() || null,
 			input.author_name,
 			input.author_handle,
-			input.status,
+			status,
+			reviewedAt,
+			reviewInterval,
+			license,
+			related,
+			sources,
+			aiAssist,
+			JSON.stringify(meta),
 			isPub ? now : null
 		]
 	);
@@ -813,11 +1511,30 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 	const current = await getPostById(id);
 	if (!current) return null;
 
-	const nextStatus = input.status ?? current.status;
+	const nextType = input.type !== undefined ? normalizeContentType(input.type) : current.type;
+	const nextStatus = input.status !== undefined ? normalizeContentStatus(input.status) : current.status;
 	const becomingPublished = nextStatus === 'published' && current.status !== 'published';
 	const nextFolderId =
 		input.folder_id !== undefined ? await normalizeFolderId(input.folder_id) : current.folder_id;
 	const nextTags = input.tags !== undefined ? normalizeTags(input.tags) : current.tags;
+	const nextReviewedAt =
+		input.reviewed_at !== undefined ? normalizeReviewedAt(input.reviewed_at) : current.reviewed_at;
+	const nextReviewInterval =
+		input.review_interval !== undefined
+			? parseReviewInterval(input.review_interval)?.normalized ?? null
+			: current.review_interval;
+	const nextLicense =
+		input.license !== undefined
+			? input.license.trim() || defaultLicenseForType(nextType)
+			: current.license;
+	const nextRelated =
+		input.related !== undefined ? normalizeSlugList(input.related) : current.related;
+	const nextSources =
+		input.sources !== undefined ? normalizeStringList(input.sources, 40) : current.sources;
+	const nextAiAssist =
+		input.ai_assist !== undefined ? normalizeAiAssist(input.ai_assist) : current.ai_assist;
+	const nextMeta =
+		input.meta !== undefined ? normalizeContentMeta(input.meta) : current.meta;
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
@@ -833,9 +1550,10 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			...current,
 			slug: nextSlug,
 			title: input.title !== undefined ? input.title.trim() || 'Ohne Titel' : current.title,
+			type: nextType,
 			excerpt: input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
 			body_md: input.body_md !== undefined ? input.body_md : current.body_md,
-			topic: input.topic !== undefined ? input.topic.trim() || 'Notizen' : current.topic,
+			topic: input.topic !== undefined ? input.topic.trim() || DEFAULT_TOPICS[0] : current.topic,
 			tags: nextTags,
 			folder_id: nextFolderId,
 			cover_image: input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
@@ -843,6 +1561,13 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			author_name: input.author_name ?? current.author_name,
 			author_handle: input.author_handle ?? current.author_handle,
 			status: nextStatus,
+			reviewed_at: nextReviewedAt,
+			review_interval: nextReviewInterval,
+			license: nextLicense,
+			related: nextRelated,
+			sources: nextSources,
+			ai_assist: nextAiAssist,
+			meta: nextMeta,
 			issue_number: issueNumber,
 			published_at:
 				nextStatus === 'published' ? current.published_at || now : current.published_at,
@@ -870,27 +1595,36 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 		`UPDATE posts SET
 			slug = $1,
 			title = $2,
-			excerpt = $3,
-			body_md = $4,
-			topic = $5,
-			tags = $6,
-			folder_id = $7,
-			cover_image = $8,
-			cover_caption = $9,
-			author_name = $10,
-			author_handle = $11,
-			status = $12,
-			issue_number = $13,
-			published_at = $14,
+			type = $3,
+			excerpt = $4,
+			body_md = $5,
+			topic = $6,
+			tags = $7,
+			folder_id = $8,
+			cover_image = $9,
+			cover_caption = $10,
+			author_name = $11,
+			author_handle = $12,
+			status = $13,
+			reviewed_at = $14,
+			review_interval = $15,
+			license = $16,
+			related = $17,
+			sources = $18,
+			ai_assist = $19,
+			meta = $20::jsonb,
+			issue_number = $21,
+			published_at = $22,
 			updated_at = NOW()
-		 WHERE id = $15
+		 WHERE id = $23
 		 RETURNING *`,
 		[
 			nextSlug,
 			input.title !== undefined ? input.title.trim() || 'Ohne Titel' : current.title,
+			nextType,
 			input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
 			input.body_md !== undefined ? input.body_md : current.body_md,
-			input.topic !== undefined ? input.topic.trim() || 'Notizen' : current.topic,
+			input.topic !== undefined ? input.topic.trim() || DEFAULT_TOPICS[0] : current.topic,
 			nextTags,
 			nextFolderId,
 			input.cover_image !== undefined ? input.cover_image?.trim() || null : current.cover_image,
@@ -898,6 +1632,13 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			input.author_name ?? current.author_name,
 			input.author_handle ?? current.author_handle,
 			nextStatus,
+			nextReviewedAt,
+			nextReviewInterval,
+			nextLicense,
+			nextRelated,
+			nextSources,
+			nextAiAssist,
+			JSON.stringify(nextMeta),
 			issueNumber,
 			nextStatus === 'published' ? current.published_at || now : current.published_at,
 			id
@@ -922,6 +1663,111 @@ export async function deletePost(id: number): Promise<boolean> {
 	const res = await getPool().query('DELETE FROM posts WHERE id = $1', [id]);
 	return (res.rowCount ?? 0) > 0;
 }
+
+/**
+ * Clears all Git-reconstructible content tables (posts, folders, topics, repo_assets)
+ * while keeping active sessions and binary uploads intact. Used for full rebuilds from Git (Issue #13).
+ */
+export async function clearContentForRebuild(): Promise<void> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		store.posts = [];
+		store.folders = [];
+		store.topics = [];
+		store.repoAssets = [];
+		store.comments = [];
+		store.nextPostId = 1;
+		store.nextIssueNumber = 1;
+		store.nextFolderId = 1;
+		store.nextTopicId = 1;
+		writeLocalStore(store);
+		return;
+	}
+	const db = getPool();
+	await db.query('TRUNCATE TABLE post_comments, posts, folders, topics, repo_assets RESTART IDENTITY CASCADE');
+}
+
+// ============================================================================
+// Repo Assets (downloads/ & rules/ synced from Git — Issues #10, #13)
+// ============================================================================
+
+export async function saveRepoAsset(
+	assetPath: string,
+	mimeType: string,
+	data: Buffer
+): Promise<void> {
+	await ensureInitialized();
+	const normalized = assetPath.replace(/^\/+/, '');
+	const now = new Date().toISOString();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const idx = store.repoAssets.findIndex((a) => a.path === normalized);
+		const record = {
+			path: normalized,
+			mime_type: mimeType,
+			data_base64: data.toString('base64'),
+			updated_at: now
+		};
+		if (idx >= 0) store.repoAssets[idx] = record;
+		else store.repoAssets.push(record);
+		writeLocalStore(store);
+		return;
+	}
+
+	await getPool().query(
+		`INSERT INTO repo_assets (path, mime_type, data, updated_at)
+		 VALUES ($1, $2, $3, NOW())
+		 ON CONFLICT (path) DO UPDATE SET mime_type = EXCLUDED.mime_type, data = EXCLUDED.data, updated_at = NOW()`,
+		[normalized, mimeType, data]
+	);
+}
+
+export async function getRepoAsset(assetPath: string): Promise<RepoAssetRecord | null> {
+	await ensureInitialized();
+	const normalized = assetPath.replace(/^\/+/, '');
+	if (getDbMode() === 'local') {
+		const found = readLocalStore().repoAssets.find((a) => a.path === normalized);
+		if (!found) return null;
+		return {
+			path: found.path,
+			mime_type: found.mime_type,
+			data: Buffer.from(found.data_base64, 'base64'),
+			updated_at: found.updated_at
+		};
+	}
+
+	const res = await getPool().query('SELECT * FROM repo_assets WHERE path = $1 LIMIT 1', [normalized]);
+	if (!res.rows[0]) return null;
+	const row = res.rows[0];
+	return {
+		path: String(row.path),
+		mime_type: String(row.mime_type),
+		data: Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data),
+		updated_at: new Date(String(row.updated_at)).toISOString()
+	};
+}
+
+export async function deleteRepoAsset(assetPath: string): Promise<boolean> {
+	await ensureInitialized();
+	const normalized = assetPath.replace(/^\/+/, '');
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const before = store.repoAssets.length;
+		store.repoAssets = store.repoAssets.filter((a) => a.path !== normalized);
+		if (store.repoAssets.length !== before) {
+			writeLocalStore(store);
+			return true;
+		}
+		return false;
+	}
+	const res = await getPool().query('DELETE FROM repo_assets WHERE path = $1', [normalized]);
+	return (res.rowCount ?? 0) > 0;
+}
+
+// ============================================================================
+// Uploads & Backup/Restore (Issues #10, #13)
+// ============================================================================
 
 function normalizeUploadSourceKind(value: unknown): UploadSourceKind {
 	return value === 'draw_snapshot' ? 'draw_snapshot' : 'upload';
@@ -1030,6 +1876,174 @@ export async function getUpload(id: string): Promise<UploadRecord | null> {
 	};
 }
 
+export async function exportUploadsBackup(): Promise<UploadBackupEntry[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return readLocalStore().uploads.map((u) => ({
+			id: u.id,
+			filename: u.filename,
+			mime_type: u.mime_type,
+			data_base64: u.data_base64,
+			created_by: u.created_by,
+			created_at: u.created_at,
+			source_kind: normalizeUploadSourceKind(u.source_kind),
+			draw_drawing_id: u.draw_drawing_id ?? null,
+			draw_drawing_name: u.draw_drawing_name ?? null,
+			draw_space: normalizeDrawSpace(u.draw_space),
+			draw_exported_at: u.draw_exported_at ?? null,
+			draw_crop: normalizeDrawCrop(u.draw_crop)
+		}));
+	}
+
+	const res = await getPool().query('SELECT * FROM uploads ORDER BY created_at ASC');
+	return res.rows.map((row) => {
+		const buf = Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data);
+		return {
+			id: String(row.id),
+			filename: String(row.filename),
+			mime_type: String(row.mime_type),
+			data_base64: buf.toString('base64'),
+			created_by: String(row.created_by),
+			created_at: new Date(String(row.created_at)).toISOString(),
+			source_kind: normalizeUploadSourceKind(row.source_kind),
+			draw_drawing_id: row.draw_drawing_id ? String(row.draw_drawing_id) : null,
+			draw_drawing_name: row.draw_drawing_name ? String(row.draw_drawing_name) : null,
+			draw_space: normalizeDrawSpace(row.draw_space),
+			draw_exported_at: row.draw_exported_at ? new Date(String(row.draw_exported_at)).toISOString() : null,
+			draw_crop: normalizeDrawCrop(row.draw_crop)
+		};
+	});
+}
+
+export function validateUploadBackupEntry(
+	raw: unknown
+): { ok: true; entry: UploadBackupEntry; buffer: Buffer } | { ok: false; reason: string } {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return { ok: false, reason: 'Eintrag ist kein Objekt' };
+	}
+	const item = raw as Partial<UploadBackupEntry>;
+	if (!isSafeUploadId(item.id)) {
+		return { ok: false, reason: 'Ungültige Upload-ID' };
+	}
+	if (typeof item.data_base64 !== 'string' || !item.data_base64.trim()) {
+		return { ok: false, reason: 'Fehlende Datei-Daten' };
+	}
+	if (item.data_base64.length > Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16) {
+		return { ok: false, reason: 'Upload überschreitet das Limit von 8 MB' };
+	}
+	if (!isAllowedUploadMime(item.mime_type)) {
+		return { ok: false, reason: 'Nicht erlaubter MIME-Typ' };
+	}
+	const buf = Buffer.from(item.data_base64, 'base64');
+	if (buf.length === 0 || buf.length > MAX_UPLOAD_BYTES) {
+		return { ok: false, reason: 'Datei ist leer oder größer als 8 MB' };
+	}
+	const baseMime = normalizeBaseMime(item.mime_type);
+	if (ALLOWED_IMAGE_MIME.has(baseMime)) {
+		const imgCheck = validateImageBuffer(baseMime, buf);
+		if (!imgCheck.ok) {
+			return { ok: false, reason: imgCheck.reason };
+		}
+	}
+	const safeFilename =
+		typeof item.filename === 'string' && item.filename.trim()
+			? item.filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180)
+			: item.id;
+	const createdBy =
+		typeof item.created_by === 'string' && item.created_by.trim()
+			? item.created_by.trim().slice(0, 100)
+			: 'restore';
+	const createdAt =
+		typeof item.created_at === 'string' && !Number.isNaN(Date.parse(item.created_at))
+			? new Date(item.created_at).toISOString()
+			: new Date().toISOString();
+
+	return {
+		ok: true,
+		buffer: buf,
+		entry: {
+			id: item.id,
+			filename: safeFilename || item.id,
+			mime_type: item.mime_type.trim(),
+			data_base64: buf.toString('base64'),
+			created_by: createdBy,
+			created_at: createdAt,
+			source_kind: normalizeUploadSourceKind(item.source_kind),
+			draw_drawing_id: typeof item.draw_drawing_id === 'string' ? item.draw_drawing_id.trim() || null : null,
+			draw_drawing_name:
+				typeof item.draw_drawing_name === 'string' ? item.draw_drawing_name.trim() || null : null,
+			draw_space: normalizeDrawSpace(item.draw_space),
+			draw_exported_at:
+				typeof item.draw_exported_at === 'string' && !Number.isNaN(Date.parse(item.draw_exported_at))
+					? new Date(item.draw_exported_at).toISOString()
+					: null,
+			draw_crop: normalizeDrawCrop(item.draw_crop)
+		}
+	};
+}
+
+export async function restoreUploadsBackup(entries: UploadBackupEntry[]): Promise<number> {
+	await ensureInitialized();
+	const validated: Array<{ entry: UploadBackupEntry; buffer: Buffer }> = [];
+	for (const raw of entries.slice(0, MAX_BACKUP_RESTORE_ENTRIES)) {
+		const check = validateUploadBackupEntry(raw);
+		if (!check.ok) continue;
+		validated.push({ entry: check.entry, buffer: check.buffer });
+	}
+	let restored = 0;
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const byId = new Map(store.uploads.map((u, idx) => [u.id, idx]));
+		for (const { entry } of validated) {
+			const existingIdx = byId.get(entry.id);
+			if (existingIdx !== undefined) {
+				store.uploads[existingIdx] = entry;
+			} else {
+				byId.set(entry.id, store.uploads.length);
+				store.uploads.push(entry);
+			}
+			restored++;
+		}
+		writeLocalStore(store);
+		return restored;
+	}
+
+	const db = getPool();
+	for (const { entry, buffer } of validated) {
+		await db.query(
+			`INSERT INTO uploads
+				(id, filename, mime_type, data, created_by, source_kind, draw_drawing_id, draw_drawing_name, draw_space, draw_exported_at, draw_crop, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
+			 ON CONFLICT (id) DO UPDATE SET
+				filename = EXCLUDED.filename,
+				mime_type = EXCLUDED.mime_type,
+				data = EXCLUDED.data,
+				source_kind = EXCLUDED.source_kind,
+				draw_drawing_id = EXCLUDED.draw_drawing_id,
+				draw_drawing_name = EXCLUDED.draw_drawing_name,
+				draw_space = EXCLUDED.draw_space,
+				draw_exported_at = EXCLUDED.draw_exported_at,
+				draw_crop = EXCLUDED.draw_crop`,
+			[
+				entry.id,
+				entry.filename,
+				entry.mime_type,
+				buffer,
+				entry.created_by,
+				entry.source_kind,
+				entry.draw_drawing_id,
+				entry.draw_drawing_name,
+				entry.draw_space,
+				entry.draw_exported_at,
+				entry.draw_crop ? JSON.stringify(entry.draw_crop) : null,
+				entry.created_at
+			]
+		);
+		restored++;
+	}
+	return restored;
+}
+
 export async function listDrawingUploadSummaries(): Promise<DrawingUploadSummary[]> {
 	await ensureInitialized();
 	if (getDbMode() === 'local') {
@@ -1094,6 +2108,10 @@ export async function unlinkDrawingUpload(id: string): Promise<boolean> {
 	);
 	return (res.rowCount ?? 0) > 0;
 }
+
+// ============================================================================
+// Sessions
+// ============================================================================
 
 export async function createSession(session: SessionRecord): Promise<void> {
 	await ensureInitialized();
@@ -1162,6 +2180,10 @@ export async function deleteSession(hashedId: string): Promise<void> {
 	}
 	await getPool().query('DELETE FROM sessions WHERE id = $1', [hashedId]);
 }
+
+// ============================================================================
+// Editorial Comments
+// ============================================================================
 
 function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
 	let list: unknown = raw;

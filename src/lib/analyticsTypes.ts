@@ -1,3 +1,5 @@
+import type { ContentStatus, ContentType } from '#lib/contentModel';
+
 export const ANALYTICS_RANGES = ['24h', '7d', '30d', '90d', '12m'] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
 
@@ -53,8 +55,6 @@ export const ANALYTICS_RANGE_SPECS: Record<AnalyticsRange, AnalyticsRangeSpec> =
 	}
 };
 
-export type AnalyticsSectionKey = 'post' | 'site';
-
 export interface PublicDashboardSetupStatus {
 	trackingConfigured: boolean;
 	apiConfigured: boolean;
@@ -96,19 +96,19 @@ export interface EnrichedPageRow {
 	path: string;
 	views: number;
 	sharePct: number;
-	sectionKey: AnalyticsSectionKey;
+	sectionKey: ContentType | 'site';
 	sectionLabel: string;
 	title: string;
 	postId: number | null;
 	issueNumber: number | null;
 	topic: string | null;
-	status: 'draft' | 'published' | null;
+	status: ContentStatus | null;
 	publicUrl: string;
 	editUrl: string | null;
 }
 
 export interface SectionAggregateRow {
-	key: AnalyticsSectionKey;
+	key: ContentType | 'site';
 	label: string;
 	views: number;
 	sharePct: number;

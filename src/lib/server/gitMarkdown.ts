@@ -1,7 +1,24 @@
 import crypto from 'node:crypto';
 import { isValidSlug, slugify } from '#lib/slug';
 import { normalizeTags } from '#lib/tags';
-import { sanitizeCoverImageUrl } from './security';
+import {
+	defaultLicenseForType,
+	normalizeAiAssist,
+	normalizeContentMeta,
+	normalizeContentStatus,
+	normalizeContentType,
+	normalizeReviewedAt,
+	normalizeSlugList,
+	normalizeStringList,
+	parseReviewInterval,
+	type AiAssistLevel,
+	type ContentMeta,
+	type ContentStatus,
+	type ContentType
+} from '#lib/contentModel';
+import { ALLOWED_DOWNLOAD_EXTENSIONS, sanitizeCoverImageUrl, sanitizeDownloadUrl } from './security';
+
+export const TOPICS_CONFIG_GIT_PATH = 'topics.json';
 
 export interface ParsedFolderSegment {
 	slug: string;
@@ -12,19 +29,36 @@ export interface ParsedGitPost {
 	path: string;
 	slug: string;
 	title: string;
+	type: ContentType;
+	rawType?: string;
 	excerpt: string;
 	body_md: string;
 	topic?: string;
 	tags: string[];
 	hasTagsField: boolean;
-	status: 'draft' | 'published';
+	status: ContentStatus;
+	rawStatus?: string;
 	folderSegments: ParsedFolderSegment[];
+	frontmatterFolder?: string;
 	author_name?: string;
 	author_handle?: string;
 	cover_image: string | null;
 	hasCoverImageField: boolean;
 	cover_caption: string | null;
 	hasCoverCaptionField: boolean;
+	reviewed_at: string | null;
+	rawReviewedAt?: string;
+	review_interval: string | null;
+	rawReviewInterval?: string;
+	license: string;
+	explicitLicense?: string;
+	related: string[];
+	hasRelatedField: boolean;
+	sources: string[];
+	hasSourcesField: boolean;
+	ai_assist: AiAssistLevel | null;
+	rawAiAssist?: string;
+	meta: ContentMeta;
 }
 
 export interface GitHubPushChanges {
@@ -33,6 +67,9 @@ export interface GitHubPushChanges {
 	reason?: string;
 	upsertPaths: string[];
 	removedPaths: string[];
+	upsertAssetPaths: string[];
+	removedAssetPaths: string[];
+	topicsChanged: boolean;
 	commitAuthorName?: string;
 	commitAuthorHandle?: string;
 	headCommitUrl?: string | null;
@@ -49,6 +86,56 @@ export function isManagedGitMarkdownPath(filePath: string): boolean {
 	if (segments.length < 2) return false;
 	if (segments[0] !== 'posts' && segments[0] !== 'drafts') return false;
 	return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..' && !seg.startsWith('.'));
+}
+
+/**
+ * Returns true for safe downloadable/rule asset files under `downloads/` or `rules/` in the content repo.
+ */
+export function isManagedGitAssetPath(filePath: string): boolean {
+	if (!filePath || filePath.startsWith('/') || filePath.includes('\\')) return false;
+	const segments = filePath.split('/');
+	if (segments.length < 2) return false;
+	if (segments[0] !== 'downloads' && segments[0] !== 'rules') return false;
+	if (!segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..' && !seg.startsWith('.'))) {
+		return false;
+	}
+	const fileName = segments[segments.length - 1].toLowerCase();
+	const dot = fileName.lastIndexOf('.');
+	if (dot === -1) return false;
+	return ALLOWED_DOWNLOAD_EXTENSIONS.has(fileName.slice(dot));
+}
+
+export function formatTopicsConfigJson(topicNames: string[]): string {
+	return `${JSON.stringify({ topics: topicNames }, null, 2)}\n`;
+}
+
+export function parseTopicsConfigJson(raw: string): string[] | null {
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		let list: unknown[] | null = null;
+		if (Array.isArray(parsed)) {
+			list = parsed;
+		} else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { topics?: unknown }).topics)) {
+			list = (parsed as { topics: unknown[] }).topics;
+		}
+		if (!list) return null;
+		const out: string[] = [];
+		const seen = new Set<string>();
+		for (const item of list) {
+			const name =
+				typeof item === 'string'
+					? item.trim()
+					: item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string'
+						? (item as { name: string }).name.trim()
+						: '';
+			if (!name || seen.has(name.toLowerCase())) continue;
+			seen.add(name.toLowerCase());
+			out.push(name);
+		}
+		return out;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -137,7 +224,7 @@ function splitFrontmatter(raw: string): { fields: Map<string, string>; body: str
 			continue;
 		}
 
-		// Basic YAML sequence (`key:\n  - a\n  - b`) support for tags/lists
+		// Basic YAML sequence (`key:\n  - a\n  - b`) support for lists
 		if (rest === '' && i + 1 < fmLines.length && /^\s*-\s+/.test(fmLines[i + 1])) {
 			const listItems: string[] = [];
 			while (i + 1 < fmLines.length && /^\s*-\s+/.test(fmLines[i + 1])) {
@@ -185,7 +272,14 @@ function normalizeCoverImage(raw: string | undefined, siteUrl?: string): string 
 }
 
 function resolveFolderSegments(pathFolderSlugs: string[], frontmatterFolder?: string): ParsedFolderSegment[] {
-	if (pathFolderSlugs.length === 0) return [];
+	if (pathFolderSlugs.length === 0) {
+		if (!frontmatterFolder) return [];
+		return frontmatterFolder
+			.split('/')
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.map((name) => ({ slug: slugify(name) || 'ordner', name }));
+	}
 	const fmNames = frontmatterFolder
 		? frontmatterFolder
 				.split('/')
@@ -205,7 +299,7 @@ function resolveFolderSegments(pathFolderSlugs: string[], frontmatterFolder?: st
 }
 
 /**
- * Parses a Markdown file from the content Git repository into a normalized CMS post payload.
+ * Parses a Markdown file from the content Git repository into a normalized CMS payload.
  * Handles both CMS-exported files (with `# Title` and `> Excerpt` preamble) and hand-written Markdown.
  */
 export function parseGitMarkdownFile(
@@ -227,7 +321,7 @@ export function parseGitMarkdownFile(
 
 	let body = rawBody.replace(/^\n+/, '');
 	let title = (fields.get('title') || '').trim();
-	let excerpt = (fields.get('excerpt') || '').trim();
+	const excerpt = (fields.get('excerpt') || '').trim();
 
 	// Strip leading `# Heading` (always added by CMS export; also acts as title fallback for raw Markdown)
 	const leadingH1 = /^#\s+(.+?)\s*(?:\n+|$)/.exec(body);
@@ -264,7 +358,18 @@ export function parseGitMarkdownFile(
 		title = humanizeSlug(slug) || 'Ohne Titel';
 	}
 
-	const topic = fields.has('topic') ? fields.get('topic')?.trim() || 'Notizen' : undefined;
+	const rawType = fields.get('type')?.trim() || undefined;
+	const type = normalizeContentType(rawType);
+
+	const rawStatus = fields.get('status')?.trim() || undefined;
+	let status: ContentStatus;
+	if (root === 'posts') {
+		status = rawStatus ? normalizeContentStatus(rawStatus) : 'published';
+	} else {
+		status = rawStatus?.toLowerCase() === 'review' ? 'review' : 'draft';
+	}
+
+	const topic = fields.has('topic') ? fields.get('topic')?.trim() || undefined : undefined;
 	const hasTagsField = fields.has('tags');
 	const tags = hasTagsField ? normalizeTags(fields.get('tags')) : [];
 	const authorName = fields.get('author')?.trim() || undefined;
@@ -278,25 +383,82 @@ export function parseGitMarkdownFile(
 	const hasCoverCaptionField = fields.has('cover_caption');
 	const coverCaption = hasCoverCaptionField ? fields.get('cover_caption')?.trim() || null : null;
 
-	const folderSegments = resolveFolderSegments(pathFolderSlugs, fields.get('folder'));
+	const frontmatterFolder = fields.get('folder')?.trim() || undefined;
+	const folderSegments = resolveFolderSegments(pathFolderSlugs, frontmatterFolder);
+
+	const rawReviewedAt = fields.get('reviewed_at')?.trim() || undefined;
+	const reviewedAt = normalizeReviewedAt(rawReviewedAt);
+
+	const rawReviewInterval = fields.get('review_interval')?.trim() || undefined;
+	const reviewInterval = parseReviewInterval(rawReviewInterval)?.normalized ?? null;
+
+	const explicitLicense = fields.get('license')?.trim() || undefined;
+	const license = explicitLicense || defaultLicenseForType(type);
+
+	const hasRelatedField = fields.has('related');
+	const related = hasRelatedField ? normalizeSlugList(fields.get('related')) : [];
+
+	const hasSourcesField = fields.has('sources');
+	const sources = hasSourcesField ? normalizeStringList(fields.get('sources'), 40) : [];
+
+	const rawAiAssist = fields.get('ai_assist')?.trim() || undefined;
+	const aiAssist = normalizeAiAssist(rawAiAssist);
+
+	const rawDownload = fields.get('download')?.trim() || undefined;
+	const safeDownload = rawDownload ? sanitizeDownloadUrl(rawDownload) ?? undefined : undefined;
+
+	const meta = normalizeContentMeta({
+		short: fields.get('short'),
+		aliases: fields.get('aliases'),
+		en_term: fields.get('en_term'),
+		data_sources: fields.get('data_sources'),
+		mitre_attack: fields.get('mitre_attack'),
+		severity: fields.get('severity'),
+		maturity: fields.get('maturity'),
+		false_positives: fields.get('false_positives'),
+		format: fields.get('format'),
+		rule_file: fields.get('rule_file'),
+		tested_with: fields.get('tested_with'),
+		download: safeDownload,
+		audience: fields.get('audience'),
+		steps: fields.get('steps'),
+		estimated_time: fields.get('estimated_time')
+	});
 
 	return {
 		path: filePath,
 		slug,
 		title,
+		type,
+		rawType,
 		excerpt,
 		body_md: body.trim(),
 		topic,
 		tags,
 		hasTagsField,
-		status: root === 'posts' ? 'published' : 'draft',
+		status,
+		rawStatus,
 		folderSegments,
+		frontmatterFolder,
 		author_name: authorName,
 		author_handle: authorHandle,
 		cover_image: coverImage,
 		hasCoverImageField,
 		cover_caption: coverCaption,
-		hasCoverCaptionField
+		hasCoverCaptionField,
+		reviewed_at: reviewedAt,
+		rawReviewedAt,
+		review_interval: reviewInterval,
+		rawReviewInterval,
+		license,
+		explicitLicense,
+		related,
+		hasRelatedField,
+		sources,
+		hasSourcesField,
+		ai_assist: aiAssist,
+		rawAiAssist,
+		meta
 	};
 }
 
@@ -328,7 +490,7 @@ function isCmsCommitMessage(message: unknown): boolean {
 }
 
 /**
- * Extracts managed Markdown file changes from a GitHub `push` webhook payload,
+ * Extracts managed Markdown, asset, and topics.json changes from a GitHub `push` webhook payload,
  * ignoring CMS-originated commits (`cms: ...`) to prevent sync loops.
  */
 export function extractPushChanges(
@@ -336,39 +498,60 @@ export function extractPushChanges(
 	expectedRepo: string,
 	expectedBranch: string
 ): GitHubPushChanges {
+	const empty = (
+		matched: boolean,
+		skippedCmsOnly: boolean,
+		reason?: string
+	): GitHubPushChanges => ({
+		matched,
+		skippedCmsOnly,
+		reason,
+		upsertPaths: [],
+		removedPaths: [],
+		upsertAssetPaths: [],
+		removedAssetPaths: [],
+		topicsChanged: false
+	});
+
 	if (!payload || typeof payload !== 'object') {
-		return { matched: false, skippedCmsOnly: false, reason: 'invalid-payload', upsertPaths: [], removedPaths: [] };
+		return empty(false, false, 'invalid-payload');
 	}
 
 	const data = payload as GitHubPushPayloadLike;
 	const repoName = typeof data.repository?.full_name === 'string' ? data.repository.full_name.trim() : '';
 	if (!repoName || repoName.toLowerCase() !== expectedRepo.trim().toLowerCase()) {
-		return { matched: false, skippedCmsOnly: false, reason: 'repo-mismatch', upsertPaths: [], removedPaths: [] };
+		return empty(false, false, 'repo-mismatch');
 	}
 
 	const expectedRef = `refs/heads/${expectedBranch.trim()}`;
 	if (data.ref !== expectedRef) {
-		return { matched: false, skippedCmsOnly: false, reason: 'branch-mismatch', upsertPaths: [], removedPaths: [] };
+		return empty(false, false, 'branch-mismatch');
 	}
 
 	const commits = Array.isArray(data.commits) ? (data.commits as GitHubCommitLike[]) : [];
 	if (commits.length === 0) {
-		return { matched: true, skippedCmsOnly: false, reason: 'no-commits', upsertPaths: [], removedPaths: [] };
+		return empty(true, false, 'no-commits');
 	}
 
 	const externalCommits = commits.filter((c) => !isCmsCommitMessage(c?.message));
 	if (externalCommits.length === 0) {
-		return { matched: true, skippedCmsOnly: true, reason: 'cms-originated', upsertPaths: [], removedPaths: [] };
+		return empty(true, true, 'cms-originated');
 	}
 
 	// Track the final state of each managed path across commits in chronological order
 	const pathState = new Map<string, 'upsert' | 'remove'>();
+	const assetState = new Map<string, 'upsert' | 'remove'>();
+	let topicsChanged = false;
+
 	for (const commit of externalCommits) {
 		for (const p of asStringArray(commit.removed)) {
 			if (isManagedGitMarkdownPath(p)) pathState.set(p, 'remove');
+			else if (isManagedGitAssetPath(p)) assetState.set(p, 'remove');
 		}
 		for (const p of [...asStringArray(commit.added), ...asStringArray(commit.modified)]) {
-			if (isManagedGitMarkdownPath(p)) pathState.set(p, 'upsert');
+			if (p === TOPICS_CONFIG_GIT_PATH) topicsChanged = true;
+			else if (isManagedGitMarkdownPath(p)) pathState.set(p, 'upsert');
+			else if (isManagedGitAssetPath(p)) assetState.set(p, 'upsert');
 		}
 	}
 
@@ -377,6 +560,13 @@ export function extractPushChanges(
 	for (const [filePath, state] of pathState.entries()) {
 		if (state === 'upsert') upsertPaths.push(filePath);
 		else removedPaths.push(filePath);
+	}
+
+	const upsertAssetPaths: string[] = [];
+	const removedAssetPaths: string[] = [];
+	for (const [filePath, state] of assetState.entries()) {
+		if (state === 'upsert') upsertAssetPaths.push(filePath);
+		else removedAssetPaths.push(filePath);
 	}
 
 	const lastExternal = externalCommits[externalCommits.length - 1];
@@ -405,6 +595,9 @@ export function extractPushChanges(
 		skippedCmsOnly: false,
 		upsertPaths,
 		removedPaths,
+		upsertAssetPaths,
+		removedAssetPaths,
+		topicsChanged,
 		commitAuthorName,
 		commitAuthorHandle,
 		headCommitUrl

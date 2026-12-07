@@ -32,9 +32,14 @@
 	}
 
 	const path = $derived(page.url.pathname);
-	const isPosts = $derived(path === '/' || path.startsWith('/posts/'));
+	const isPosts = $derived(path === '/posts' || path.startsWith('/posts/'));
+	const isGlossar = $derived(path === '/glossar' || path.startsWith('/glossar/'));
+	const isUseCases = $derived(path === '/use-cases' || path.startsWith('/use-cases/'));
+	const isRegeln = $derived(path === '/regeln' || path.startsWith('/regeln/'));
+	const isVorlagen = $derived(path === '/vorlagen' || path.startsWith('/vorlagen/'));
+	const isLeitfaden = $derived(path === '/leitfaden' || path.startsWith('/leitfaden/'));
+	const isSearch = $derived(path === '/suche');
 	const isAbout = $derived(path === '/about');
-	const isContact = $derived(path === '/kontakt');
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -48,14 +53,61 @@
 
 		<nav class="nav-desktop" aria-label="Hauptnavigation">
 			<a
-				href="/"
+				href="/posts"
 				class="nav-link"
 				class:nav-link--active={isPosts}
 				aria-current={isPosts ? 'page' : undefined}
 			>
 				Beiträge
 			</a>
-			<a href="/#themen" class="nav-link">Themen</a>
+			<a
+				href="/use-cases"
+				class="nav-link"
+				class:nav-link--active={isUseCases}
+				aria-current={isUseCases ? 'page' : undefined}
+			>
+				Use Cases
+			</a>
+			<a
+				href="/regeln"
+				class="nav-link"
+				class:nav-link--active={isRegeln}
+				aria-current={isRegeln ? 'page' : undefined}
+			>
+				Regeln
+			</a>
+			<a
+				href="/vorlagen"
+				class="nav-link"
+				class:nav-link--active={isVorlagen}
+				aria-current={isVorlagen ? 'page' : undefined}
+			>
+				Vorlagen
+			</a>
+			<a
+				href="/leitfaden"
+				class="nav-link"
+				class:nav-link--active={isLeitfaden}
+				aria-current={isLeitfaden ? 'page' : undefined}
+			>
+				Leitfäden
+			</a>
+			<a
+				href="/glossar"
+				class="nav-link"
+				class:nav-link--active={isGlossar}
+				aria-current={isGlossar ? 'page' : undefined}
+			>
+				Glossar
+			</a>
+			<a
+				href="/suche"
+				class="nav-link"
+				class:nav-link--active={isSearch}
+				aria-current={isSearch ? 'page' : undefined}
+			>
+				Suche
+			</a>
 			<a
 				href="/about"
 				class="nav-link"
@@ -63,14 +115,6 @@
 				aria-current={isAbout ? 'page' : undefined}
 			>
 				Über
-			</a>
-			<a
-				href="/kontakt"
-				class="nav-link"
-				class:nav-link--active={isContact}
-				aria-current={isContact ? 'page' : undefined}
-			>
-				Kontakt
 			</a>
 			<span class="nav-sep" aria-hidden="true"></span>
 			<button
@@ -147,31 +191,31 @@
 	{#if menuOpen}
 		<nav id="nav-mobile" class="nav-mobile" aria-label="Mobile Navigation">
 			<div class="wrap nav-mobile-inner">
-				<a
-					href="/"
-					class:nav-mobile-active={isPosts}
-					aria-current={isPosts ? 'page' : undefined}
-					onclick={() => (menuOpen = false)}
-				>
+				<a href="/posts" class:nav-mobile-active={isPosts} onclick={() => (menuOpen = false)}>
 					Beiträge
 				</a>
-				<a href="/#themen" onclick={() => (menuOpen = false)}>Themen</a>
-				<a
-					href="/about"
-					class:nav-mobile-active={isAbout}
-					aria-current={isAbout ? 'page' : undefined}
-					onclick={() => (menuOpen = false)}
-				>
+				<a href="/use-cases" class:nav-mobile-active={isUseCases} onclick={() => (menuOpen = false)}>
+					Use Cases
+				</a>
+				<a href="/regeln" class:nav-mobile-active={isRegeln} onclick={() => (menuOpen = false)}>
+					Regeln
+				</a>
+				<a href="/vorlagen" class:nav-mobile-active={isVorlagen} onclick={() => (menuOpen = false)}>
+					Vorlagen
+				</a>
+				<a href="/leitfaden" class:nav-mobile-active={isLeitfaden} onclick={() => (menuOpen = false)}>
+					Leitfäden
+				</a>
+				<a href="/glossar" class:nav-mobile-active={isGlossar} onclick={() => (menuOpen = false)}>
+					Glossar
+				</a>
+				<a href="/suche" class:nav-mobile-active={isSearch} onclick={() => (menuOpen = false)}>
+					Suche
+				</a>
+				<a href="/about" class:nav-mobile-active={isAbout} onclick={() => (menuOpen = false)}>
 					Über
 				</a>
-				<a
-					href="/kontakt"
-					class:nav-mobile-active={isContact}
-					aria-current={isContact ? 'page' : undefined}
-					onclick={() => (menuOpen = false)}
-				>
-					Kontakt
-				</a>
+				<a href="/kontakt" onclick={() => (menuOpen = false)}>Kontakt</a>
 				{#if session}
 					<a href="/cms" class="nav-cms" onclick={() => (menuOpen = false)}>Redaktion</a>
 				{/if}
@@ -213,7 +257,7 @@
 	.nav-desktop {
 		display: flex;
 		align-items: center;
-		gap: 24px;
+		gap: 18px;
 	}
 
 	.nav-link {
@@ -222,6 +266,7 @@
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--ink-secondary);
+		white-space: nowrap;
 		transition: color 140ms var(--ease);
 	}
 
@@ -260,9 +305,6 @@
 		background: transparent;
 		color: var(--ink-muted);
 		cursor: pointer;
-		transition:
-			background-color 140ms var(--ease),
-			color 140ms var(--ease);
 	}
 
 	.theme-btn:hover {
@@ -275,11 +317,6 @@
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--accent);
-	}
-
-	.nav-cms:hover {
-		text-decoration: underline;
-		text-underline-offset: 3px;
 	}
 
 	.menu-toggle {
@@ -337,7 +374,7 @@
 		outline-offset: 2px;
 	}
 
-	@media (max-width: 760px) {
+	@media (max-width: 960px) {
 		.masthead-inner {
 			height: 60px;
 		}

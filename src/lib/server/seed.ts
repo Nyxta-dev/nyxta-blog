@@ -1,7 +1,10 @@
+import type { AiAssistLevel, ContentMeta, ContentStatus, ContentType } from '#lib/contentModel';
+
 export interface SeedPost {
 	issue_number: number;
 	slug: string;
 	title: string;
+	type?: ContentType;
 	excerpt: string;
 	body_md: string;
 	topic: string;
@@ -10,7 +13,14 @@ export interface SeedPost {
 	cover_caption: string | null;
 	author_name: string;
 	author_handle: string;
-	status: 'published' | 'draft';
+	status: ContentStatus;
+	reviewed_at?: string | null;
+	review_interval?: string | null;
+	license?: string;
+	related?: string[];
+	sources?: string[];
+	ai_assist?: AiAssistLevel | null;
+	meta?: ContentMeta;
 	published_at: string;
 }
 
@@ -19,9 +29,10 @@ export const INITIAL_SEED_POSTS: SeedPost[] = [
 		issue_number: 1,
 		slug: 'crowdsec-waf-hetzner-proxy-wireguard',
 		title: 'Eigene WAF mit CrowdSec hinter einem Hetzner-Proxy und WireGuard',
+		type: 'beitrag',
 		excerpt:
 			'Wie man öffentlichen Webverkehr über einen kleinen Hetzner-VPS und WireGuard ins eigene Netz holt — mit CrowdSec als Paketfilter am Eingang und echter WAF vor den Diensten.',
-		topic: 'Sicherheit',
+		topic: 'Netzwerk',
 		tags: ['WAF', 'CrowdSec', 'WireGuard', 'HAProxy'],
 		cover_image: null,
 		cover_caption:
@@ -29,6 +40,13 @@ export const INITIAL_SEED_POSTS: SeedPost[] = [
 		author_name: 'Cedric Selkmann',
 		author_handle: 'c3dn',
 		status: 'published',
+		reviewed_at: '2026-12-06',
+		review_interval: '12m',
+		license: 'CC-BY-SA-4.0',
+		related: [],
+		sources: ['https://doc.crowdsec.net/'],
+		ai_assist: 'keine',
+		meta: {},
 		published_at: '2026-12-06T12:00:00.000Z',
 		body_md: `Wer Dienste zu Hause oder in einem kleinen eigenen Cluster betreibt, landet früher oder später bei derselben Frage: Wie bekomme ich HTTPS-Verkehr sauber aus dem Internet rein, ohne meine eigene Heim-IP im DNS zu veröffentlichen — und ohne mir das permanente Grundrauschen aus WordPress-Scannern, \`.env\`-Abfragen und SQL-Injection-Versuchen ungefiltert ins Netz zu ziehen?
 

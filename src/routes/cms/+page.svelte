@@ -1,8 +1,16 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
-	import type { Folder, Post, PostComment } from '#lib/server/db';
+	import type { Folder, Post, PostComment, TopicRecord } from '#lib/server/db';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
+	import {
+		DEFAULT_TOPICS,
+		defaultLicenseForType,
+		type AiAssistLevel,
+		type ContentMeta,
+		type ContentStatus,
+		type ContentType
+	} from '#lib/contentModel';
 	import {
 		buildFolderBreadcrumb,
 		buildFolderTree,
@@ -14,6 +22,7 @@
 	import FolderTreeBranch from '#lib/components/FolderTreeBranch.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
+	import CmsTopicsModal from '#lib/components/CmsTopicsModal.svelte';
 	import CmsQuickSwitcher, { type QuickAction } from '#lib/components/CmsQuickSwitcher.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
 	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
@@ -94,6 +103,7 @@
 	const initialData = untrack(() => ({
 		posts: [...data.posts],
 		folders: [...data.folders],
+		topics: [...(data.topics ?? [])],
 		gitSync: { ...data.gitSync },
 		draw: { ...data.draw },
 		spellcheck: { ...data.spellcheck },
@@ -104,6 +114,8 @@
 
 	let posts = $state<Post[]>(initialData.posts);
 	let folders = $state<Folder[]>(initialData.folders);
+	let configuredTopics = $state<TopicRecord[]>(initialData.topics);
+	let topicsModalOpen = $state(false);
 	let gitSyncStatus = $state<GitSyncStatus>(initialData.gitSync);
 	const drawStatus = initialData.draw;
 	const spellcheckStatus = initialData.spellcheck;
@@ -149,6 +161,7 @@
 	let collabSession = $state.raw<PostCollabSession | null>(null);
 	let collabStatus = $state<CollabConnectionStatus>('offline');
 	let collabSynced = $state(false);
+	let collabFallbackReady = $state(false);
 	let collabPeers = $state<CollabPeerInfo[]>([]);
 	let pendingSeedPost = $state<CollabSeedPost | null>(null);
 	let collabEditorReady = $state(false);
@@ -216,7 +229,16 @@
 	let slug = $state('');
 	let slugTouched = $state(false);
 	let excerpt = $state('');
-	let topic = $state('Sicherheit');
+	let topic = $state<string>(DEFAULT_TOPICS[0]);
+	let contentType = $state<ContentType>('beitrag');
+	let contentStatus = $state<ContentStatus>('draft');
+	let reviewedAt = $state('');
+	let reviewInterval = $state('12m');
+	let license = $state('CC-BY-SA-4.0');
+	let related = $state<string[]>([]);
+	let sources = $state<string[]>([]);
+	let aiAssist = $state<AiAssistLevel | ''>('');
+	let contentMeta = $state<ContentMeta>({});
 	let tags = $state<string[]>([]);
 	let inlineTagDraft = $state('');
 	let folderId = $state<number | null>(null);
@@ -654,7 +676,16 @@
 			title = '';
 			slug = '';
 			excerpt = '';
-			topic = 'Notizen';
+			topic = configuredTopics[0]?.name ?? DEFAULT_TOPICS[0];
+			contentType = 'beitrag';
+			contentStatus = 'draft';
+			reviewedAt = '';
+			reviewInterval = '12m';
+			license = 'CC-BY-SA-4.0';
+			related = [];
+			sources = [];
+			aiAssist = '';
+			contentMeta = {};
 			tags = [];
 			folderId = null;
 			coverImage = '';
@@ -673,6 +704,15 @@
 		slugTouched = true;
 		excerpt = post.excerpt;
 		topic = post.topic;
+		contentType = post.type ?? 'beitrag';
+		contentStatus = post.status ?? 'draft';
+		reviewedAt = post.reviewed_at ?? '';
+		reviewInterval = post.review_interval ?? '12m';
+		license = post.license || defaultLicenseForType(post.type ?? 'beitrag');
+		related = [...(post.related ?? [])];
+		sources = [...(post.sources ?? [])];
+		aiAssist = post.ai_assist ?? '';
+		contentMeta = { ...(post.meta ?? {}) };
 		tags = normalizeTags(post.tags);
 		folderId = post.folder_id;
 		coverImage = post.cover_image || '';
@@ -792,8 +832,23 @@
 	}
 
 	function switchMode(next: 'editor' | 'markdown' | 'preview') {
+		if (next === 'editor' && rawSyncTimer !== null) {
+			clearTimeout(rawSyncTimer);
+			rawSyncTimer = null;
+			notionEditorRef?.applyExternalMarkdown(bodyMd);
+		}
 		editorMode = next;
-		if (next === 'preview') {
+		if (next === 'editor') {
+			const editorSynced = !collabSession || collabSynced || collabFallbackReady;
+			if (
+				editorSynced &&
+				notionEditorRef &&
+				bodyMd.trim().length > 0 &&
+				notionEditorRef.getCurrentMarkdown().trim().length === 0
+			) {
+				notionEditorRef.applyExternalMarkdown(bodyMd);
+			}
+		} else if (next === 'preview') {
 			void refreshPreview(bodyMd);
 		}
 	}
@@ -804,6 +859,7 @@
 		if (postId === null || typeof window === 'undefined') {
 			collabSession = null;
 			collabSynced = false;
+			collabFallbackReady = false;
 			collabPeers = [];
 			collabStatus = 'offline';
 			pendingSeedPost = null;
@@ -811,6 +867,7 @@
 		}
 
 		collabSynced = false;
+		collabFallbackReady = false;
 		collabEditorReady = false;
 		collabPeers = [];
 		pendingSeedPost = null;
@@ -830,6 +887,18 @@
 			},
 			onSynced: () => {
 				collabSynced = true;
+				collabFallbackReady = false;
+			},
+			onFallbackLocal: () => {
+				if (collabSynced) return;
+				collabFallbackReady = true;
+				if (
+					notionEditorRef &&
+					bodyMd.trim().length > 0 &&
+					notionEditorRef.getCurrentMarkdown().trim().length === 0
+				) {
+					notionEditorRef.seedMarkdown(bodyMd);
+				}
 			},
 			onMetaChange: (changes) => {
 				if (changes.title !== undefined && changes.title !== title) title = changes.title;
@@ -1152,7 +1221,10 @@
 		const ed = notionEditorRef;
 		if (!seed || !session || !ed || !collabEditorReady) return;
 		pendingSeedPost = null;
-		ed.seedMarkdown(seed.body_md);
+		const sourceMd = localDirty && bodyMd.trim().length > 0 ? bodyMd : seed.body_md || bodyMd;
+		if (!collabFallbackReady || ed.getCurrentMarkdown().trim().length === 0) {
+			ed.seedMarkdown(sourceMd);
+		}
 		void session.commitSeed({
 			title: seed.title,
 			slug: seed.slug,
@@ -1205,11 +1277,14 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					title: 'Neuer Entwurf',
+					type: 'beitrag',
 					excerpt: '',
-					topic: 'Notizen',
+					topic: configuredTopics[0]?.name ?? DEFAULT_TOPICS[0],
 					folder_id: initialFolderId,
 					body_md: '',
-					status: 'draft'
+					status: 'draft',
+					review_interval: '12m',
+					license: 'CC-BY-SA-4.0'
 				})
 			});
 			if (!res.ok) throw new Error('Beitrag konnte nicht angelegt werden.');
@@ -1234,7 +1309,7 @@
 	}
 
 	async function savePost(
-		targetStatus?: 'draft' | 'published',
+		targetStatus?: ContentStatus,
 		options: { autosave?: boolean } = {}
 	): Promise<boolean> {
 		if (!selectedPost || saving) return false;
@@ -1249,8 +1324,11 @@
 		saving = true;
 		errorNotice = '';
 		const targetPostId = selectedPost.id;
+		const editorSynced = !collabSession || collabSynced || collabFallbackReady;
 		const liveBodyMd =
-			editorMode === 'editor' && notionEditorRef ? notionEditorRef.getCurrentMarkdown() : bodyMd;
+			editorMode === 'editor' && notionEditorRef && editorSynced
+				? notionEditorRef.getCurrentMarkdown()
+				: bodyMd;
 		bodyMd = liveBodyMd;
 		const sentTitle = title;
 		const sentExcerpt = excerpt;
@@ -1260,6 +1338,7 @@
 		const sentCoverImage = coverImage;
 		const sentCoverCaption = coverCaption;
 		const sentSlug = slug || slugify(title);
+		const sentStatus = targetStatus ?? contentStatus;
 		try {
 			const res = await fetch(`/api/posts/${targetPostId}`, {
 				method: 'PATCH',
@@ -1267,6 +1346,7 @@
 				body: JSON.stringify({
 					title: sentTitle,
 					slug: sentSlug,
+					type: contentType,
 					excerpt: sentExcerpt,
 					topic: sentTopic,
 					tags: sentTags,
@@ -1274,7 +1354,14 @@
 					cover_image: sentCoverImage || null,
 					cover_caption: sentCoverCaption || null,
 					body_md: liveBodyMd,
-					status: targetStatus ?? selectedPost.status,
+					status: sentStatus,
+					reviewed_at: reviewedAt || null,
+					review_interval: reviewInterval || null,
+					license: license || defaultLicenseForType(contentType),
+					related,
+					sources,
+					ai_assist: aiAssist || null,
+					meta: contentMeta,
 					autosave: Boolean(options.autosave)
 				})
 			});
@@ -1295,6 +1382,8 @@
 			if (selectedId === targetPostId) {
 				slug = out.post.slug;
 				folderId = out.post.folder_id;
+				contentType = out.post.type;
+				contentStatus = out.post.status;
 				lastSavedAt = out.post.updated_at;
 				publishMenuOpen = false;
 				const currentBody =
@@ -1426,6 +1515,29 @@
 		syncCollabMeta('coverImage', out.url);
 		markLocalEdit();
 		statusNotice = `Titelbild gesetzt (${out.filename})`;
+	}
+
+	async function uploadTemplateDownload(file: File) {
+		uploading = true;
+		errorNotice = '';
+		try {
+			const form = new FormData();
+			form.append('file', file);
+			form.append('kind', 'download');
+			const res = await fetch('/api/uploads', { method: 'POST', body: form });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({ message: 'Upload fehlgeschlagen' }));
+				throw new Error(err.message || 'Upload fehlgeschlagen');
+			}
+			const out = (await res.json()) as { url: string; filename: string };
+			contentMeta = { ...contentMeta, download: out.url };
+			markLocalEdit();
+			statusNotice = `Vorlagendatei hochgeladen (${out.filename})`;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Download-Upload fehlgeschlagen';
+		} finally {
+			uploading = false;
+		}
 	}
 
 	async function uploadRawInlineImage(file: File) {
@@ -1797,13 +1909,16 @@
 				unchangedCount: number;
 				deletedCount: number;
 				errors: string[];
+				warnings?: string[];
 				status: GitSyncStatus;
 				posts: Post[];
 				folders: Folder[];
+				topics?: TopicRecord[];
 			};
 			gitSyncStatus = out.status;
 			if (out.posts) posts = out.posts;
 			if (out.folders) folders = out.folders;
+			if (out.topics) configuredTopics = out.topics;
 
 			let keptDirty = false;
 			if (selectedId !== null) {
@@ -1952,11 +2067,9 @@
 </svelte:head>
 
 <datalist id="nyxta-topics">
-	<option value="Sicherheit"></option>
-	<option value="Infrastruktur"></option>
-	<option value="Netzwerk"></option>
-	<option value="Web & Tools"></option>
-	<option value="Notizen"></option>
+	{#each configuredTopics as t (t.id)}
+		<option value={t.name}></option>
+	{/each}
 </datalist>
 
 <datalist id="nyxta-tags">
@@ -3129,7 +3242,7 @@
 										collabDoc={collabSession?.ydoc ?? null}
 										collabProvider={collabSession}
 										{collabUser}
-										collabReady={collabSession ? collabSynced : true}
+										collabReady={collabSession ? collabSynced || collabFallbackReady : true}
 										comments={postComments}
 										{activeCommentId}
 										{pendingCommentQuote}
@@ -3204,8 +3317,18 @@
 							{folderId}
 							{folderOptions}
 							{topic}
+							{configuredTopics}
 							{tags}
 							tagSuggestions={allTagSuggestions}
+							{contentType}
+							{contentStatus}
+							{reviewedAt}
+							{reviewInterval}
+							{license}
+							{related}
+							{sources}
+							{aiAssist}
+							meta={contentMeta}
 							{coverImage}
 							{coverCaption}
 							{coverDrawingMeta}
@@ -3216,6 +3339,7 @@
 							{confirmDelete}
 							{confirmUnpublish}
 							onClose={() => (detailsOpen = false)}
+							onOpenTopicsManager={() => (topicsModalOpen = true)}
 							onSlugChange={(v) => {
 								slug = v;
 								slugTouched = true;
@@ -3233,6 +3357,47 @@
 								markLocalEdit();
 							}}
 							onTagsChange={setTagsValue}
+							onTypeChange={(nextType) => {
+								const prevDefault = defaultLicenseForType(contentType);
+								contentType = nextType;
+								if (!license || license === prevDefault) {
+									license = defaultLicenseForType(nextType);
+								}
+								markLocalEdit();
+							}}
+							onStatusChange={(nextStatus) => {
+								contentStatus = nextStatus;
+								markLocalEdit();
+							}}
+							onReviewedAtChange={(v) => {
+								reviewedAt = v;
+								markLocalEdit();
+							}}
+							onReviewIntervalChange={(v) => {
+								reviewInterval = v;
+								markLocalEdit();
+							}}
+							onLicenseChange={(v) => {
+								license = v;
+								markLocalEdit();
+							}}
+							onRelatedChange={(next) => {
+								related = next;
+								markLocalEdit();
+							}}
+							onSourcesChange={(next) => {
+								sources = next;
+								markLocalEdit();
+							}}
+							onAiAssistChange={(v) => {
+								aiAssist = v;
+								markLocalEdit();
+							}}
+							onMetaChange={(next) => {
+								contentMeta = next;
+								markLocalEdit();
+							}}
+							onUploadDownloadFile={(f) => void uploadTemplateDownload(f)}
 							onCoverImageChange={(v) => {
 								coverImage = v;
 								syncCollabMeta('coverImage', v);
@@ -3376,6 +3541,23 @@
 			</div>
 		</div>
 	</div>
+{/if}
+
+{#if topicsModalOpen}
+	<CmsTopicsModal
+		topics={configuredTopics}
+		{posts}
+		onClose={() => (topicsModalOpen = false)}
+		onTopicsUpdated={(nextTopics, nextPosts) => {
+			configuredTopics = nextTopics;
+			if (nextPosts) {
+				posts = nextPosts;
+				const current = posts.find((p) => p.id === selectedId);
+				if (current) topic = current.topic;
+			}
+			statusNotice = 'Themen aktualisiert';
+		}}
+	/>
 {/if}
 
 {#if drawPickerTarget && drawStatus.configured && drawStatus.publicUrl}
@@ -4287,7 +4469,7 @@
 		flex: none;
 		min-height: 48px;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr) auto auto;
 		align-items: center;
 		gap: 12px;
 		padding: 8px 16px;
@@ -4312,6 +4494,7 @@
 		align-items: center;
 		justify-content: flex-end;
 		gap: 8px;
+		min-width: 0;
 	}
 
 	.status-pill {
@@ -5069,6 +5252,12 @@
 	.sheet-cover-edit:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
+	}
+
+	@media (max-width: 1280px) {
+		.tb-btn-label {
+			display: none;
+		}
 	}
 
 	@media (max-width: 1180px) {

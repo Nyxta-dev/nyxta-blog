@@ -24,6 +24,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const publishedCount = posts.filter((p) => p.status === 'published').length;
 	const draftCount = posts.filter((p) => p.status === 'draft').length;
+	const reviewCount = posts.filter((p) => p.status === 'review').length;
 
 	return {
 		session: toPublicSession(locals.session)!,
@@ -31,6 +32,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		libraryCounts: {
 			total: posts.length,
 			published: publishedCount,
+			review: reviewCount,
 			draft: draftCount
 		}
 	};

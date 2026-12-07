@@ -1,3 +1,6 @@
+export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+export const MAX_BACKUP_RESTORE_ENTRIES = 500;
+
 export const ALLOWED_IMAGE_MIME = new Set([
 	'image/png',
 	'image/jpeg',
@@ -74,23 +77,28 @@ function validateSvgText(rawText: string): { ok: true } | { ok: false; reason: s
 		return { ok: false, reason: 'Keine gültige SVG-Datei' };
 	}
 
+	// Reject DOCTYPE, ENTITY declarations, and non-xml processing instructions (e.g. xml-stylesheet)
 	if (/<!(?:DOCTYPE|ENTITY)\b/i.test(text) || /<\?(?!xml(?:\s|\?>))/i.test(text)) {
 		return { ok: false, reason: 'SVG enthält nicht erlaubte XML-Deklarationen' };
 	}
 
+	// Reject active / dangerous elements regardless of XML namespace prefix
 	if (SVG_FORBIDDEN_TAG_RE.test(text)) {
 		return { ok: false, reason: 'SVG enthält nicht erlaubte aktive Inhalte' };
 	}
 
+	// Reject inline event handlers (including namespaced variants)
 	if (SVG_EVENT_ATTR_RE.test(text)) {
 		return { ok: false, reason: 'SVG enthält nicht erlaubte Event-Handler' };
 	}
 
+	// Reject javascript:/vbscript: anywhere even when XML-entity-encoded
 	const decodedWhole = decodeXmlEntities(text).replace(/[\u0000-\u001f]+/g, '');
 	if (/(?:javascript|vbscript)\s*:/i.test(decodedWhole)) {
 		return { ok: false, reason: 'SVG enthält nicht erlaubte Skript-URIs' };
 	}
 
+	// Validate all href / xlink:href / src / action attributes strictly
 	SVG_URI_ATTR_RE.lastIndex = 0;
 	let attrMatch: RegExpExecArray | null;
 	while ((attrMatch = SVG_URI_ATTR_RE.exec(text)) !== null) {
@@ -100,6 +108,7 @@ function validateSvgText(rawText: string): { ok: true } | { ok: false; reason: s
 		}
 	}
 
+	// Inspect <style> blocks for @import, expression(), or external/active url()
 	const styleBlockRe = /<(?:[a-zA-Z0-9_.-]+:)?style\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_.-]+:)?style>/gi;
 	let styleMatch: RegExpExecArray | null;
 	while ((styleMatch = styleBlockRe.exec(text)) !== null) {
@@ -192,6 +201,79 @@ export function sanitizeCoverImageUrl(raw: unknown): string | null {
 		}
 	} catch {}
 	return null;
+}
+
+const SAFE_DOWNLOAD_PATH_RE = /^\/?(?:uploads|downloads|rules)\/[a-zA-Z0-9._/-]+$/;
+
+/**
+ * Sanitizes template/rule download paths or URLs.
+ * Allows `/uploads/...`, `/downloads/...`, `downloads/...`, `rules/...`, or `https://...`.
+ * Rejects path traversal (`..`), hidden segments, and javascript:/data: schemes.
+ */
+export function sanitizeDownloadUrl(raw: unknown): string | null {
+	if (raw === null || raw === undefined) return null;
+	if (typeof raw !== 'string') return null;
+	const value = raw.trim();
+	if (!value) return null;
+
+	if (SAFE_DOWNLOAD_PATH_RE.test(value)) {
+		const normalized = value.startsWith('/') ? value : `/${value}`;
+		const segments = normalized.split('/').filter(Boolean);
+		if (segments.some((seg) => seg === '.' || seg === '..' || seg.startsWith('.'))) {
+			return null;
+		}
+		return normalized;
+	}
+
+	try {
+		const parsed = new URL(value);
+		if (parsed.protocol === 'https:') {
+			return parsed.toString();
+		}
+	} catch {}
+	return null;
+}
+
+const DOWNLOAD_MIME_BY_EXT: Record<string, string> = {
+	'.pdf': 'application/pdf',
+	'.md': 'text/markdown; charset=utf-8',
+	'.txt': 'text/plain; charset=utf-8',
+	'.yaml': 'application/yaml; charset=utf-8',
+	'.yml': 'application/yaml; charset=utf-8',
+	'.json': 'application/json; charset=utf-8',
+	'.csv': 'text/csv; charset=utf-8',
+	'.xml': 'application/xml; charset=utf-8',
+	'.toml': 'application/toml; charset=utf-8',
+	'.zip': 'application/zip',
+	'.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	'.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	'.png': 'image/png',
+	'.jpg': 'image/jpeg',
+	'.jpeg': 'image/jpeg',
+	'.webp': 'image/webp',
+	'.svg': 'image/svg+xml'
+};
+
+export const ALLOWED_DOWNLOAD_EXTENSIONS = new Set(Object.keys(DOWNLOAD_MIME_BY_EXT));
+
+export const ALLOWED_UPLOAD_BASE_MIMES = new Set<string>([
+	...ALLOWED_IMAGE_MIME,
+	...Object.values(DOWNLOAD_MIME_BY_EXT).map(normalizeBaseMime)
+]);
+
+export function isAllowedUploadMime(rawMime: unknown): rawMime is string {
+	if (typeof rawMime !== 'string') return false;
+	if (/[\r\n\u0000-\u001f]/.test(rawMime)) return false;
+	const base = normalizeBaseMime(rawMime);
+	return ALLOWED_UPLOAD_BASE_MIMES.has(base);
+}
+
+export function mimeTypeForDownloadFilename(filename: string): string {
+	const lower = filename.trim().toLowerCase();
+	const dot = lower.lastIndexOf('.');
+	if (dot === -1) return 'application/octet-stream';
+	const ext = lower.slice(dot);
+	return DOWNLOAD_MIME_BY_EXT[ext] ?? 'application/octet-stream';
 }
 
 /**

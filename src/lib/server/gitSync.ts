@@ -1,23 +1,40 @@
 import {
+	clearContentForRebuild as dbClearContentForRebuild,
 	createFolder as dbCreateFolder,
 	createPost as dbCreatePost,
 	deletePost as dbDeletePost,
+	deleteRepoAsset as dbDeleteRepoAsset,
 	listAllPosts as dbListAllPosts,
+	listConfiguredTopics as dbListConfiguredTopics,
 	listFolders as dbListFolders,
+	replaceTopicsFromGit as dbReplaceTopicsFromGit,
+	saveRepoAsset as dbSaveRepoAsset,
 	updatePost as dbUpdatePost,
 	type Folder,
 	type FolderInput,
 	type Post,
-	type PostInput
+	type PostInput,
+	type TopicRecord
 } from './db';
 import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
 import { tagsEqual } from '#lib/tags';
 import { slugify } from '#lib/slug';
-import { formatPostAsMarkdown, getPublicSiteUrl } from './agentMarkdown';
 import {
+	DEFAULT_TOPICS,
+	formatValidationIssue,
+	validateContentRecord
+} from '#lib/contentModel';
+import { formatPostAsMarkdown, getPublicSiteUrl } from './agentMarkdown';
+import { collectLinkWarnings } from './linking';
+import { mimeTypeForDownloadFilename } from './security';
+import {
+	TOPICS_CONFIG_GIT_PATH,
 	extractPushChanges,
+	formatTopicsConfigJson,
+	isManagedGitAssetPath,
 	isManagedGitMarkdownPath,
 	parseGitMarkdownFile,
+	parseTopicsConfigJson,
 	type ParsedFolderSegment
 } from './gitMarkdown';
 
@@ -33,7 +50,7 @@ export interface GitSyncStatus {
 	repo: string | null;
 	branch: string;
 	lastSyncAt: string | null;
-	lastDirection: 'push' | 'pull' | null;
+	lastDirection: 'push' | 'pull' | 'rebuild' | null;
 	lastCommitUrl: string | null;
 	lastError: string | null;
 }
@@ -62,35 +79,47 @@ export interface GitPullResult {
 	updatedCount: number;
 	unchangedCount: number;
 	deletedCount: number;
+	assetsSyncedCount: number;
 	skipped?: boolean;
 	reason?: string;
 	errors: string[];
+	warnings: string[];
 	status: GitSyncStatus;
 }
 
 export interface GitPullStore {
 	listAllPosts: () => Promise<Post[]>;
 	listFolders: () => Promise<Folder[]>;
+	listConfiguredTopics?: () => Promise<TopicRecord[]>;
+	replaceTopicsFromGit?: (topicNames: string[]) => Promise<TopicRecord[]>;
 	createFolder: (input: FolderInput) => Promise<Folder>;
 	createPost: (input: PostInput) => Promise<Post>;
 	updatePost: (id: number, input: Partial<PostInput>) => Promise<Post | null>;
 	deletePost: (id: number) => Promise<boolean>;
+	saveRepoAsset?: (assetPath: string, mimeType: string, data: Buffer) => Promise<void>;
+	deleteRepoAsset?: (assetPath: string) => Promise<boolean>;
+	clearContentForRebuild?: () => Promise<void>;
 }
 
 const DEFAULT_PULL_STORE: GitPullStore = {
 	listAllPosts: dbListAllPosts,
 	listFolders: dbListFolders,
+	listConfiguredTopics: dbListConfiguredTopics,
+	replaceTopicsFromGit: dbReplaceTopicsFromGit,
 	createFolder: dbCreateFolder,
 	createPost: dbCreatePost,
 	updatePost: dbUpdatePost,
-	deletePost: dbDeletePost
+	deletePost: dbDeletePost,
+	saveRepoAsset: dbSaveRepoAsset,
+	deleteRepoAsset: dbDeleteRepoAsset,
+	clearContentForRebuild: dbClearContentForRebuild
 };
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 
 let lastSyncAt: string | null = null;
-let lastDirection: 'push' | 'pull' | null = null;
+let lastDirection: 'push' | 'pull' | 'rebuild' | null = null;
 let lastCommitUrl: string | null = null;
 let lastError: string | null = null;
 
@@ -171,6 +200,7 @@ function githubHeaders(token: string): Record<string, string> {
 interface RemoteFileInfo {
 	sha: string;
 	contentUtf8: string | null;
+	contentBuffer: Buffer | null;
 }
 
 async function fetchRemoteFile(
@@ -191,10 +221,12 @@ async function fetchRemoteFile(
 	const data = (await res.json()) as { sha?: string; content?: string; encoding?: string };
 	if (!data.sha) return null;
 	let contentUtf8: string | null = null;
+	let contentBuffer: Buffer | null = null;
 	if (typeof data.content === 'string' && data.encoding === 'base64') {
-		contentUtf8 = Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf-8');
+		contentBuffer = Buffer.from(data.content.replace(/\n/g, ''), 'base64');
+		contentUtf8 = contentBuffer.toString('utf-8');
 	}
-	return { sha: data.sha, contentUtf8 };
+	return { sha: data.sha, contentUtf8, contentBuffer };
 }
 
 async function putRemoteFile(
@@ -260,33 +292,55 @@ async function deleteRemoteFile(
 	return true;
 }
 
-async function listManagedRemoteMarkdownFiles(
+interface RemoteTreeInventory {
+	markdownPaths: string[];
+	assetPaths: string[];
+	hasTopicsConfig: boolean;
+}
+
+async function listManagedRemoteTree(
 	cfg: GitSyncConfig,
 	fetchImpl: typeof fetch,
 	throwOnError = false
-): Promise<string[]> {
+): Promise<RemoteTreeInventory> {
 	const url = `https://api.github.com/repos/${cfg.repo}/git/trees/${encodeURIComponent(cfg.branch)}?recursive=1`;
 	const res = await fetchImpl(url, {
 		method: 'GET',
 		headers: githubHeaders(cfg.token),
 		signal: AbortSignal.timeout(12_000)
 	});
-	if (res.status === 404 || res.status === 409) return [];
+	if (res.status === 404 || res.status === 409) {
+		return { markdownPaths: [], assetPaths: [], hasTopicsConfig: false };
+	}
 	if (!res.ok) {
 		if (throwOnError) {
 			throw new Error(`GitHub Tree GET ${res.status} für ${cfg.repo}@${cfg.branch}`);
 		}
-		return [];
+		return { markdownPaths: [], assetPaths: [], hasTopicsConfig: false };
 	}
 	const data = (await res.json()) as {
 		tree?: Array<{ path?: string; type?: string }>;
 	};
-	return (data.tree ?? [])
-		.filter((item) => item.type === 'blob' && typeof item.path === 'string' && isManagedGitMarkdownPath(item.path))
-		.map((item) => item.path as string);
+	const markdownPaths: string[] = [];
+	const assetPaths: string[] = [];
+	let hasTopicsConfig = false;
+	for (const item of data.tree ?? []) {
+		if (item.type !== 'blob' || typeof item.path !== 'string') continue;
+		if (item.path === TOPICS_CONFIG_GIT_PATH) {
+			hasTopicsConfig = true;
+		} else if (isManagedGitMarkdownPath(item.path)) {
+			markdownPaths.push(item.path);
+		} else if (isManagedGitAssetPath(item.path)) {
+			assetPaths.push(item.path);
+		}
+	}
+	return { markdownPaths, assetPaths, hasTopicsConfig };
 }
 
-function recordSuccess(commitUrl: string | null, direction: 'push' | 'pull' = 'push'): void {
+function recordSuccess(
+	commitUrl: string | null,
+	direction: 'push' | 'pull' | 'rebuild' = 'push'
+): void {
 	lastSyncAt = new Date().toISOString();
 	lastDirection = direction;
 	if (commitUrl) lastCommitUrl = commitUrl;
@@ -297,6 +351,44 @@ function recordError(err: unknown): string {
 	const msg = err instanceof Error ? err.message : 'Git-Sync fehlgeschlagen';
 	lastError = msg;
 	return msg;
+}
+
+export async function syncTopicsToGit(
+	topics: TopicRecord[],
+	options: {
+		actor?: string;
+		fetchImpl?: typeof fetch;
+		config?: GitSyncConfig | null;
+	} = {}
+): Promise<GitSyncResult> {
+	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
+	if (!cfg) {
+		return { synced: false, skipped: true, path: TOPICS_CONFIG_GIT_PATH };
+	}
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const actor = (options.actor || 'cms').replace(/[\r\n]/g, ' ').trim();
+	const content = formatTopicsConfigJson(topics.map((t) => t.name));
+
+	try {
+		const putRes = await putRemoteFile(
+			cfg,
+			TOPICS_CONFIG_GIT_PATH,
+			content,
+			`cms: update ${TOPICS_CONFIG_GIT_PATH} (${actor})`,
+			fetchImpl
+		);
+		recordSuccess(putRes.commitUrl, 'push');
+		return {
+			synced: true,
+			skipped: false,
+			unchanged: putRes.unchanged,
+			path: TOPICS_CONFIG_GIT_PATH,
+			commitUrl: putRes.commitUrl
+		};
+	} catch (err) {
+		const errorMsg = recordError(err);
+		return { synced: false, skipped: false, path: TOPICS_CONFIG_GIT_PATH, error: errorMsg };
+	}
 }
 
 export async function syncPostToGit(
@@ -383,6 +475,7 @@ export async function syncAllPostsToGit(
 	posts: Post[],
 	folders: Folder[],
 	options: {
+		topics?: TopicRecord[];
 		actor?: string;
 		fetchImpl?: typeof fetch;
 		config?: GitSyncConfig | null;
@@ -409,6 +502,11 @@ export async function syncAllPostsToGit(
 	let deletedCount = 0;
 	const errors: string[] = [];
 
+	if (options.topics && options.topics.length > 0) {
+		const topicRes = await syncTopicsToGit(options.topics, { actor, fetchImpl, config: cfg });
+		if (topicRes.error) errors.push(topicRes.error);
+	}
+
 	for (const post of posts) {
 		const expected = buildGitPostPath(post, folders);
 		expectedPaths.add(expected);
@@ -424,8 +522,8 @@ export async function syncAllPostsToGit(
 
 	if (options.pruneOrphans !== false && errors.length === 0) {
 		try {
-			const remoteFiles = await listManagedRemoteMarkdownFiles(cfg, fetchImpl);
-			for (const remotePath of remoteFiles) {
+			const inventory = await listManagedRemoteTree(cfg, fetchImpl);
+			for (const remotePath of inventory.markdownPaths) {
 				if (!expectedPaths.has(remotePath)) {
 					const removed = await deleteRemoteFile(
 						cfg,
@@ -503,17 +601,29 @@ function normalizeBodyForCompare(md: string): string {
 	return md.replace(/\r\n/g, '\n').trim();
 }
 
+function arraysEqual(a: string[], b: string[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
 async function pullPathsFromGit(
 	cfg: GitSyncConfig,
 	upsertPaths: string[],
 	removedPaths: string[],
 	options: {
+		upsertAssetPaths?: string[];
+		removedAssetPaths?: string[];
+		syncTopicsConfig?: boolean;
 		defaultAuthorName?: string;
 		defaultAuthorHandle?: string;
 		commitUrl?: string | null;
 		siteUrl?: string;
 		fetchImpl?: typeof fetch;
 		store?: GitPullStore;
+		direction?: 'pull' | 'rebuild';
 	} = {}
 ): Promise<GitPullResult> {
 	const fetchImpl = options.fetchImpl ?? fetch;
@@ -521,8 +631,34 @@ async function pullPathsFromGit(
 	const siteUrl = options.siteUrl ?? getPublicSiteUrl();
 	const defaultAuthorName = options.defaultAuthorName?.trim() || 'Redaktion';
 	const defaultAuthorHandle = options.defaultAuthorHandle?.trim() || 'git';
+	const errors: string[] = [];
+	const warnings: string[] = [];
 
-	const [posts, folders] = await Promise.all([store.listAllPosts(), store.listFolders()]);
+	// 1. Pull topics.json first so the validator uses up-to-date configured topics
+	if (options.syncTopicsConfig && store.replaceTopicsFromGit) {
+		try {
+			const topicsFile = await fetchRemoteFile(cfg, TOPICS_CONFIG_GIT_PATH, fetchImpl);
+			if (topicsFile?.contentUtf8) {
+				const parsedTopics = parseTopicsConfigJson(topicsFile.contentUtf8);
+				if (parsedTopics && parsedTopics.length > 0) {
+					await store.replaceTopicsFromGit(parsedTopics);
+				} else {
+					warnings.push(`${TOPICS_CONFIG_GIT_PATH} (topics): Ungültiges JSON-Format, Standardthemen bleiben aktiv.`);
+				}
+			}
+		} catch (err) {
+			errors.push(recordError(err));
+		}
+	}
+
+	const [posts, folders, configuredTopics] = await Promise.all([
+		store.listAllPosts(),
+		store.listFolders(),
+		store.listConfiguredTopics ? store.listConfiguredTopics() : Promise.resolve([] as TopicRecord[])
+	]);
+	const validTopicNames =
+		configuredTopics.length > 0 ? configuredTopics.map((t) => t.name) : [...DEFAULT_TOPICS];
+
 	const prioritizedUpserts = prioritizeManagedPaths(upsertPaths);
 	const upsertedSlugs = new Set<string>();
 
@@ -530,40 +666,93 @@ async function pullPathsFromGit(
 	let updatedCount = 0;
 	let unchangedCount = 0;
 	let deletedCount = 0;
-	const errors: string[] = [];
+	let assetsSyncedCount = 0;
 
+	// 2. Sync managed Markdown files with per-file validation (invalid files do NOT block valid ones)
 	for (const filePath of prioritizedUpserts) {
 		try {
 			const remote = await fetchRemoteFile(cfg, filePath, fetchImpl);
 			if (!remote || remote.contentUtf8 === null) continue;
 
 			const parsed = parseGitMarkdownFile(filePath, remote.contentUtf8, { siteUrl });
+
+			const existingIdx = posts.findIndex((p) => p.slug === parsed.slug);
+			const existing = existingIdx >= 0 ? posts[existingIdx] : null;
+
+			const folderStr =
+				parsed.folderSegments.length > 0
+					? parsed.folderSegments.map((s) => s.name).join(' / ')
+					: parsed.frontmatterFolder || null;
+
+			const validation = validateContentRecord(
+				{
+					title: parsed.title,
+					rawType: parsed.rawType,
+					type: parsed.type,
+					topic: parsed.topic ?? existing?.topic,
+					folder: folderStr,
+					author: parsed.author_name ?? existing?.author_name ?? (parsed.status === 'published' ? undefined : defaultAuthorName),
+					rawStatus: parsed.rawStatus,
+					status: parsed.status,
+					reviewed_at: parsed.reviewed_at,
+					rawReviewedAt: parsed.rawReviewedAt,
+					review_interval: parsed.review_interval,
+					rawReviewInterval: parsed.rawReviewInterval,
+					license: parsed.explicitLicense ?? (parsed.status === 'published' ? parsed.explicitLicense : parsed.license),
+					excerpt: parsed.excerpt,
+					meta: parsed.meta,
+					ai_assist: parsed.ai_assist,
+					rawAiAssist: parsed.rawAiAssist
+				},
+				{
+					filePath,
+					validTopics: validTopicNames
+				}
+			);
+
+			for (const w of validation.warnings) {
+				warnings.push(formatValidationIssue(w));
+			}
+
+			if (!validation.valid) {
+				for (const e of validation.errors) {
+					errors.push(formatValidationIssue(e));
+				}
+				continue;
+			}
+
 			upsertedSlugs.add(parsed.slug);
 
 			const folderId = await ensureFolderChain(parsed.folderSegments, folders, store);
-			const existingIdx = posts.findIndex((p) => p.slug === parsed.slug);
 
-			if (existingIdx === -1) {
+			if (!existing) {
 				const created = await store.createPost({
 					slug: parsed.slug,
 					title: parsed.title,
+					type: parsed.type,
 					excerpt: parsed.excerpt,
 					body_md: parsed.body_md,
-					topic: parsed.topic ?? 'Notizen',
+					topic: parsed.topic ?? validTopicNames[0] ?? DEFAULT_TOPICS[0],
 					tags: parsed.hasTagsField ? parsed.tags : [],
 					folder_id: folderId,
 					cover_image: parsed.hasCoverImageField ? parsed.cover_image : null,
 					cover_caption: parsed.hasCoverCaptionField ? parsed.cover_caption : null,
 					author_name: parsed.author_name || defaultAuthorName,
 					author_handle: parsed.author_handle || defaultAuthorHandle,
-					status: parsed.status
+					status: parsed.status,
+					reviewed_at: parsed.reviewed_at,
+					review_interval: parsed.review_interval,
+					license: parsed.license,
+					related: parsed.related,
+					sources: parsed.sources,
+					ai_assist: parsed.ai_assist,
+					meta: parsed.meta
 				});
 				posts.push(created);
 				createdCount++;
 				continue;
 			}
 
-			const existing = posts[existingIdx];
 			const nextTopic = parsed.topic ?? existing.topic;
 			const nextTags = parsed.hasTagsField ? parsed.tags : existing.tags;
 			const nextCoverImage = parsed.hasCoverImageField ? parsed.cover_image : existing.cover_image;
@@ -572,9 +761,12 @@ async function pullPathsFromGit(
 				: existing.cover_caption;
 			const nextAuthorName = parsed.author_name || existing.author_name;
 			const nextAuthorHandle = parsed.author_handle || existing.author_handle;
+			const nextRelated = parsed.hasRelatedField ? parsed.related : existing.related;
+			const nextSources = parsed.hasSourcesField ? parsed.sources : existing.sources;
 
 			const isUnchanged =
 				existing.title.trim() === parsed.title.trim() &&
+				existing.type === parsed.type &&
 				existing.excerpt.trim() === parsed.excerpt.trim() &&
 				normalizeBodyForCompare(existing.body_md) === normalizeBodyForCompare(parsed.body_md) &&
 				existing.topic.trim() === nextTopic.trim() &&
@@ -583,7 +775,14 @@ async function pullPathsFromGit(
 				existing.status === parsed.status &&
 				(existing.cover_image || null) === (nextCoverImage || null) &&
 				(existing.cover_caption || null) === (nextCoverCaption || null) &&
-				existing.author_name === nextAuthorName;
+				existing.author_name === nextAuthorName &&
+				(existing.reviewed_at || null) === (parsed.reviewed_at || null) &&
+				(existing.review_interval || null) === (parsed.review_interval || null) &&
+				existing.license === parsed.license &&
+				arraysEqual(existing.related, nextRelated) &&
+				arraysEqual(existing.sources, nextSources) &&
+				(existing.ai_assist || null) === (parsed.ai_assist || null) &&
+				JSON.stringify(existing.meta) === JSON.stringify(parsed.meta);
 
 			if (isUnchanged) {
 				unchangedCount++;
@@ -592,6 +791,7 @@ async function pullPathsFromGit(
 
 			const updated = await store.updatePost(existing.id, {
 				title: parsed.title,
+				type: parsed.type,
 				excerpt: parsed.excerpt,
 				body_md: parsed.body_md,
 				topic: nextTopic,
@@ -601,7 +801,14 @@ async function pullPathsFromGit(
 				cover_caption: nextCoverCaption,
 				author_name: nextAuthorName,
 				author_handle: nextAuthorHandle,
-				status: parsed.status
+				status: parsed.status,
+				reviewed_at: parsed.reviewed_at,
+				review_interval: parsed.review_interval,
+				license: parsed.license,
+				related: nextRelated,
+				sources: nextSources,
+				ai_assist: parsed.ai_assist,
+				meta: parsed.meta
 			});
 			if (updated) {
 				posts[existingIdx] = updated;
@@ -612,6 +819,7 @@ async function pullPathsFromGit(
 		}
 	}
 
+	// 3. Process deleted Markdown files
 	for (const removedPath of removedPaths) {
 		if (!isManagedGitMarkdownPath(removedPath)) continue;
 		const slug = slugFromManagedPath(removedPath);
@@ -633,8 +841,52 @@ async function pullPathsFromGit(
 		}
 	}
 
+	// 4. Sync managed repo assets (downloads/ & rules/)
+	if (store.saveRepoAsset) {
+		for (const assetPath of options.upsertAssetPaths ?? []) {
+			if (!isManagedGitAssetPath(assetPath)) continue;
+			try {
+				const remote = await fetchRemoteFile(cfg, assetPath, fetchImpl);
+				if (!remote?.contentBuffer) continue;
+				await store.saveRepoAsset(
+					assetPath,
+					mimeTypeForDownloadFilename(assetPath),
+					remote.contentBuffer
+				);
+				assetsSyncedCount++;
+			} catch (err) {
+				errors.push(recordError(err));
+			}
+		}
+	}
+	if (store.deleteRepoAsset) {
+		for (const removedAsset of options.removedAssetPaths ?? []) {
+			if (!isManagedGitAssetPath(removedAsset)) continue;
+			try {
+				await store.deleteRepoAsset(removedAsset);
+			} catch (err) {
+				errors.push(recordError(err));
+			}
+		}
+	}
+
+	// 5. Cross-link & guide step warnings (Issues #5, #6)
+	const linkWarnings = collectLinkWarnings(
+		posts.map((p) => ({
+			path: buildGitPostPath(p, folders),
+			slug: p.slug,
+			type: p.type,
+			status: p.status,
+			related: p.related,
+			meta: p.meta
+		}))
+	);
+	warnings.push(...linkWarnings);
+
 	if (errors.length === 0) {
-		recordSuccess(options.commitUrl ?? null, 'pull');
+		recordSuccess(options.commitUrl ?? null, options.direction ?? 'pull');
+	} else {
+		lastError = errors[0];
 	}
 
 	return {
@@ -643,14 +895,16 @@ async function pullPathsFromGit(
 		updatedCount,
 		unchangedCount,
 		deletedCount,
+		assetsSyncedCount,
 		errors,
+		warnings,
 		status: getGitSyncStatus()
 	};
 }
 
 /**
- * Pulls all managed Markdown files (`posts/` and `drafts/`) from GitHub into the CMS database.
- * Never deletes CMS-only posts to prevent accidental data loss on manual sync.
+ * Pulls all managed Markdown files (`posts/` and `drafts/`), `topics.json`, and `downloads/`/`rules/`
+ * from GitHub into the CMS database. Never deletes CMS-only posts to prevent accidental data loss.
  */
 export async function pullAllPostsFromGit(
 	options: {
@@ -670,20 +924,25 @@ export async function pullAllPostsFromGit(
 			updatedCount: 0,
 			unchangedCount: 0,
 			deletedCount: 0,
+			assetsSyncedCount: 0,
 			errors: [],
+			warnings: [],
 			status: getGitSyncStatus()
 		};
 	}
 
 	const fetchImpl = options.fetchImpl ?? fetch;
 	try {
-		const remoteFiles = await listManagedRemoteMarkdownFiles(cfg, fetchImpl, true);
-		return await pullPathsFromGit(cfg, remoteFiles, [], {
+		const inventory = await listManagedRemoteTree(cfg, fetchImpl, true);
+		return await pullPathsFromGit(cfg, inventory.markdownPaths, [], {
+			upsertAssetPaths: inventory.assetPaths,
+			syncTopicsConfig: inventory.hasTopicsConfig,
 			defaultAuthorName: options.defaultAuthorName,
 			defaultAuthorHandle: options.defaultAuthorHandle,
 			siteUrl: options.siteUrl,
 			fetchImpl,
-			store: options.store
+			store: options.store,
+			direction: 'pull'
 		});
 	} catch (err) {
 		return {
@@ -692,7 +951,74 @@ export async function pullAllPostsFromGit(
 			updatedCount: 0,
 			unchangedCount: 0,
 			deletedCount: 0,
+			assetsSyncedCount: 0,
 			errors: [recordError(err)],
+			warnings: [],
+			status: getGitSyncStatus()
+		};
+	}
+}
+
+/**
+ * Full disaster-recovery rebuild from Git as the single source of truth (Issue #13).
+ * Clears all reconstructible content (posts, folders, topics, repo_assets) and rebuilds from scratch.
+ */
+export async function rebuildAllFromGit(
+	options: {
+		defaultAuthorName?: string;
+		defaultAuthorHandle?: string;
+		siteUrl?: string;
+		fetchImpl?: typeof fetch;
+		config?: GitSyncConfig | null;
+		store?: GitPullStore;
+	} = {}
+): Promise<GitPullResult> {
+	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
+	if (!cfg) {
+		return {
+			configured: false,
+			createdCount: 0,
+			updatedCount: 0,
+			unchangedCount: 0,
+			deletedCount: 0,
+			assetsSyncedCount: 0,
+			errors: [],
+			warnings: [],
+			status: getGitSyncStatus()
+		};
+	}
+
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const store = options.store ?? DEFAULT_PULL_STORE;
+
+	try {
+		const inventory = await listManagedRemoteTree(cfg, fetchImpl, true);
+		if (store.clearContentForRebuild) {
+			await store.clearContentForRebuild();
+		}
+		if (!inventory.hasTopicsConfig && store.replaceTopicsFromGit) {
+			await store.replaceTopicsFromGit([...DEFAULT_TOPICS]);
+		}
+		return await pullPathsFromGit(cfg, inventory.markdownPaths, [], {
+			upsertAssetPaths: inventory.assetPaths,
+			syncTopicsConfig: inventory.hasTopicsConfig,
+			defaultAuthorName: options.defaultAuthorName,
+			defaultAuthorHandle: options.defaultAuthorHandle,
+			siteUrl: options.siteUrl,
+			fetchImpl,
+			store,
+			direction: 'rebuild'
+		});
+	} catch (err) {
+		return {
+			configured: true,
+			createdCount: 0,
+			updatedCount: 0,
+			unchangedCount: 0,
+			deletedCount: 0,
+			assetsSyncedCount: 0,
+			errors: [recordError(err)],
+			warnings: [],
 			status: getGitSyncStatus()
 		};
 	}
@@ -718,9 +1044,11 @@ export async function syncGitHubPushWebhook(
 			updatedCount: 0,
 			unchangedCount: 0,
 			deletedCount: 0,
+			assetsSyncedCount: 0,
 			skipped: true,
 			reason: 'not-configured',
 			errors: [],
+			warnings: [],
 			status: getGitSyncStatus()
 		};
 	}
@@ -733,33 +1061,47 @@ export async function syncGitHubPushWebhook(
 			updatedCount: 0,
 			unchangedCount: 0,
 			deletedCount: 0,
+			assetsSyncedCount: 0,
 			skipped: true,
 			reason: changes.reason,
 			errors: [],
+			warnings: [],
 			status: getGitSyncStatus()
 		};
 	}
 
-	if (changes.upsertPaths.length === 0 && changes.removedPaths.length === 0) {
+	if (
+		changes.upsertPaths.length === 0 &&
+		changes.removedPaths.length === 0 &&
+		changes.upsertAssetPaths.length === 0 &&
+		changes.removedAssetPaths.length === 0 &&
+		!changes.topicsChanged
+	) {
 		return {
 			configured: true,
 			createdCount: 0,
 			updatedCount: 0,
 			unchangedCount: 0,
 			deletedCount: 0,
+			assetsSyncedCount: 0,
 			skipped: true,
 			reason: 'no-managed-files',
 			errors: [],
+			warnings: [],
 			status: getGitSyncStatus()
 		};
 	}
 
 	return await pullPathsFromGit(cfg, changes.upsertPaths, changes.removedPaths, {
+		upsertAssetPaths: changes.upsertAssetPaths,
+		removedAssetPaths: changes.removedAssetPaths,
+		syncTopicsConfig: changes.topicsChanged,
 		defaultAuthorName: changes.commitAuthorName,
 		defaultAuthorHandle: changes.commitAuthorHandle,
 		commitUrl: changes.headCommitUrl,
 		siteUrl: options.siteUrl,
 		fetchImpl: options.fetchImpl,
-		store: options.store
+		store: options.store,
+		direction: 'pull'
 	});
 }

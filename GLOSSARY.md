@@ -1,12 +1,35 @@
 # nyxta-blog
 
-Minimalistisches Redaktions-Blog und Markdown-CMS für `nyxta.dev`. Veröffentlicht technische **Beiträge** als eigenständige HTML- und Markdown-Dokumente ohne Laufzeit-Abhängigkeit zu internen Redaktions-Werkzeugen wie **Draw**.
+Minimalistisches Redaktions-Blog, Wissensbibliothek und Markdown-CMS für `nyxta.dev`. Veröffentlicht technische **Inhalte** (sechs Typen) als eigenständige HTML- und Markdown-Dokumente ohne Laufzeit-Abhängigkeit zu internen Redaktions-Werkzeugen wie **Draw**.
+
+## Inhaltstypen
+
+**Beitrag** (`beitrag`, `/posts`):
+Ein technischer Artikel im Blog — entweder als Entwurf (`draft`), in Prüfung (`review`) oder als veröffentlichte **Ausgabe** (`published`). Pflichtfeld: `excerpt`.
+_Avoid_: Artikel, Post, Entry
+
+**Glossareintrag** (`glossar`, `/glossar`):
+Eine knappe Begriffserklärung mit Pflichtfeld `short` sowie optionalen Synonymen (`aliases`) und englischem Fachbegriff (`en_term`). Veröffentlichte Begriffe werden im Fließtext automatisch verlinkt.
+
+**Use Case** (`use-case`, `/use-cases`):
+Ein dokumentiertes Erkennungsszenario mit Pflichtfeldern `data_sources`, `mitre_attack`, `severity`, `maturity` und optionalen `false_positives`.
+
+**Regel** (`regel`, `/regeln`):
+Eine konkrete Erkennungsregel (z. B. Sigma, EQL, KQL) mit Pflichtfeldern `format`, `rule_file`, `tested_with` und optionalem `mitre_attack`. Standardlizenz: `Apache-2.0`.
+
+**Vorlage** (`vorlage`, `/vorlagen`):
+Eine herunterladbare Arbeitsvorlage oder Checkliste mit Pflichtfeldern `download` und `audience`.
+
+**Leitfaden** (`leitfaden`, `/leitfaden`):
+Eine geführte Schritt-für-Schritt-Ansicht mit geordneter Slug-Liste `steps` und optionaler `estimated_time`.
 
 ## Redaktion
 
-**Beitrag**:
-Ein technischer Artikel im Blog — entweder als unveröffentlichter Entwurf oder als veröffentlichte **Ausgabe**.
-_Avoid_: Artikel, Post, Entry
+**Thema**:
+Ein im CMS frei konfigurierbares Fachgebiet (in `topics.json` im Content-Repo versioniert). Vorgabe-Fachgebiete: `SOC`, `Detection Engineering`, `Netzwerk`, `Incident Response`, `Compliance und Governance`.
+
+**Prüfdatum** (`reviewed_at` / `review_interval`):
+Datum der letzten fachlichen Prüfung (`JJJJ-MM-TT`) und Prüfintervall (z. B. `6m`, `12m`, `24m`), aus dem eine überfällige Prüfung berechnet wird.
 
 **Ausgabe**:
 Die fortlaufende Nummerierung eines veröffentlichten **Beitrags** (z. B. `#01`).

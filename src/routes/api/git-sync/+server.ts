@@ -1,10 +1,11 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { listAllPosts, listFolders } from '#lib/server/db';
+import { listAllPosts, listConfiguredTopics, listFolders } from '#lib/server/db';
 import { collabHub } from '#lib/server/collab';
 import {
 	getGitSyncStatus,
 	pullAllPostsFromGit,
+	rebuildAllFromGit,
 	syncAllPostsToGit
 } from '#lib/server/gitSync';
 
@@ -29,22 +30,47 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 		error(400, 'Ungültige Anfrage');
 	}
 
+	if (body.direction === 'rebuild') {
+		const result = await rebuildAllFromGit({
+			defaultAuthorName: locals.session.author_name,
+			defaultAuthorHandle: locals.session.author_handle
+		});
+		const [posts, folders, topics] = await Promise.all([
+			listAllPosts(),
+			listFolders(),
+			listConfiguredTopics()
+		]);
+		for (const p of posts) {
+			collabHub.resetRoom(p.id, 'external_update');
+		}
+		return json({ direction: 'rebuild', ...result, posts, folders, topics });
+	}
+
 	if (body.direction === 'pull') {
 		const result = await pullAllPostsFromGit({
 			defaultAuthorName: locals.session.author_name,
 			defaultAuthorHandle: locals.session.author_handle
 		});
-		const [posts, folders] = await Promise.all([listAllPosts(), listFolders()]);
+		const [posts, folders, topics] = await Promise.all([
+			listAllPosts(),
+			listFolders(),
+			listConfiguredTopics()
+		]);
 		if (result.updatedCount > 0 || result.deletedCount > 0) {
 			for (const p of posts) {
 				collabHub.resetRoom(p.id, 'external_update');
 			}
 		}
-		return json({ direction: 'pull', ...result, posts, folders });
+		return json({ direction: 'pull', ...result, posts, folders, topics });
 	}
 
-	const [posts, folders] = await Promise.all([listAllPosts(), listFolders()]);
+	const [posts, folders, topics] = await Promise.all([
+		listAllPosts(),
+		listFolders(),
+		listConfiguredTopics()
+	]);
 	const result = await syncAllPostsToGit(posts, folders, {
+		topics,
 		actor: locals.session.author_handle,
 		pruneOrphans: body.pruneOrphans === true
 	});

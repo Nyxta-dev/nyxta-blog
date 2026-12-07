@@ -77,6 +77,8 @@
 				denselben Fragen arbeiten.
 			</p>
 			<div class="intro-facts">
+				<a href="/suche" class="intro-link">Suche &amp; Filter</a>
+				<span class="fact-sep" aria-hidden="true">·</span>
 				<a href="/about" class="intro-link">Über nyxta.dev</a>
 				<span class="fact-sep" aria-hidden="true">·</span>
 				<a href="/kontakt" class="intro-link">Kontakt</a>
@@ -84,31 +86,17 @@
 		</div>
 
 		<div class="intro-scope">
-			<h2 class="scope-heading">Was hier gesammelt wird</h2>
-			<dl class="scope-list">
-				<div class="scope-item">
-					<dt>Regeln &amp; Ingest-Pipelines</dt>
-					<dd>Öffentliche SIEM-Regeln und Pipelines für Elastic (ECE), Keycloak und Proxmox</dd>
-				</div>
-				<div class="scope-item">
-					<dt>Use Cases &amp; Setup-Guides</dt>
-					<dd>
-						Dokumentierte Erkennungsszenarien mit Schritt-für-Schritt-Aufbau und Konfiguration
-					</dd>
-				</div>
-				<div class="scope-item">
-					<dt>Security-Tipps &amp; Härtung</dt>
-					<dd>
-						Allgemeine Schutzmaßnahmen, WAFs, Firewalls und Konfigurationen aus dem eigenen Betrieb
-					</dd>
-				</div>
-				<div class="scope-item">
-					<dt>Prozesse, Vorlagen &amp; Tabletops</dt>
-					<dd>
-						Security-Prozesse, Policy-Vorlagen, Incident-Übungen und ein technisches Glossar
-					</dd>
-				</div>
-			</dl>
+			<h2 class="scope-heading">Bereiche der Bibliothek</h2>
+			<ul class="section-dir-list">
+				{#each data.sections as sec (sec.type)}
+					<li class="section-dir-item">
+						<a href={sec.path} class="section-dir-link">
+							<span class="section-dir-label">{sec.label}</span>
+							<span class="tabular section-dir-count">{sec.count}</span>
+						</a>
+					</li>
+				{/each}
+			</ul>
 		</div>
 	</section>
 
@@ -233,7 +221,7 @@
 								<div class="issue-gutter mono">{formatIssueNumber(post.issue_number)}</div>
 								<div class="issue-content">
 									<h3 class="issue-title">
-										<a href="/posts/{post.slug}">{post.title}</a>
+										<a href={post.url}>{post.title}</a>
 									</h3>
 									{#if post.excerpt}
 										<p class="issue-excerpt">{post.excerpt}</p>
@@ -277,7 +265,7 @@
 					<div class="issue-gutter mono">{formatIssueNumber(data.lead.issue_number)}</div>
 					<div class="featured-body">
 						<h3 class="featured-title">
-							<a href="/posts/{data.lead.slug}">{data.lead.title}</a>
+							<a href={data.lead.url}>{data.lead.title}</a>
 						</h3>
 
 						{#if data.lead.excerpt}
@@ -309,7 +297,7 @@
 							<figure class="featured-figure">
 								{#if data.lead.cover_image}
 									<a
-										href="/posts/{data.lead.slug}"
+										href={data.lead.url}
 										class="featured-figure-link"
 										aria-label="{data.lead.title} öffnen"
 									>
@@ -330,7 +318,7 @@
 						{/if}
 
 						<div class="featured-actions">
-							<a href="/posts/{data.lead.slug}" class="btn btn--secondary">Beitrag lesen</a>
+							<a href={data.lead.url} class="btn btn--secondary">Beitrag lesen</a>
 						</div>
 					</div>
 				</article>
@@ -342,7 +330,7 @@
 								<div class="issue-gutter mono">{formatIssueNumber(post.issue_number)}</div>
 								<div class="issue-content">
 									<h3 class="issue-title">
-										<a href="/posts/{post.slug}">{post.title}</a>
+										<a href={post.url}>{post.title}</a>
 									</h3>
 									{#if post.excerpt}
 										<p class="issue-excerpt">{post.excerpt}</p>
@@ -537,36 +525,44 @@
 		color: var(--ink-primary);
 	}
 
-	.scope-list {
+	.section-dir-list {
+		list-style: none;
 		margin: 0;
 		padding: 0;
 	}
 
-	.scope-item {
-		padding: 12px 0;
+	.section-dir-item {
 		border-top: 1px solid var(--line-hairline);
+	}
+
+	.section-dir-link {
 		display: flex;
-		flex-direction: column;
-		gap: 4px;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: 10px 0;
+		font-size: 14px;
+		color: var(--ink-secondary);
+		transition: color 140ms var(--ease);
 	}
 
-	.scope-item:last-child {
-		padding-bottom: 0;
+	.section-dir-link:hover {
+		color: var(--accent);
 	}
 
-	.scope-item dt {
-		font-size: 13.5px;
-		font-weight: 600;
-		line-height: 1.35;
+	.section-dir-label {
+		font-weight: 500;
 		color: var(--ink-primary);
 	}
 
-	.scope-item dd {
-		margin: 0;
-		font-size: 13.5px;
-		line-height: 1.5;
-		color: var(--ink-secondary);
-		text-wrap: pretty;
+	.section-dir-link:hover .section-dir-label {
+		color: var(--accent);
+	}
+
+	.section-dir-count {
+		font-family: var(--font-mono);
+		font-size: 12px;
+		color: var(--ink-muted);
 	}
 
 	.section-rule {

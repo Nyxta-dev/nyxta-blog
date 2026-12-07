@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
 	extensionForMime,
 	hasAllowedOidcGroup,
+	isAllowedUploadMime,
 	isSafeUploadId,
 	sanitizeCoverImageUrl,
 	validateImageBuffer
 } from './security';
 import { signOidcState, toPublicSession, validateIdTokenClaims, verifyOidcState } from './auth';
+import { validateUploadBackupEntry } from './db';
 
 describe('security helpers', () => {
 	it('enforces fail-closed OIDC group checks even when allowedGroups or userGroups is empty', () => {
@@ -106,9 +108,40 @@ describe('security helpers', () => {
 		}
 
 		expect(extensionForMime('image/jpeg')).toBe('.jpg');
+	});
+
+	it('validates upload IDs, MIME allowlists, and backup restore entries strictly', () => {
 		expect(isSafeUploadId('abc123def456.png')).toBe(true);
 		expect(isSafeUploadId('../etc/passwd')).toBe(false);
 		expect(isSafeUploadId('.hidden')).toBe(false);
+		expect(isAllowedUploadMime('image/png')).toBe(true);
+		expect(isAllowedUploadMime('text/html')).toBe(false);
+		expect(isAllowedUploadMime('image/png\r\nX-Injected: 1')).toBe(false);
+
+		const htmlBackup = validateUploadBackupEntry({
+			id: 'evil.html',
+			filename: 'evil.html',
+			mime_type: 'text/html',
+			data_base64: Buffer.from('<script>alert(1)</script>').toString('base64')
+		});
+		expect(htmlBackup.ok).toBe(false);
+
+		const svgBypassBackup = validateUploadBackupEntry({
+			id: 'evil.svg',
+			filename: 'evil.svg',
+			mime_type: 'image/svg+xml',
+			data_base64: Buffer.from('<svg><s:script>alert(1)</s:script></svg>').toString('base64')
+		});
+		expect(svgBypassBackup.ok).toBe(false);
+
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+		const validBackup = validateUploadBackupEntry({
+			id: 'abcdef123456.png',
+			filename: 'diagram.png',
+			mime_type: 'image/png',
+			data_base64: png.toString('base64')
+		});
+		expect(validBackup.ok).toBe(true);
 	});
 
 	it('restricts cover image URLs to /uploads/* or https://', () => {

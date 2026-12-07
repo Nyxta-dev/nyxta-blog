@@ -59,9 +59,10 @@ describe('gitMarkdown', () => {
 			issue_number: 1,
 			slug: 'crowdsec-waf',
 			title: 'Eigene WAF mit CrowdSec',
+			type: 'beitrag',
 			excerpt: 'Zweistufiger Schutz über Hetzner und WireGuard.',
 			body_md: '## Einstieg\n\nErster Absatz.\n\n> Wichtiger Betriebshinweis.',
-			topic: 'Sicherheit',
+			topic: 'Netzwerk',
 			tags: ['WAF', 'CrowdSec'],
 			folder_id: 2,
 			cover_image: '/uploads/diagram-01.png',
@@ -69,6 +70,13 @@ describe('gitMarkdown', () => {
 			author_name: 'Cedric Selkmann',
 			author_handle: 'c3dn',
 			status: 'published',
+			reviewed_at: '2026-12-06',
+			review_interval: '12m',
+			license: 'CC-BY-SA-4.0',
+			related: ['siem'],
+			sources: ['https://doc.crowdsec.net/'],
+			ai_assist: 'keine',
+			meta: {},
 			published_at: '2026-12-06T12:00:00.000Z',
 			created_at: '2026-12-06T12:00:00.000Z',
 			updated_at: '2026-12-06T12:00:00.000Z'
@@ -81,11 +89,17 @@ describe('gitMarkdown', () => {
 
 		expect(parsed.slug).toBe('crowdsec-waf');
 		expect(parsed.title).toBe('Eigene WAF mit CrowdSec');
+		expect(parsed.type).toBe('beitrag');
 		expect(parsed.excerpt).toBe('Zweistufiger Schutz über Hetzner und WireGuard.');
 		expect(parsed.body_md).toBe(post.body_md);
-		expect(parsed.topic).toBe('Sicherheit');
+		expect(parsed.topic).toBe('Netzwerk');
 		expect(parsed.tags).toEqual(['WAF', 'CrowdSec']);
 		expect(parsed.status).toBe('published');
+		expect(parsed.reviewed_at).toBe('2026-12-06');
+		expect(parsed.review_interval).toBe('12m');
+		expect(parsed.license).toBe('CC-BY-SA-4.0');
+		expect(parsed.related).toEqual(['siem']);
+		expect(parsed.ai_assist).toBe('keine');
 		expect(parsed.cover_image).toBe('/uploads/diagram-01.png');
 		expect(parsed.cover_caption).toBe('Abb. 01 – Aufbau im Überblick.');
 		expect(parsed.author_name).toBe('Cedric Selkmann');
