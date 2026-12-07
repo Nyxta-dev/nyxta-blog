@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { copyText } from '#lib/copyCode';
 
 	let { data } = $props();
@@ -22,13 +23,12 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Kontakt — nyxta.dev</title>
-	<meta
-		name="description"
-		content="Kontakt zu Cedric und Tom auf nyxta.dev: fachlicher Austausch zu SIEM, SOC, Erkennungsregeln, Ingest-Pipelines und Sicherheitsprozessen für Teams und Unternehmen."
-	/>
-</svelte:head>
+<SeoMeta
+	title="Kontakt — nyxta.dev"
+	description="Kontakt zu Cedric und Tom auf nyxta.dev: fachlicher Austausch zu SIEM, SOC, Erkennungsregeln, Ingest-Pipelines und Sicherheitsprozessen für Teams und Unternehmen."
+	path="/kontakt"
+	siteUrl={data.site.url}
+/>
 
 <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 

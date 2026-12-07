@@ -1,5 +1,6 @@
 <script lang="ts">
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
+	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { attachCodeCopy, copyText } from '#lib/copyCode';
 	import { authorInitials, formatGermanLongDate, formatIssueNumber } from '#lib/slug';
 
@@ -122,17 +123,18 @@
 	});
 </script>
 
+<SeoMeta
+	title={`${data.post.title} — nyxta.dev`}
+	ogTitle={data.post.title}
+	description={data.post.excerpt || data.post.title}
+	path={`/posts/${data.post.slug}`}
+	type="article"
+	image={ogImageUrl || null}
+	imageAlt={data.post.cover_caption || data.post.title}
+	siteUrl={data.site.url}
+/>
+
 <svelte:head>
-	<title>{data.post.title} — nyxta.dev</title>
-	<meta name="description" content={data.post.excerpt || data.post.title} />
-	<link rel="canonical" href={canonicalUrl} />
-	<meta property="og:type" content="article" />
-	<meta property="og:url" content={canonicalUrl} />
-	<meta property="og:title" content={data.post.title} />
-	<meta property="og:description" content={data.post.excerpt || data.post.title} />
-	{#if ogImageUrl}
-		<meta property="og:image" content={ogImageUrl} />
-	{/if}
 	{#if data.post.published_at}
 		<meta property="article:published_time" content={data.post.published_at} />
 	{/if}

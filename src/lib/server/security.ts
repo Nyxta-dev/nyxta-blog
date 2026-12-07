@@ -18,19 +18,122 @@ export function extensionForMime(mimeType: string): string {
 	return MIME_EXTENSIONS[mimeType] || '.bin';
 }
 
+export function normalizeBaseMime(mimeType: string): string {
+	return mimeType.split(';')[0]?.trim().toLowerCase() || '';
+}
+
+export function isSafeUploadId(raw: unknown): raw is string {
+	if (typeof raw !== 'string') return false;
+	if (!/^[a-zA-Z0-9._-]{1,128}$/.test(raw)) return false;
+	if (raw === '.' || raw === '..' || raw.startsWith('.') || raw.includes('..')) return false;
+	return true;
+}
+
+function decodeXmlEntities(input: string): string {
+	return input
+		.replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+			const cp = Number.parseInt(hex, 16);
+			return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+		})
+		.replace(/&#([0-9]+);?/g, (_m, dec: string) => {
+			const cp = Number.parseInt(dec, 10);
+			return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+		})
+		.replace(/&colon;/gi, ':')
+		.replace(/&tab;/gi, '\t')
+		.replace(/&newline;/gi, '\n')
+		.replace(/&lt;/gi, '<')
+		.replace(/&gt;/gi, '>')
+		.replace(/&quot;/gi, '"')
+		.replace(/&apos;/gi, "'")
+		.replace(/&amp;/gi, '&');
+}
+
+const SVG_FORBIDDEN_TAG_RE =
+	/<\s*\/?\s*(?:[a-zA-Z0-9_.-]+:)?(script|foreignObject|iframe|object|embed|applet|meta|link|base|audio|video|animate|animateTransform|animateMotion|set|handler|listener)\b/i;
+
+const SVG_EVENT_ATTR_RE = /(?:^|[\s/])(?:[a-zA-Z0-9_.-]+:)?on[a-z]{2,}\s*=/i;
+
+const SVG_URI_ATTR_RE =
+	/(?:^|[\s/])(?:[a-zA-Z0-9_.-]+:)?(?:href|src|action|formaction|from|to|values)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+
+const SAFE_SVG_DATA_URI_RE =
+	/^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|font\/(?:woff2?|ttf|otf)|application\/(?:font-woff2?|x-font-woff|x-font-ttf|octet-stream));base64,[a-z0-9+/=]+$/i;
+
+function isSafeSvgUri(rawUri: string): boolean {
+	const decoded = decodeXmlEntities(rawUri).replace(/[\u0000-\u0020]+/g, '').trim();
+	if (!decoded) return true;
+	if (decoded.startsWith('#')) return true;
+	if (SAFE_SVG_DATA_URI_RE.test(decoded)) return true;
+	return false;
+}
+
+function validateSvgText(rawText: string): { ok: true } | { ok: false; reason: string } {
+	const text = rawText.replace(/^\uFEFF/, '').trim();
+	if (!/<(?:[a-zA-Z0-9_.-]+:)?svg[\s>/]/i.test(text)) {
+		return { ok: false, reason: 'Keine gültige SVG-Datei' };
+	}
+
+	if (/<!(?:DOCTYPE|ENTITY)\b/i.test(text) || /<\?(?!xml(?:\s|\?>))/i.test(text)) {
+		return { ok: false, reason: 'SVG enthält nicht erlaubte XML-Deklarationen' };
+	}
+
+	if (SVG_FORBIDDEN_TAG_RE.test(text)) {
+		return { ok: false, reason: 'SVG enthält nicht erlaubte aktive Inhalte' };
+	}
+
+	if (SVG_EVENT_ATTR_RE.test(text)) {
+		return { ok: false, reason: 'SVG enthält nicht erlaubte Event-Handler' };
+	}
+
+	const decodedWhole = decodeXmlEntities(text).replace(/[\u0000-\u001f]+/g, '');
+	if (/(?:javascript|vbscript)\s*:/i.test(decodedWhole)) {
+		return { ok: false, reason: 'SVG enthält nicht erlaubte Skript-URIs' };
+	}
+
+	SVG_URI_ATTR_RE.lastIndex = 0;
+	let attrMatch: RegExpExecArray | null;
+	while ((attrMatch = SVG_URI_ATTR_RE.exec(text)) !== null) {
+		const rawVal = attrMatch[1] ?? attrMatch[2] ?? attrMatch[3] ?? '';
+		if (!isSafeSvgUri(rawVal)) {
+			return { ok: false, reason: 'SVG enthält nicht erlaubte externe oder aktive Referenzen' };
+		}
+	}
+
+	const styleBlockRe = /<(?:[a-zA-Z0-9_.-]+:)?style\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_.-]+:)?style>/gi;
+	let styleMatch: RegExpExecArray | null;
+	while ((styleMatch = styleBlockRe.exec(text)) !== null) {
+		const css = decodeXmlEntities(styleMatch[1]);
+		if (/@import\b|expression\s*\(|behavior\s*:/i.test(css)) {
+			return { ok: false, reason: 'SVG-Style enthält nicht erlaubte CSS-Direktiven' };
+		}
+		const urlRe = /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]+))\s*\)/gi;
+		let urlMatch: RegExpExecArray | null;
+		while ((urlMatch = urlRe.exec(css)) !== null) {
+			const target = (urlMatch[1] ?? urlMatch[2] ?? urlMatch[3] ?? '').trim();
+			if (!isSafeSvgUri(target)) {
+				return { ok: false, reason: 'SVG-Style enthält nicht erlaubte externe URLs' };
+			}
+		}
+	}
+
+	return { ok: true };
+}
+
 /**
  * Verifies that uploaded file bytes actually match the declared image MIME type,
- * and rejects active content (scripts, event handlers, foreignObject, entities) in SVGs.
+ * and rejects active content (scripts, event handlers, foreignObject, entities, external/script URIs) in SVGs.
  */
 export function validateImageBuffer(mimeType: string, buf: Buffer): { ok: true } | { ok: false; reason: string } {
-	if (!ALLOWED_IMAGE_MIME.has(mimeType)) {
+	const baseMime = normalizeBaseMime(mimeType);
+	if (!ALLOWED_IMAGE_MIME.has(baseMime)) {
 		return { ok: false, reason: 'Nicht unterstützter Dateityp' };
 	}
 	if (buf.length < 4) {
 		return { ok: false, reason: 'Datei ist leer oder beschädigt' };
 	}
 
-	if (mimeType === 'image/png') {
+	if (baseMime === 'image/png') {
 		const isPng =
 			buf.length >= 8 &&
 			buf[0] === 0x89 &&
@@ -44,19 +147,19 @@ export function validateImageBuffer(mimeType: string, buf: Buffer): { ok: true }
 		return isPng ? { ok: true } : { ok: false, reason: 'Ungültige PNG-Signatur' };
 	}
 
-	if (mimeType === 'image/jpeg') {
+	if (baseMime === 'image/jpeg') {
 		const isJpg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
 		return isJpg ? { ok: true } : { ok: false, reason: 'Ungültige JPEG-Signatur' };
 	}
 
-	if (mimeType === 'image/gif') {
+	if (baseMime === 'image/gif') {
 		const header = buf.subarray(0, 6).toString('ascii');
 		return header === 'GIF87a' || header === 'GIF89a'
 			? { ok: true }
 			: { ok: false, reason: 'Ungültige GIF-Signatur' };
 	}
 
-	if (mimeType === 'image/webp') {
+	if (baseMime === 'image/webp') {
 		const isWebp =
 			buf.length >= 12 &&
 			buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
@@ -64,21 +167,8 @@ export function validateImageBuffer(mimeType: string, buf: Buffer): { ok: true }
 		return isWebp ? { ok: true } : { ok: false, reason: 'Ungültige WebP-Signatur' };
 	}
 
-	if (mimeType === 'image/svg+xml') {
-		const text = buf.toString('utf-8').replace(/^\uFEFF/, '').trim();
-		if (!/<svg[\s>]/i.test(text)) {
-			return { ok: false, reason: 'Keine gültige SVG-Datei' };
-		}
-		if (
-			/<script[\s>]/i.test(text) ||
-			/<foreignObject[\s>]/i.test(text) ||
-			/<!ENTITY\b/i.test(text) ||
-			/\bon[a-z]+\s*=/i.test(text) ||
-			/javascript:/i.test(text)
-		) {
-			return { ok: false, reason: 'SVG enthält nicht erlaubte aktive Inhalte' };
-		}
-		return { ok: true };
+	if (baseMime === 'image/svg+xml') {
+		return validateSvgText(buf.toString('utf-8'));
 	}
 
 	return { ok: false, reason: 'Nicht unterstützter Dateityp' };
@@ -108,8 +198,7 @@ export function sanitizeCoverImageUrl(raw: unknown): string | null {
  * Fail-closed group authorization check for OIDC claims.
  */
 export function hasAllowedOidcGroup(userGroups: string[], allowedGroups: string[]): boolean {
-	if (allowedGroups.length === 0) return true;
-	if (userGroups.length === 0) return false;
+	if (allowedGroups.length === 0 || userGroups.length === 0) return false;
 	const normalized = userGroups.map((g) => g.replace(/^\//, ''));
 	return normalized.some((g) => allowedGroups.includes(g));
 }

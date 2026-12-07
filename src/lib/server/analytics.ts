@@ -1,3 +1,5 @@
+import net from 'node:net';
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SAFE_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 const SAFE_PATH_RE = /^\/[a-zA-Z0-9._/-]*$/;
@@ -228,16 +230,88 @@ export function sanitizeCollectPayload(
 	};
 }
 
-export function extractClientIp(headers: Headers, fallbackAddress?: string | null): string | null {
-	const xff = headers.get('x-forwarded-for');
-	const candidate = xff
-		? xff.split(',')[0]?.trim()
-		: (headers.get('x-real-ip') || fallbackAddress || '').trim();
+function normalizeValidIp(raw: string | null | undefined): string | null {
+	if (!raw) return null;
+	const trimmed = raw.trim();
+	if (!trimmed || /[\r\n\s]/.test(trimmed) || trimmed.length > 64) return null;
+	return net.isIP(trimmed) !== 0 ? trimmed : null;
+}
 
-	if (!candidate || /[\r\n\s]/.test(candidate) || candidate.length > 64) {
-		return null;
+function isPrivateOrLoopbackIp(ip: string): boolean {
+	const clean = ip.toLowerCase().replace(/^::ffff:/, '');
+	if (net.isIPv4(clean)) {
+		const parts = clean.split('.').map(Number);
+		const [a, b] = parts;
+		if (a === 10 || a === 127 || a === 0) return true;
+		if (a === 172 && b >= 16 && b <= 31) return true;
+		if (a === 192 && b === 168) return true;
+		if (a === 169 && b === 254) return true;
+		if (a === 100 && b >= 64 && b <= 127) return true;
+		return false;
 	}
-	return candidate;
+	if (clean === '::1' || clean === '::') return true;
+	if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+	return false;
+}
+
+/**
+ * Extracts a validated client IP from reverse-proxy headers without trusting attacker-prepended
+ * X-Forwarded-For entries: scans X-Forwarded-For right-to-left skipping private proxy hops.
+ */
+export function extractClientIp(headers: Headers, fallbackAddress?: string | null): string | null {
+	const xRealIp = normalizeValidIp(headers.get('x-real-ip'));
+	const xff = headers.get('x-forwarded-for');
+
+	if (xff) {
+		const hops = xff
+			.split(',')
+			.map((part) => normalizeValidIp(part))
+			.filter((ip): ip is string => ip !== null);
+		for (let i = hops.length - 1; i >= 0; i--) {
+			if (!isPrivateOrLoopbackIp(hops[i])) {
+				return hops[i];
+			}
+		}
+		if (hops.length > 0) {
+			return hops[hops.length - 1];
+		}
+	}
+
+	if (xRealIp) return xRealIp;
+	return normalizeValidIp(fallbackAddress);
+}
+
+const COLLECT_RATE_LIMIT_MAX = 60;
+const COLLECT_RATE_LIMIT_WINDOW_MS = 60_000;
+const COLLECT_RATE_LIMIT_MAX_BUCKETS = 4096;
+
+const collectRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+export function clearCollectRateLimitForTests(): void {
+	collectRateBuckets.clear();
+}
+
+export function checkCollectRateLimit(key: string, now = Date.now()): boolean {
+	const bucketKey = key || 'unknown';
+	const existing = collectRateBuckets.get(bucketKey);
+	if (!existing || existing.resetAt <= now) {
+		if (collectRateBuckets.size >= COLLECT_RATE_LIMIT_MAX_BUCKETS) {
+			for (const [k, v] of collectRateBuckets) {
+				if (v.resetAt <= now) collectRateBuckets.delete(k);
+			}
+			if (collectRateBuckets.size >= COLLECT_RATE_LIMIT_MAX_BUCKETS) {
+				const oldestKey = collectRateBuckets.keys().next().value;
+				if (oldestKey !== undefined) collectRateBuckets.delete(oldestKey);
+			}
+		}
+		collectRateBuckets.set(bucketKey, { count: 1, resetAt: now + COLLECT_RATE_LIMIT_WINDOW_MS });
+		return true;
+	}
+	if (existing.count >= COLLECT_RATE_LIMIT_MAX) {
+		return false;
+	}
+	existing.count += 1;
+	return true;
 }
 
 export async function fetchUmamiScript(
@@ -254,6 +328,7 @@ export async function fetchUmamiScript(
 		const res = await fetchImpl(targetUrl, {
 			method: 'GET',
 			headers: { Accept: 'application/javascript, text/javascript, */*;q=0.1' },
+			redirect: 'error',
 			signal: AbortSignal.timeout(5000)
 		});
 		if (!res.ok) {
@@ -314,12 +389,16 @@ export async function forwardUmamiEvent(
 		const res = await fetchImpl(targetUrl, {
 			method: 'POST',
 			headers,
+			redirect: 'error',
 			body: JSON.stringify(body),
 			signal: AbortSignal.timeout(4000)
 		});
 
 		const text = await res.text();
-		const contentType = res.headers.get('content-type') || 'text/plain; charset=utf-8';
+		const rawContentType = (res.headers.get('content-type') || '').toLowerCase();
+		const contentType = rawContentType.includes('application/json')
+			? 'application/json; charset=utf-8'
+			: 'text/plain; charset=utf-8';
 		return {
 			ok: true,
 			status: res.status,

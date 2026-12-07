@@ -206,6 +206,7 @@ export async function listDrawDrawings(
 		const res = await fetchImpl(url, {
 			method: 'GET',
 			headers: drawHeaders(cfg.secret, userEmail),
+			redirect: 'error',
 			signal: AbortSignal.timeout(12_000)
 		});
 		if (!res.ok) return mapErrorResponse(res);
@@ -261,6 +262,7 @@ export async function createDrawDrawing(
 		const res = await fetchImpl(url, {
 			method: 'POST',
 			headers: drawHeaders(cfg.secret, userEmail, { 'Content-Type': 'application/json' }),
+			redirect: 'error',
 			body: JSON.stringify({
 				name: input.name.trim(),
 				space: input.space === 'team' ? 'team' : 'private',
@@ -457,6 +459,7 @@ export async function exportDrawDrawingSvg(
 		const res = await fetchImpl(url, {
 			method: 'GET',
 			headers: drawHeaders(cfg.secret, userEmail),
+			redirect: 'error',
 			signal: AbortSignal.timeout(15_000)
 		});
 		if (res.status === 204 && options.preview) {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
+	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { copyText } from '#lib/copyCode';
 	import { formatGermanDate, formatIssueNumber } from '#lib/slug';
 
@@ -53,19 +54,16 @@
 	}
 </script>
 
-<svelte:head>
-	<title>
-		{data.activeTag
-			? `${data.activeTag} — nyxta.dev`
-			: data.activeTopic
-				? `${data.activeTopic} — nyxta.dev`
-				: 'nyxta.dev'}
-	</title>
-	<meta
-		name="description"
-		content="Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM-Regeln, Ingest-Pipelines, Use Cases, Security-Tipps, Sicherheitsprozesse und Vorlagen."
-	/>
-</svelte:head>
+<SeoMeta
+	title={data.activeTag
+		? `${data.activeTag} — nyxta.dev`
+		: data.activeTopic
+			? `${data.activeTopic} — nyxta.dev`
+			: 'nyxta.dev — Wissenssammlung für Security-Spezialisten'}
+	description="Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM-Regeln, Ingest-Pipelines, Use Cases, Security-Tipps, Sicherheitsprozesse und Vorlagen."
+	path="/"
+	siteUrl={data.site.url}
+/>
 
 <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 

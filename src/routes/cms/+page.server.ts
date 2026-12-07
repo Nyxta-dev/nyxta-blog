@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { listAllPosts, listDrawingUploadSummaries, listFolders } from '#lib/server/db';
+import { toPublicSession } from '#lib/server/auth';
 import { getDrawPublicStatus } from '#lib/server/draw';
 import { renderMarkdown } from '#lib/server/markdown';
 import { getGitSyncStatus } from '#lib/server/gitSync';
@@ -28,7 +29,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const initialPost = posts.find((p) => p.id === requestedId) ?? posts[0] ?? null;
 
 	return {
-		session: locals.session,
+		session: toPublicSession(locals.session)!,
 		posts,
 		folders,
 		gitSync: getGitSyncStatus(),

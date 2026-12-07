@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import type { SessionRecord } from '#lib/server/db';
+	import type { PublicSession } from '#lib/server/auth';
 	import NyxtaLogo from './NyxtaLogo.svelte';
 
-	let { session }: { session: SessionRecord | null } = $props();
+	let { session }: { session: PublicSession | null } = $props();
 
 	let menuOpen = $state(false);
 	let dark = $state(false);

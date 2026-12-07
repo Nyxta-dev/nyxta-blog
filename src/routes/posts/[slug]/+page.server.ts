@@ -3,11 +3,14 @@ import type { PageServerLoad } from './$types';
 import { getPostBySlug, listDrawingUploadSummaries, listPublishedPosts } from '#lib/server/db';
 import { estimateReadingMinutes, renderMarkdownWithHeadings } from '#lib/server/markdown';
 
-export const load: PageServerLoad = async ({ params, locals }) => {
+export const load: PageServerLoad = async ({ params, locals, setHeaders }) => {
 	const includeDrafts = Boolean(locals.session);
 	const post = await getPostBySlug(params.slug, includeDrafts);
 	if (!post) {
 		error(404, 'Beitrag nicht gefunden');
+	}
+	if (post.status !== 'published') {
+		setHeaders({ 'Cache-Control': 'private, no-store' });
 	}
 
 	const [allPublished, drawingUploads] = await Promise.all([

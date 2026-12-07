@@ -190,6 +190,10 @@ class CollabHub {
 			send: peerInput.send
 		};
 
+		const existingPeer = room.peers.get(peer.clientId);
+		if (existingPeer && existingPeer.sessionId !== peer.sessionId) {
+			throw new Error('clientId already active for another session');
+		}
 		room.peers.set(peer.clientId, peer);
 		room.emptySince = null;
 		room.lastActivity = Date.now();

@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import {
 	COLLECT_MAX_BYTES,
+	checkCollectRateLimit,
 	extractClientIp,
 	forwardUmamiEvent,
 	getUmamiConfig,
@@ -22,12 +23,29 @@ export const POST: RequestHandler = async ({ request, url, locals, getClientAddr
 		});
 	}
 
-	// Reject cross-origin requests to prevent third-party abuse of the first-party proxy.
+	// Require same-origin requests to prevent third-party/script abuse of the first-party proxy.
 	const origin = request.headers.get('origin');
-	if (origin && origin !== url.origin) {
+	const secFetchSite = (request.headers.get('sec-fetch-site') || '').trim().toLowerCase();
+	const isSameOrigin = origin ? origin === url.origin : secFetchSite === 'same-origin';
+	if (!isSameOrigin) {
 		return new Response('Forbidden', {
 			status: 403,
 			headers: { 'Cache-Control': 'no-store' }
+		});
+	}
+
+	let fallbackIp: string | null = null;
+	try {
+		fallbackIp = getClientAddress();
+	} catch {}
+	const clientIp = extractClientIp(request.headers, fallbackIp);
+	if (!checkCollectRateLimit(clientIp ?? fallbackIp ?? 'unknown')) {
+		return new Response('Too Many Requests', {
+			status: 429,
+			headers: {
+				'Cache-Control': 'no-store',
+				'Retry-After': '60'
+			}
 		});
 	}
 
@@ -80,15 +98,10 @@ export const POST: RequestHandler = async ({ request, url, locals, getClientAddr
 		});
 	}
 
-	let fallbackIp: string | null = null;
-	try {
-		fallbackIp = getClientAddress();
-	} catch {}
-
 	const forwarded = await forwardUmamiEvent(config, sanitized.body, {
 		userAgent: request.headers.get('user-agent'),
 		acceptLanguage: request.headers.get('accept-language'),
-		clientIp: extractClientIp(request.headers, fallbackIp),
+		clientIp,
 		umamiCache: request.headers.get('x-umami-cache')
 	});
 

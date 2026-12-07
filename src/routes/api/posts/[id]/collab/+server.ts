@@ -49,13 +49,21 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 				}
 			};
 
-			cleanup = collabHub.join(post, {
-				clientId,
-				sessionId: session.id,
-				name: session.author_name,
-				handle: session.author_handle,
-				send
-			});
+			try {
+				cleanup = collabHub.join(post, {
+					clientId,
+					sessionId: session.id,
+					name: session.author_name,
+					handle: session.author_handle,
+					send
+				});
+			} catch {
+				closeSafely();
+				try {
+					controller.close();
+				} catch {}
+				return;
+			}
 
 			// Keep SSE alive through Traefik & intermediate proxies
 			heartbeat = setInterval(() => {

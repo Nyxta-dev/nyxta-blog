@@ -1,17 +1,17 @@
 <script lang="ts">
+	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	let { data } = $props();
 	const legal = $derived(data.legal);
 	const hasAddress = $derived(Boolean(legal.name && legal.street && legal.city));
 	const analyticsConfigured = $derived(Boolean(data.analyticsConfigured));
 </script>
 
-<svelte:head>
-	<title>Datenschutz — nyxta.dev</title>
-	<meta
-		name="description"
-		content="Datenschutzerklärung für nyxta.dev: keine Cookies für Leser, lokale Schriftarten, selbst gehostete Infrastruktur und datensparsamer Betrieb."
-	/>
-</svelte:head>
+<SeoMeta
+	title="Datenschutz — nyxta.dev"
+	description="Datenschutzerklärung für nyxta.dev: keine Cookies für Leser, lokale Schriftarten, selbst gehostete Infrastruktur und datensparsamer Betrieb."
+	path="/datenschutz"
+	siteUrl={data.site.url}
+/>
 
 <div class="wrap legal-shell">
 	<article class="legal-col">

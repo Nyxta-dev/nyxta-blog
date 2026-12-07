@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	checkCollectRateLimit,
+	clearCollectRateLimitForTests,
 	clearUmamiScriptCache,
 	extractClientIp,
 	fetchUmamiScript,
@@ -167,17 +169,34 @@ describe('sanitizeCollectPayload', () => {
 	});
 });
 
-describe('extractClientIp', () => {
-	it('prefers first X-Forwarded-For hop and rejects header injection', () => {
+describe('extractClientIp & rate limiting', () => {
+	it('ignores attacker-prepended X-Forwarded-For hops, skips private proxy hops, and validates IP format', () => {
 		expect(
 			extractClientIp(new Headers({ 'x-forwarded-for': '203.0.113.10, 10.0.0.1' }), '127.0.0.1')
+		).toBe('203.0.113.10');
+		expect(
+			extractClientIp(
+				new Headers({ 'x-forwarded-for': '1.2.3.4, 203.0.113.10, 10.0.0.1' }),
+				'127.0.0.1'
+			)
 		).toBe('203.0.113.10');
 		expect(extractClientIp(new Headers({ 'x-real-ip': '2001:db8::1' }), '127.0.0.1')).toBe(
 			'2001:db8::1'
 		);
 		expect(extractClientIp(new Headers(), '198.51.100.4')).toBe('198.51.100.4');
 		expect(extractClientIp(new Headers({ 'x-real-ip': '1.2.3.4 evil' }))).toBeNull();
+		expect(extractClientIp(new Headers({ 'x-forwarded-for': 'not-an-ip' }))).toBeNull();
 		expect(extractClientIp(new Headers(), '1.2.3.4\r\nEvil: 1')).toBeNull();
+	});
+
+	it('rate-limits excessive collect events per IP and resets after the window', () => {
+		clearCollectRateLimitForTests();
+		const base = 1_700_000_000_000;
+		for (let i = 0; i < 60; i++) {
+			expect(checkCollectRateLimit('203.0.113.55', base + i)).toBe(true);
+		}
+		expect(checkCollectRateLimit('203.0.113.55', base + 1000)).toBe(false);
+		expect(checkCollectRateLimit('203.0.113.55', base + 61_000)).toBe(true);
 	});
 });
 
@@ -250,7 +269,7 @@ describe('fetchUmamiScript & forwardUmamiEvent', () => {
 			ok: true,
 			status: 200,
 			body: '{"cache":"tok"}',
-			contentType: 'application/json'
+			contentType: 'application/json; charset=utf-8'
 		});
 	});
 });

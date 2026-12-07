@@ -1,9 +1,10 @@
 import type { LayoutServerLoad } from './$types';
 import { getPublicAnalyticsConfig, requestDeclinesTracking } from '#lib/server/analytics';
+import { toPublicSession } from '#lib/server/auth';
 
 export const load: LayoutServerLoad = async ({ locals, request }) => {
 	return {
-		session: locals.session,
+		session: toPublicSession(locals.session),
 		analytics: getPublicAnalyticsConfig({
 			declined: requestDeclinesTracking(request.headers),
 			isAuthenticated: Boolean(locals.session)

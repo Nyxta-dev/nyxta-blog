@@ -6,6 +6,20 @@ import { hasAllowedOidcGroup } from './security';
 const SESSION_COOKIE = 'nyxta_blog_session';
 const OIDC_STATE_COOKIE = 'nyxta_blog_oidc';
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const OIDC_CLOCK_SKEW_SECONDS = 60;
+
+export interface PublicSession {
+	author_name: string;
+	author_handle: string;
+}
+
+export function toPublicSession(session: SessionRecord | null): PublicSession | null {
+	if (!session) return null;
+	return {
+		author_name: session.author_name,
+		author_handle: session.author_handle
+	};
+}
 
 export interface AuthConfig {
 	oidcEnabled: boolean;
@@ -42,12 +56,16 @@ export function getAuthConfig(): AuthConfig {
 	};
 }
 
-function hashToken(token: string): string {
+function getSessionSecret(): string {
 	const secret = process.env.SESSION_SECRET;
 	if (process.env.NODE_ENV === 'production' && (!secret || secret.length < 32)) {
 		throw new Error('SESSION_SECRET must be set to at least 32 characters in production');
 	}
-	return crypto.createHmac('sha256', secret || 'dev-session-secret').update(token).digest('hex');
+	return secret || 'dev-session-secret';
+}
+
+function hashToken(token: string): string {
+	return crypto.createHmac('sha256', getSessionSecret()).update(token).digest('hex');
 }
 
 function isSecureCookie(url: URL): boolean {
@@ -103,15 +121,82 @@ function constantTimeEquals(a: string, b: string): boolean {
 	return crypto.timingSafeEqual(ab, bb);
 }
 
+export interface OidcStatePayload {
+	state: string;
+	verifier: string;
+	nonce: string;
+}
+
+export function signOidcState(payload: OidcStatePayload): string {
+	const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+	const sig = crypto
+		.createHmac('sha256', getSessionSecret())
+		.update(`oidc-state:${encoded}`)
+		.digest('base64url');
+	return `${encoded}.${sig}`;
+}
+
+export function verifyOidcState(raw: string): OidcStatePayload | null {
+	const dot = raw.indexOf('.');
+	if (dot <= 0 || dot !== raw.lastIndexOf('.')) return null;
+	const encoded = raw.slice(0, dot);
+	const sig = raw.slice(dot + 1);
+	if (!encoded || !sig) return null;
+
+	const expected = crypto
+		.createHmac('sha256', getSessionSecret())
+		.update(`oidc-state:${encoded}`)
+		.digest('base64url');
+	if (!constantTimeEquals(expected, sig)) return null;
+
+	try {
+		const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as unknown;
+		if (!parsed || typeof parsed !== 'object') return null;
+		const rec = parsed as Record<string, unknown>;
+		if (
+			typeof rec.state !== 'string' ||
+			typeof rec.verifier !== 'string' ||
+			typeof rec.nonce !== 'string' ||
+			!rec.state ||
+			!rec.verifier ||
+			!rec.nonce
+		) {
+			return null;
+		}
+		return { state: rec.state, verifier: rec.verifier, nonce: rec.nonce };
+	} catch {
+		return null;
+	}
+}
+
 interface OidcDiscovery {
 	authorization_endpoint: string;
 	token_endpoint: string;
 	userinfo_endpoint?: string;
 }
 
+function isAllowedOidcEndpoint(raw: unknown): raw is string {
+	if (typeof raw !== 'string' || !raw.trim()) return false;
+	try {
+		const parsed = new URL(raw);
+		if (parsed.protocol === 'https:') return true;
+		if (
+			process.env.NODE_ENV !== 'production' &&
+			parsed.protocol === 'http:' &&
+			(parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+		) {
+			return true;
+		}
+	} catch {}
+	return false;
+}
+
 let cachedDiscovery: { issuer: string; data: OidcDiscovery; fetchedAt: number } | null = null;
 
 async function fetchOidcDiscovery(issuer: string): Promise<OidcDiscovery> {
+	if (!isAllowedOidcEndpoint(issuer)) {
+		throw new Error('OIDC issuer must use HTTPS');
+	}
 	if (
 		cachedDiscovery &&
 		cachedDiscovery.issuer === issuer &&
@@ -119,11 +204,21 @@ async function fetchOidcDiscovery(issuer: string): Promise<OidcDiscovery> {
 	) {
 		return cachedDiscovery.data;
 	}
-	const res = await fetch(`${issuer}/.well-known/openid-configuration`);
+	const res = await fetch(`${issuer}/.well-known/openid-configuration`, {
+		redirect: 'error',
+		signal: AbortSignal.timeout(10_000)
+	});
 	if (!res.ok) {
 		throw new Error(`OIDC discovery failed (${res.status})`);
 	}
 	const data = (await res.json()) as OidcDiscovery;
+	if (
+		!isAllowedOidcEndpoint(data.authorization_endpoint) ||
+		!isAllowedOidcEndpoint(data.token_endpoint) ||
+		(data.userinfo_endpoint !== undefined && !isAllowedOidcEndpoint(data.userinfo_endpoint))
+	) {
+		throw new Error('OIDC discovery returned invalid endpoints');
+	}
 	cachedDiscovery = { issuer, data, fetchedAt: Date.now() };
 	return data;
 }
@@ -132,11 +227,49 @@ function base64urlSha256(input: string): string {
 	return crypto.createHash('sha256').update(input).digest('base64url');
 }
 
-function decodeJwtPayload(jwt: string): Record<string, unknown> {
+function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
 	const parts = jwt.split('.');
-	if (parts.length < 2) return {};
-	const json = Buffer.from(parts[1], 'base64url').toString('utf-8');
-	return JSON.parse(json) as Record<string, unknown>;
+	if (parts.length !== 3 || !parts[1]) return null;
+	try {
+		const json = Buffer.from(parts[1], 'base64url').toString('utf-8');
+		const parsed = JSON.parse(json) as unknown;
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+export function validateIdTokenClaims(
+	claims: Record<string, unknown>,
+	expected: { issuer: string; clientId: string; nonce: string; nowMs?: number }
+): { ok: true } | { ok: false; code: string } {
+	const iss = typeof claims.iss === 'string' ? claims.iss.replace(/\/+$/, '') : '';
+	if (!iss || iss !== expected.issuer.replace(/\/+$/, '')) {
+		return { ok: false, code: 'issuer_mismatch' };
+	}
+
+	const aud = Array.isArray(claims.aud)
+		? claims.aud.map(String)
+		: typeof claims.aud === 'string' && claims.aud
+			? [claims.aud]
+			: [];
+	if (aud.length === 0 || !aud.includes(expected.clientId)) {
+		return { ok: false, code: 'audience_mismatch' };
+	}
+
+	if (typeof claims.nonce !== 'string' || !constantTimeEquals(claims.nonce, expected.nonce)) {
+		return { ok: false, code: 'nonce_mismatch' };
+	}
+
+	const exp = typeof claims.exp === 'number' ? claims.exp : Number.NaN;
+	const nowSec = Math.floor((expected.nowMs ?? Date.now()) / 1000);
+	if (!Number.isFinite(exp) || exp + OIDC_CLOCK_SKEW_SECONDS <= nowSec) {
+		return { ok: false, code: 'token_expired' };
+	}
+
+	return { ok: true };
 }
 
 export async function startOidcFlow(cookies: Cookies, url: URL): Promise<string> {
@@ -150,7 +283,7 @@ export async function startOidcFlow(cookies: Cookies, url: URL): Promise<string>
 	const nonce = crypto.randomBytes(16).toString('base64url');
 	const redirectUri = `${cfg.publicSiteUrl}/cms/auth/callback`;
 
-	cookies.set(OIDC_STATE_COOKIE, JSON.stringify({ state, verifier, nonce }), {
+	cookies.set(OIDC_STATE_COOKIE, signOidcState({ state, verifier, nonce }), {
 		path: '/cms/auth',
 		httpOnly: true,
 		sameSite: 'lax',
@@ -178,76 +311,97 @@ export async function completeOidcFlow(
 	state: string
 ): Promise<{ ok: true; session: SessionRecord } | { ok: false; error: string }> {
 	const cfg = getAuthConfig();
-	if (!cfg.oidcEnabled) return { ok: false, error: 'OIDC ist nicht eingerichtet.' };
+	if (!cfg.oidcEnabled) return { ok: false, error: 'oidc_unavailable' };
 
 	const savedRaw = cookies.get(OIDC_STATE_COOKIE);
 	cookies.delete(OIDC_STATE_COOKIE, { path: '/cms/auth' });
-	if (!savedRaw) return { ok: false, error: 'Anmelde-Sitzung abgelaufen. Bitte erneut starten.' };
+	if (!savedRaw) return { ok: false, error: 'state_expired' };
 
-	let saved: { state: string; verifier: string; nonce: string };
-	try {
-		saved = JSON.parse(savedRaw);
-	} catch {
-		return { ok: false, error: 'Ungültiger OIDC-Status.' };
+	const saved = verifyOidcState(savedRaw);
+	if (!saved) {
+		return { ok: false, error: 'invalid_state' };
 	}
 
 	if (!constantTimeEquals(saved.state, state)) {
-		return { ok: false, error: 'OIDC-State stimmt nicht überein.' };
+		return { ok: false, error: 'state_mismatch' };
 	}
 
-	const discovery = await fetchOidcDiscovery(cfg.oidcIssuer);
+	let discovery: OidcDiscovery;
+	try {
+		discovery = await fetchOidcDiscovery(cfg.oidcIssuer);
+	} catch {
+		return { ok: false, error: 'oidc_unavailable' };
+	}
 	const redirectUri = `${cfg.publicSiteUrl}/cms/auth/callback`;
 
-	const tokenRes = await fetch(discovery.token_endpoint, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			grant_type: 'authorization_code',
-			code,
-			redirect_uri: redirectUri,
-			client_id: cfg.oidcClientId,
-			client_secret: cfg.oidcClientSecret,
-			code_verifier: saved.verifier
-		})
-	});
-
-	if (!tokenRes.ok) {
-		return { ok: false, error: `Token-Austausch fehlgeschlagen (${tokenRes.status}).` };
+	let tokenRes: Response;
+	try {
+		tokenRes = await fetch(discovery.token_endpoint, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			redirect: 'error',
+			signal: AbortSignal.timeout(10_000),
+			body: new URLSearchParams({
+				grant_type: 'authorization_code',
+				code,
+				redirect_uri: redirectUri,
+				client_id: cfg.oidcClientId,
+				client_secret: cfg.oidcClientSecret,
+				code_verifier: saved.verifier
+			})
+		});
+	} catch {
+		return { ok: false, error: 'token_exchange_failed' };
 	}
 
-	const tokenData = (await tokenRes.json()) as { access_token?: string; id_token?: string };
-	const idClaims = tokenData.id_token ? decodeJwtPayload(tokenData.id_token) : {};
-	if (tokenData.id_token) {
-		if (idClaims.iss && String(idClaims.iss).replace(/\/+$/, '') !== cfg.oidcIssuer) {
-			return { ok: false, error: 'OIDC-Issuer stimmt nicht überein.' };
-		}
-		const aud = Array.isArray(idClaims.aud) ? idClaims.aud.map(String) : idClaims.aud ? [String(idClaims.aud)] : [];
-		if (aud.length > 0 && !aud.includes(cfg.oidcClientId)) {
-			return { ok: false, error: 'OIDC-Audience stimmt nicht überein.' };
-		}
-		if (!idClaims.nonce || !constantTimeEquals(String(idClaims.nonce), saved.nonce)) {
-			return { ok: false, error: 'OIDC-Nonce stimmt nicht überein.' };
-		}
+	if (!tokenRes.ok) {
+		return { ok: false, error: 'token_exchange_failed' };
+	}
+
+	const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+		access_token?: string;
+		id_token?: string;
+	};
+	if (typeof tokenData.id_token !== 'string' || !tokenData.id_token) {
+		return { ok: false, error: 'invalid_id_token' };
+	}
+
+	const idClaims = decodeJwtPayload(tokenData.id_token);
+	if (!idClaims) {
+		return { ok: false, error: 'invalid_id_token' };
+	}
+
+	const claimCheck = validateIdTokenClaims(idClaims, {
+		issuer: cfg.oidcIssuer,
+		clientId: cfg.oidcClientId,
+		nonce: saved.nonce
+	});
+	if (!claimCheck.ok) {
+		return { ok: false, error: claimCheck.code };
 	}
 
 	let userInfo: Record<string, unknown> = {};
 	if (tokenData.access_token && discovery.userinfo_endpoint) {
-		const uiRes = await fetch(discovery.userinfo_endpoint, {
-			headers: { Authorization: `Bearer ${tokenData.access_token}` }
-		});
-		if (uiRes.ok) {
-			userInfo = (await uiRes.json()) as Record<string, unknown>;
-		}
+		try {
+			const uiRes = await fetch(discovery.userinfo_endpoint, {
+				headers: { Authorization: `Bearer ${tokenData.access_token}` },
+				redirect: 'error',
+				signal: AbortSignal.timeout(10_000)
+			});
+			if (uiRes.ok) {
+				const parsedUi = (await uiRes.json().catch(() => null)) as unknown;
+				if (parsedUi && typeof parsedUi === 'object' && !Array.isArray(parsedUi)) {
+					userInfo = parsedUi as Record<string, unknown>;
+				}
+			}
+		} catch {}
 	}
 
 	const merged = { ...idClaims, ...userInfo };
 	const rawGroups = Array.isArray(merged.groups) ? merged.groups.map(String) : [];
 
 	if (!hasAllowedOidcGroup(rawGroups, cfg.oidcAllowedGroups)) {
-		return {
-			ok: false,
-			error: 'Dein Konto gehört nicht zur berechtigten Redaktions-Gruppe.'
-		};
+		return { ok: false, error: 'group_denied' };
 	}
 
 	const email = String(merged.email || merged.preferred_username || 'autor@nyxta.dev');

@@ -1,14 +1,14 @@
 <script lang="ts">
+	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	let { data } = $props();
 </script>
 
-<svelte:head>
-	<title>Über — nyxta.dev</title>
-	<meta
-		name="description"
-		content="Über nyxta.dev: Wissenssammlung für Security-Spezialisten von Cedric und Tom rund um SIEM, SOC, Erkennungsregeln, Ingest-Pipelines und Sicherheitsprozesse."
-	/>
-</svelte:head>
+<SeoMeta
+	title="Über — nyxta.dev"
+	description="Über nyxta.dev: Wissenssammlung für Security-Spezialisten von Cedric und Tom rund um SIEM, SOC, Erkennungsregeln, Ingest-Pipelines und Sicherheitsprozesse."
+	path="/about"
+	siteUrl={data.site.url}
+/>
 
 <div class="wrap about-shell">
 	<div class="about-col">

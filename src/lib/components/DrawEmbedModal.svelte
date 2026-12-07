@@ -153,6 +153,7 @@
 
 	function handleMessage(event: MessageEvent) {
 		if (!drawOrigin || event.origin !== drawOrigin) return;
+		if (iframeEl?.contentWindow && event.source !== iframeEl.contentWindow) return;
 		const data = event.data as Record<string, unknown> | null;
 		if (!data || typeof data !== 'object') return;
 		if (data.drawingId !== drawingId) return;

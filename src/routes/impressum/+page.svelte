@@ -1,13 +1,16 @@
 <script lang="ts">
+	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	let { data } = $props();
 	const legal = $derived(data.legal);
 	const hasAddress = $derived(Boolean(legal.name && legal.street && legal.city));
 </script>
 
-<svelte:head>
-	<title>Impressum — nyxta.dev</title>
-	<meta name="description" content="Impressum und rechtliche Angaben für nyxta.dev gemäß § 5 DDG und § 18 Abs. 2 MStV." />
-</svelte:head>
+<SeoMeta
+	title="Impressum — nyxta.dev"
+	description="Impressum und rechtliche Angaben für nyxta.dev gemäß § 5 DDG und § 18 Abs. 2 MStV."
+	path="/impressum"
+	siteUrl={data.site.url}
+/>
 
 <div class="wrap legal-shell">
 	<article class="legal-col">

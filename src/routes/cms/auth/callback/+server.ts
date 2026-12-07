@@ -5,7 +5,8 @@ import { completeOidcFlow } from '#lib/server/auth';
 export const GET: RequestHandler = async ({ cookies, url }) => {
 	const err = url.searchParams.get('error');
 	if (err) {
-		redirect(302, `/cms/login?error=${encodeURIComponent(err)}`);
+		const safeCode = err === 'access_denied' ? 'access_denied' : 'oidc_unavailable';
+		redirect(302, `/cms/login?error=${safeCode}`);
 	}
 	const code = url.searchParams.get('code') || '';
 	const state = url.searchParams.get('state') || '';

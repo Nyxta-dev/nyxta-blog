@@ -14,8 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   verify:
@@ -37,6 +36,9 @@ jobs:
     needs: verify
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image_ref: ${{ steps.ref.outputs.image_ref }}
     steps:
@@ -94,6 +96,8 @@ jobs:
     needs: docker
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Publish Flux release ConfigMap to deploy branch
         env:
