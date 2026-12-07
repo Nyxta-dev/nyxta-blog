@@ -29,7 +29,7 @@
 				<p>
 					Die Betreiberangaben werden über die Umgebungsvariablen <code>IMPRINT_NAME</code>,
 					<code>IMPRINT_STREET</code>, <code>IMPRINT_CITY</code> und <code>IMPRINT_EMAIL</code>
-					konfiguriert.
+					konfiguriert und liegen bewusst nicht im öffentlichen Repository.
 				</p>
 			{/if}
 
@@ -55,23 +55,33 @@
 				</address>
 			{/if}
 
-			<h2>Charakter dieses Angebots</h2>
+			<h2>Charakter dieses Angebots &amp; Partnerhinweise</h2>
 			<p>
-				nyxta.dev ist ein privates, nicht-kommerzielles Angebot ohne Werbung, Affiliate-Links
-				oder bezahlte Beiträge.
+				nyxta.dev ist eine unabhängige technische Wissenssammlung und Bibliothek (Beiträge, Glossar,
+				Use Cases, Erkennungsregeln, Vorlagen und Leitfäden). Sofern einzelne Empfehlungen oder
+				Weiterleitungen als Partner- bzw. Affiliate-Links eingebunden werden, sind diese direkt am
+				Link deutlich mit <strong>„Werbung“</strong> gekennzeichnet. Weitere Details finden sich in
+				unseren <a href="/partnerhinweise">Partnerhinweisen</a>.
 			</p>
 
-			<h2>Haftung für Inhalte und externe Links</h2>
+			<h2>Keine Rechtsberatung &amp; Haftung für Inhalte</h2>
 			<p>
-				Alle technischen Anleitungen, Konfigurationsbeispiele und Artikel werden nach bestem Wissen
-				erstellt und vor der Veröffentlichung in unserer eigenen Umgebung geprüft. Für die
-				Vollständigkeit, Aktualität oder den Einsatz in fremden Produktivsystemen übernehmen wir keine
-				Gewähr.
+				Alle technischen Anleitungen, Erkennungsregeln, Vorlagen und Compliance-Beiträge werden nach
+				bestem Wissen erstellt und regelmäßig geprüft (sichtbar über das Feld „Zuletzt geprüft am“).
+				Sie stellen ausdrücklich <strong>keine Rechtsberatung</strong> dar. Für Vollständigkeit,
+				Aktualität oder den produktiven Einsatz in fremden Systemen übernehmen wir keine Gewähr.
 			</p>
 			<p>
 				Auf Inhalte verlinkter externer Websites haben wir keinen Einfluss; für deren Inhalte sind
 				stets die jeweiligen Betreiber verantwortlich. Bei Bekanntwerden von Rechtsverletzungen
 				entfernen wir entsprechende Verlinkungen umgehend.
+			</p>
+
+			<h2>Urheberrecht &amp; offene Lizenzen</h2>
+			<p>
+				Jeder veröffentlichte Inhalt nennt im Seitenfuß seine geltende Lizenz — standardmäßig
+				<code>CC-BY-SA-4.0</code> für Texte und Vorlagen sowie <code>Apache-2.0</code> für
+				Erkennungsregeln, sofern am jeweiligen Inhalt nichts Abweichendes angegeben ist.
 			</p>
 
 			<h2>Datenschutz</h2>

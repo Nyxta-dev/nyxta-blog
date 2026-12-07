@@ -1,6 +1,11 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { listAllPosts, listDrawingUploadSummaries, listFolders } from '#lib/server/db';
+import {
+	listAllPosts,
+	listConfiguredTopics,
+	listDrawingUploadSummaries,
+	listFolders
+} from '#lib/server/db';
 import { toPublicSession } from '#lib/server/auth';
 import { getDrawPublicStatus } from '#lib/server/draw';
 import { renderMarkdown } from '#lib/server/markdown';
@@ -13,9 +18,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		redirect(302, '/cms/login');
 	}
 
-	const [posts, folders, drawingUploadList] = await Promise.all([
+	const [posts, folders, topics, drawingUploadList] = await Promise.all([
 		listAllPosts(),
 		listFolders(),
+		listConfiguredTopics(),
 		listDrawingUploadSummaries()
 	]);
 
@@ -33,6 +39,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		session: toPublicSession(locals.session)!,
 		posts,
 		folders,
+		topics,
 		gitSync: getGitSyncStatus(),
 		draw: getDrawPublicStatus(),
 		spellcheck: getSpellcheckStatus(),

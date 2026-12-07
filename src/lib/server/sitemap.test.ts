@@ -8,9 +8,10 @@ function makePost(overrides: Partial<Post>): Post {
 		issue_number: 1,
 		slug: 'crowdsec-waf-hetzner-proxy-wireguard',
 		title: 'Eigene WAF mit CrowdSec',
+		type: 'beitrag',
 		excerpt: 'Kurzfassung',
 		body_md: 'Inhalt',
-		topic: 'Sicherheit',
+		topic: 'Netzwerk',
 		tags: [],
 		folder_id: null,
 		cover_image: null,
@@ -18,6 +19,13 @@ function makePost(overrides: Partial<Post>): Post {
 		author_name: 'Cedric Selkmann',
 		author_handle: 'cedric',
 		status: 'published',
+		reviewed_at: '2026-12-06',
+		review_interval: '12m',
+		license: 'CC-BY-SA-4.0',
+		related: [],
+		sources: [],
+		ai_assist: null,
+		meta: {},
 		published_at: '2026-12-01T10:00:00.000Z',
 		created_at: '2026-12-01T09:00:00.000Z',
 		updated_at: '2026-12-06T12:00:00.000Z',
@@ -49,7 +57,7 @@ describe('sitemap.xml & robots.txt', () => {
 		expect(xml).not.toContain('/cms');
 	});
 
-	it('generates robots.txt disallowing CMS and API routes and pointing to sitemap.xml', () => {
+	it('generates robots.txt disallowing CMS, API, and analytics routes and pointing to sitemap.xml', () => {
 		const txt = buildRobotsTxt('https://nyxta.dev/');
 		expect(txt).toContain('User-agent: *');
 		expect(txt).toContain('Allow: /');

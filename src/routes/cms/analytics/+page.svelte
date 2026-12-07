@@ -9,10 +9,10 @@
 		ANALYTICS_RANGE_SPECS,
 		type AnalyticsDashboardPayload,
 		type AnalyticsRange,
-		type AnalyticsSectionKey,
 		type MetricDelta
 	} from '#lib/analyticsTypes';
 	import { formatIssueNumber } from '#lib/slug';
+	import type { ContentType } from '#lib/contentModel';
 
 	let { data } = $props();
 
@@ -24,7 +24,7 @@
 	let loading = $state(false);
 	let refreshError = $state<string | null>(null);
 
-	let sectionFilter = $state<'all' | AnalyticsSectionKey>('all');
+	let sectionFilter = $state<'all' | ContentType | 'site'>('all');
 	let pageQuery = $state('');
 	let techTab = $state<'devices' | 'browsers' | 'os'>('devices');
 	let dark = $state(false);
@@ -220,7 +220,7 @@
 	});
 
 	const availableSections = $derived.by(() => {
-		const out: Array<{ key: 'all' | AnalyticsSectionKey; label: string; count: number }> = [
+		const out: Array<{ key: 'all' | ContentType | 'site'; label: string; count: number }> = [
 			{ key: 'all', label: 'Alle', count: dashboard.pages.length }
 		];
 		for (const sec of dashboard.sections) {
@@ -788,7 +788,8 @@ UMAMI_API_TOKEN=umami_...
 		<footer class="an-footnote tabular">
 			<div class="footnote-group">
 				<span>
-					Blog: <strong>{data.libraryCounts.published}</strong> veröffentlicht,
+					Bibliothek: <strong>{data.libraryCounts.published}</strong> veröffentlicht,
+					<strong>{data.libraryCounts.review}</strong> in Prüfung,
 					<strong>{data.libraryCounts.draft}</strong> Entwürfe
 				</span>
 			</div>

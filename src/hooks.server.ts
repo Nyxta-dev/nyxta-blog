@@ -1,6 +1,7 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { resolveSession } from '#lib/server/auth';
-import { getPostBySlug, listPublishedPosts } from '#lib/server/db';
+import { getPostBySlug, listFolders, listPublishedPosts } from '#lib/server/db';
+import { buildFolderBreadcrumb } from '#lib/folders';
 import { getDrawPublicStatus } from '#lib/server/draw';
 import {
 	formatLlmsIndex,
@@ -8,7 +9,10 @@ import {
 	markdownResponse,
 	prefersMarkdown
 } from '#lib/server/agentMarkdown';
+import { isContentType, typeFromSectionSegment } from '#lib/contentModel';
 
+const SECTION_OVERVIEW_RE = /^\/(posts|glossar|use-cases|regeln|vorlagen|leitfaden)$/;
+const SECTION_DETAIL_RE = /^\/(posts|glossar|use-cases|regeln|vorlagen|leitfaden)\/([a-z0-9-]+)$/;
 const HSTS_HEADER_VALUE = 'max-age=63072000; includeSubDomains';
 
 function shouldSendHsts(url: URL, request: Request): boolean {
@@ -23,16 +27,6 @@ function getDrawFrameOrigin(): string | null {
 	if (!publicUrl) return null;
 	try {
 		return new URL(publicUrl).origin;
-	} catch {
-		return null;
-	}
-}
-
-function getCanonicalHost(): string | null {
-	const raw = (process.env.PUBLIC_SITE_URL || process.env.ORIGIN || '').trim();
-	if (!raw) return null;
-	try {
-		return new URL(raw).hostname.toLowerCase();
 	} catch {
 		return null;
 	}
@@ -63,6 +57,16 @@ function applySecurityHeaders(response: Response, url: URL, request: Request): R
 	return response;
 }
 
+function getCanonicalHost(): string | null {
+	const raw = (process.env.PUBLIC_SITE_URL || process.env.ORIGIN || '').trim();
+	if (!raw) return null;
+	try {
+		return new URL(raw).hostname.toLowerCase();
+	} catch {
+		return null;
+	}
+}
+
 export const handle: Handle = async ({ event, resolve }) => {
 	// Permanent canonical redirect when `www.<site>` hits the app directly
 	const canonicalHost = getCanonicalHost();
@@ -89,23 +93,58 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// Content negotiation for AI agents and CLI readers sending `Accept: text/markdown`
 	if (event.request.method === 'GET' && prefersMarkdown(event.request.headers.get('accept'))) {
 		const path = event.url.pathname;
-		if (path === '/') {
+		if (path === '/' || path === '/suche') {
+			const rawType = event.url.searchParams.get('type')?.trim();
+			const filterType = rawType && isContentType(rawType) ? rawType : undefined;
 			const posts = await listPublishedPosts({
+				type: filterType,
 				topic: event.url.searchParams.get('topic') || undefined,
-				tag: event.url.searchParams.get('tag') || undefined
+				folder: event.url.searchParams.get('folder') || undefined,
+				tag: event.url.searchParams.get('tag') || undefined,
+				mitre: event.url.searchParams.get('mitre') || undefined,
+				q: event.url.searchParams.get('q') || undefined
 			});
 			return applySecurityHeaders(
-				markdownResponse(formatLlmsIndex(posts), { Vary: 'Accept' }),
+				markdownResponse(formatLlmsIndex(posts, undefined, { sectionType: filterType }), {
+					Vary: 'Accept'
+				}),
 				event.url,
 				event.request
 			);
 		}
-		const match = /^\/posts\/([a-z0-9-]+)$/.exec(path);
-		if (match) {
-			const post = await getPostBySlug(match[1], Boolean(event.locals.session));
-			if (post) {
+
+		const overviewMatch = SECTION_OVERVIEW_RE.exec(path);
+		if (overviewMatch) {
+			const sectionType = typeFromSectionSegment(overviewMatch[1]);
+			if (sectionType) {
+				const posts = await listPublishedPosts({
+					type: sectionType,
+					topic: event.url.searchParams.get('topic') || undefined,
+					folder: event.url.searchParams.get('folder') || undefined,
+					tag: event.url.searchParams.get('tag') || undefined,
+					mitre: event.url.searchParams.get('mitre') || undefined,
+					q: event.url.searchParams.get('q') || undefined
+				});
 				return applySecurityHeaders(
-					markdownResponse(formatPostAsMarkdown(post), {
+					markdownResponse(formatLlmsIndex(posts, undefined, { sectionType }), {
+						Vary: 'Accept'
+					}),
+					event.url,
+					event.request
+				);
+			}
+		}
+
+		const detailMatch = SECTION_DETAIL_RE.exec(path);
+		if (detailMatch) {
+			const [post, folders] = await Promise.all([
+				getPostBySlug(detailMatch[2], Boolean(event.locals.session)),
+				listFolders()
+			]);
+			if (post) {
+				const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
+				return applySecurityHeaders(
+					markdownResponse(formatPostAsMarkdown(post, undefined, { folderPath }), {
 						Vary: post.status === 'published' ? 'Accept' : 'Accept, Cookie',
 						'Cache-Control':
 							post.status === 'published' ? 'public, max-age=120' : 'private, no-store'
@@ -121,10 +160,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	if (event.request.method === 'GET' || event.request.method === 'HEAD') {
 		const path = event.url.pathname;
-		if (path === '/') {
+		if (path === '/' || SECTION_OVERVIEW_RE.test(path) || path === '/suche') {
 			response.headers.set('Vary', 'Accept');
 			response.headers.append('Link', '</llms.txt>; rel="alternate"; type="text/markdown"');
-		} else if (/^\/posts\/[a-z0-9-]+$/.test(path)) {
+		} else if (SECTION_DETAIL_RE.test(path)) {
 			response.headers.set('Vary', 'Accept');
 			response.headers.append('Link', `<${path}.md>; rel="alternate"; type="text/markdown"`);
 		}

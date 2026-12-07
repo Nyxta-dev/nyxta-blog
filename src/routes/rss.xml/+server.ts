@@ -1,5 +1,6 @@
 import type { RequestHandler } from './$types';
 import { listPublishedPosts } from '#lib/server/db';
+import { contentUrlForItem } from '#lib/contentModel';
 
 function escapeXml(value: string): string {
 	return value
@@ -16,7 +17,7 @@ export const GET: RequestHandler = async () => {
 
 	const items = posts
 		.map((post) => {
-			const link = `${siteUrl}/posts/${post.slug}`;
+			const link = `${siteUrl}${contentUrlForItem(post)}`;
 			const pubDate = new Date(post.published_at || post.created_at).toUTCString();
 			const extraCategories = (post.tags || [])
 				.map((tag) => `\n      <category>${escapeXml(tag)}</category>`)
@@ -27,7 +28,7 @@ export const GET: RequestHandler = async () => {
       <guid isPermaLink="true">${escapeXml(link)}</guid>
       <pubDate>${pubDate}</pubDate>
       <category>${escapeXml(post.topic)}</category>${extraCategories}
-      <description>${escapeXml(post.excerpt || post.title)}</description>
+      <description>${escapeXml(post.excerpt || post.meta?.short || post.title)}</description>
     </item>`;
 		})
 		.join('\n');

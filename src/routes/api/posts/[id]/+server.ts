@@ -2,8 +2,19 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { deletePost, getPostById, listFolders, updatePost } from '#lib/server/db';
 import { collabHub } from '#lib/server/collab';
-import { sanitizeCoverImageUrl } from '#lib/server/security';
+import { sanitizeCoverImageUrl, sanitizeDownloadUrl } from '#lib/server/security';
 import { normalizeTags } from '#lib/tags';
+import {
+	isContentStatus,
+	isValidLicense,
+	normalizeAiAssist,
+	normalizeContentMeta,
+	normalizeContentType,
+	normalizeReviewedAt,
+	normalizeSlugList,
+	normalizeStringList,
+	parseReviewInterval
+} from '#lib/contentModel';
 import {
 	buildGitPostPath,
 	deletePostFromGit,
@@ -46,9 +57,27 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 	if (!before) error(404, 'Beitrag nicht gefunden');
 	const previousPath = buildGitPostPath(before, folders);
 
+	let nextMeta = undefined;
+	if ('meta' in body) {
+		const m = normalizeContentMeta(body.meta);
+		if (m.download) {
+			m.download = sanitizeDownloadUrl(m.download) ?? undefined;
+		}
+		nextMeta = m;
+	}
+
+	const rawLicense = typeof body.license === 'string' ? body.license.trim() : undefined;
+	if (rawLicense && !isValidLicense(rawLicense)) {
+		error(
+			400,
+			`Ungültige Lizenzkennung „${rawLicense}“. Erwartet wird eine SPDX-Kennung wie CC-BY-SA-4.0 oder Apache-2.0.`
+		);
+	}
+
 	const updated = await updatePost(id, {
 		slug: typeof body.slug === 'string' ? body.slug : undefined,
 		title: typeof body.title === 'string' ? body.title : undefined,
+		type: 'type' in body ? normalizeContentType(body.type) : undefined,
 		excerpt: typeof body.excerpt === 'string' ? body.excerpt : undefined,
 		body_md: typeof body.body_md === 'string' ? body.body_md : undefined,
 		topic: typeof body.topic === 'string' ? body.topic : undefined,
@@ -59,7 +88,17 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 			body.cover_caption === null || typeof body.cover_caption === 'string'
 				? body.cover_caption
 				: undefined,
-		status: body.status === 'published' || body.status === 'draft' ? body.status : undefined
+		status: isContentStatus(body.status) ? body.status : undefined,
+		reviewed_at: 'reviewed_at' in body ? normalizeReviewedAt(body.reviewed_at) : undefined,
+		review_interval:
+			'review_interval' in body
+				? parseReviewInterval(body.review_interval)?.normalized ?? null
+				: undefined,
+		license: rawLicense,
+		related: 'related' in body ? normalizeSlugList(body.related) : undefined,
+		sources: 'sources' in body ? normalizeStringList(body.sources, 40) : undefined,
+		ai_assist: 'ai_assist' in body ? normalizeAiAssist(body.ai_assist) : undefined,
+		meta: nextMeta
 	});
 	if (!updated) error(404, 'Beitrag nicht gefunden');
 

@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { listPublishedPosts, listTags, listTopics } from '#lib/server/db';
 import { estimateReadingMinutes } from '#lib/server/markdown';
+import { CONTENT_TYPES, SECTION_CONFIGS, contentUrlForItem } from '#lib/contentModel';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';
@@ -18,8 +19,16 @@ export const load: PageServerLoad = async ({ url }) => {
 		hasFilter ? listPublishedPosts() : Promise.resolve(null)
 	]);
 
+	const allForCounts = allPublished ?? posts;
+	const sections = CONTENT_TYPES.map((type) => ({
+		...SECTION_CONFIGS[type],
+		count: allForCounts.filter((p) => p.type === type).length
+	}));
+
 	const enriched = posts.map((p) => ({
 		...p,
+		url: contentUrlForItem(p),
+		sectionSingular: SECTION_CONFIGS[p.type].singular,
 		readingMinutes: estimateReadingMinutes(p.body_md)
 	}));
 
@@ -27,10 +36,11 @@ export const load: PageServerLoad = async ({ url }) => {
 		activeTopic,
 		activeTag,
 		initialQuery,
-		totalPublished: allPublished ? allPublished.length : enriched.length,
+		totalPublished: allForCounts.length,
 		lead: enriched[0] ?? null,
 		archive: enriched.slice(1),
 		topics,
-		tags
+		tags,
+		sections
 	};
 };

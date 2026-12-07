@@ -54,4 +54,12 @@ describe('markdown renderer', () => {
 		expect(html).toContain('<figcaption>Abb. 1</figcaption>');
 		expect(html).toContain('<figure class="prose-figure"><img src="/uploads/photo.png"');
 	});
+
+	it('marks affiliate/advertising links with sponsored rel and visible Werbung badge', () => {
+		const md = `Siehe [Hetzner Cloud](https://www.hetzner.com "Werbung: Partnerlink") und [Dokumentation](https://doc.crowdsec.net).`;
+		const html = renderMarkdown(md);
+		expect(html).toContain('rel="noopener noreferrer sponsored"');
+		expect(html).toContain('<span class="ad-label" aria-label="Werbung">Werbung</span>');
+		expect(html).toContain('href="https://doc.crowdsec.net" target="_blank" rel="noopener noreferrer"');
+	});
 });

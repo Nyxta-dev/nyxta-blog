@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { Editor } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import { Markdown } from '@tiptap/markdown';
@@ -472,12 +472,18 @@
 		syncActiveState(editor);
 	}
 
-	export function seedMarkdown(markdown: string) {
-		if (!editor) return;
+	export function seedMarkdown(markdown: string): boolean {
+		if (!editor) return false;
 		const next = markdown || '';
 		editor.commands.setContent(next, { contentType: 'markdown', emitUpdate: false });
-		lastEmittedMd = cleanEditorMarkdown(editor.getMarkdown());
+		let rendered = cleanEditorMarkdown(editor.getMarkdown());
+		if (next.trim().length > 0 && rendered.trim().length === 0) {
+			editor.commands.setContent(next, { contentType: 'markdown' });
+			rendered = cleanEditorMarkdown(editor.getMarkdown());
+		}
+		lastEmittedMd = rendered;
 		syncActiveState(editor);
+		return next.trim().length === 0 || rendered.trim().length > 0;
 	}
 
 	export function applyExternalMarkdown(markdown: string) {
@@ -756,8 +762,13 @@
 			ed.setEditable(ready, false);
 		}
 		if (ready) {
-			const md = cleanEditorMarkdown(ed.getMarkdown());
-			if (md !== lastEmittedMd) {
+			let md = cleanEditorMarkdown(ed.getMarkdown());
+			const fallbackValue = untrack(() => value || '');
+			if (md.trim().length === 0 && fallbackValue.trim().length > 0) {
+				ed.commands.setContent(fallbackValue, { contentType: 'markdown', emitUpdate: false });
+				md = cleanEditorMarkdown(ed.getMarkdown());
+				lastEmittedMd = md;
+			} else if (md !== lastEmittedMd) {
 				lastEmittedMd = md;
 				onchange(md, { isRemote: true });
 			}

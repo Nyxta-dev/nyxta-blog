@@ -34,6 +34,7 @@ interface CollabRoom {
 	ydoc: Y.Doc;
 	seeded: boolean;
 	seederClientId: number | null;
+	seedTimer: ReturnType<typeof setTimeout> | null;
 	seedPost: CollabSeedPost;
 	peers: Map<number, ConnectedPeer>;
 	awarenessByClient: Map<number, string>;
@@ -51,8 +52,53 @@ const PEER_COLORS = [
 ];
 
 const EMPTY_ROOM_TTL_MS = 15 * 60 * 1000;
+const SEED_TIMEOUT_MS = 5_000;
 const MAX_UPDATE_BYTES = 512 * 1024;
 const MAX_AWARENESS_BYTES = 16 * 1024;
+
+function xmlNodeHasContent(node: unknown): boolean {
+	if (node instanceof Y.XmlText) {
+		return node.toString().trim().length > 0;
+	}
+	if (node instanceof Y.XmlElement) {
+		if (node.nodeName === 'image' || node.nodeName === 'horizontalRule') {
+			return true;
+		}
+		for (const child of node.toArray()) {
+			if (xmlNodeHasContent(child)) return true;
+		}
+		return false;
+	}
+	if (node instanceof Y.XmlFragment) {
+		for (const child of node.toArray()) {
+			if (xmlNodeHasContent(child)) return true;
+		}
+		return false;
+	}
+	return false;
+}
+
+export function isYDocContentEmpty(ydoc: Y.Doc): boolean {
+	if (ydoc.share.has('default')) {
+		return !xmlNodeHasContent(ydoc.getXmlFragment('default'));
+	}
+	for (const [key, shared] of ydoc.share) {
+		if (key === 'meta') continue;
+		const internal = shared as unknown as {
+			_length?: number;
+			_map?: Map<string, unknown>;
+			_start?: unknown;
+		};
+		if (
+			(typeof internal._length === 'number' && internal._length > 0) ||
+			(internal._map instanceof Map && internal._map.size > 0) ||
+			Boolean(internal._start)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
 
 export function colorForHandle(handle: string): string {
 	const clean = handle.trim().toLowerCase() || 'editor';
@@ -107,6 +153,47 @@ function toSeedPost(post: Post): CollabSeedPost {
 class CollabHub {
 	private rooms = new Map<number, CollabRoom>();
 
+	private clearSeedTimer(room: CollabRoom) {
+		if (room.seedTimer !== null) {
+			clearTimeout(room.seedTimer);
+			room.seedTimer = null;
+		}
+	}
+
+	private electSeeder(room: CollabRoom, peer: ConnectedPeer) {
+		this.clearSeedTimer(room);
+		room.seederClientId = peer.clientId;
+		const timer = setTimeout(() => {
+			this.handleSeedTimeout(room.postId, peer.clientId);
+		}, SEED_TIMEOUT_MS);
+		if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+			(timer as { unref?: () => void }).unref?.();
+		}
+		room.seedTimer = timer;
+		try {
+			peer.send('init', { role: 'seed', post: room.seedPost });
+		} catch {
+			// Stale stream; timeout or disconnect handler will promote next peer
+		}
+	}
+
+	private electNextSeeder(room: CollabRoom, excludeClientId?: number) {
+		this.clearSeedTimer(room);
+		room.seederClientId = null;
+		for (const candidate of room.peers.values()) {
+			if (excludeClientId !== undefined && candidate.clientId === excludeClientId) continue;
+			this.electSeeder(room, candidate);
+			return;
+		}
+	}
+
+	private handleSeedTimeout(postId: number, timedOutClientId: number) {
+		const room = this.rooms.get(postId);
+		if (!room || room.seeded || room.seederClientId !== timedOutClientId) return;
+		room.seedTimer = null;
+		this.electNextSeeder(room, timedOutClientId);
+	}
+
 	private pruneExpiredRooms() {
 		const now = Date.now();
 		for (const [postId, room] of this.rooms) {
@@ -115,6 +202,7 @@ class CollabHub {
 				room.emptySince !== null &&
 				now - room.emptySince > EMPTY_ROOM_TTL_MS
 			) {
+				this.clearSeedTimer(room);
 				room.ydoc.destroy();
 				this.rooms.delete(postId);
 			}
@@ -125,15 +213,30 @@ class CollabHub {
 		this.pruneExpiredRooms();
 		const existing = this.rooms.get(post.id);
 		if (existing) {
-			existing.emptySince = null;
-			existing.lastActivity = Date.now();
-			return existing;
+			if (
+				existing.peers.size === 0 &&
+				existing.seeded &&
+				post.body_md.trim().length > 0 &&
+				isYDocContentEmpty(existing.ydoc)
+			) {
+				this.clearSeedTimer(existing);
+				existing.ydoc.destroy();
+				this.rooms.delete(post.id);
+			} else {
+				if (!existing.seeded) {
+					existing.seedPost = toSeedPost(post);
+				}
+				existing.emptySince = null;
+				existing.lastActivity = Date.now();
+				return existing;
+			}
 		}
 		const room: CollabRoom = {
 			postId: post.id,
 			ydoc: new Y.Doc(),
 			seeded: false,
 			seederClientId: null,
+			seedTimer: null,
 			seedPost: toSeedPost(post),
 			peers: new Map(),
 			awarenessByClient: new Map(),
@@ -212,8 +315,7 @@ class CollabHub {
 				}
 			}
 		} else if (room.seederClientId === null) {
-			room.seederClientId = peer.clientId;
-			peer.send('init', { role: 'seed', post: room.seedPost });
+			this.electSeeder(room, peer);
 		} else {
 			peer.send('init', { role: 'wait' });
 		}
@@ -236,18 +338,12 @@ class CollabHub {
 
 			// If the seeder left before finishing seed, elect the next peer
 			if (!current.seeded && current.seederClientId === peer.clientId) {
-				current.seederClientId = null;
-				const nextPeer = current.peers.values().next().value;
-				if (nextPeer) {
-					current.seederClientId = nextPeer.clientId;
-					try {
-						nextPeer.send('init', { role: 'seed', post: current.seedPost });
-					} catch {}
-				}
+				this.electNextSeeder(current);
 			}
 
 			if (current.peers.size === 0) {
 				if (!current.seeded) {
+					this.clearSeedTimer(current);
 					current.ydoc.destroy();
 					this.rooms.delete(post.id);
 				} else {
@@ -306,11 +402,30 @@ class CollabHub {
 			if (room.seederClientId !== payload.clientId) {
 				return { ok: false, status: 409, message: 'Anderer Client initialisiert das Dokument.' };
 			}
+			const probe = new Y.Doc();
+			try {
+				Y.applyUpdate(probe, bytes, 'client-seed');
+			} catch {
+				probe.destroy();
+				return { ok: false, status: 400, message: 'Fehlerhaftes Yjs-Update.' };
+			}
+			const emptySeedForNonEmptyPost =
+				room.seedPost.body_md.trim().length > 0 && isYDocContentEmpty(probe);
+			probe.destroy();
+			if (emptySeedForNonEmptyPost) {
+				this.electNextSeeder(room, payload.clientId);
+				return {
+					ok: false,
+					status: 422,
+					message: 'Leeres Initial-Dokument für nicht-leeren Beitrag abgelehnt.'
+				};
+			}
 			try {
 				Y.applyUpdate(room.ydoc, bytes, 'client-seed');
 			} catch {
 				return { ok: false, status: 400, message: 'Fehlerhaftes Yjs-Update.' };
 			}
+			this.clearSeedTimer(room);
 			room.seeded = true;
 			room.seederClientId = null;
 
@@ -342,8 +457,13 @@ class CollabHub {
 		if (!room) return;
 		room.seedPost = toSeedPost(post);
 		if (room.peers.size === 0) {
+			this.clearSeedTimer(room);
 			room.ydoc.destroy();
 			this.rooms.delete(post.id);
+			return;
+		}
+		if (room.seeded && post.body_md.trim().length > 0 && isYDocContentEmpty(room.ydoc)) {
+			this.resetRoom(post.id, 'external_update');
 			return;
 		}
 		this.broadcast(room, 'saved', { post, savedBy });
@@ -359,6 +479,7 @@ class CollabHub {
 	resetRoom(postId: number, reason: 'deleted' | 'external_update') {
 		const room = this.rooms.get(postId);
 		if (!room) return;
+		this.clearSeedTimer(room);
 		this.broadcast(room, 'reset', { reason });
 		room.ydoc.destroy();
 		this.rooms.delete(postId);
@@ -371,6 +492,7 @@ class CollabHub {
 	/** Test helper to clear all rooms between tests. */
 	clearAll() {
 		for (const room of this.rooms.values()) {
+			this.clearSeedTimer(room);
 			room.ydoc.destroy();
 		}
 		this.rooms.clear();

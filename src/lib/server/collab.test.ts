@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { collabHub, colorForHandle } from './collab';
 import type { Post } from './db';
@@ -8,6 +8,7 @@ const SAMPLE_POST: Post = {
 	issue_number: null,
 	slug: 'wireguard-setup',
 	title: 'WireGuard Setup',
+	type: 'beitrag',
 	excerpt: 'Kurzfassung',
 	body_md: 'Hallo Welt',
 	topic: 'Netzwerk',
@@ -18,6 +19,13 @@ const SAMPLE_POST: Post = {
 	author_name: 'Cedric',
 	author_handle: 'cedric',
 	status: 'draft',
+	reviewed_at: null,
+	review_interval: '12m',
+	license: 'CC-BY-SA-4.0',
+	related: [],
+	sources: [],
+	ai_assist: null,
+	meta: {},
 	published_at: null,
 	created_at: '2026-12-06T12:00:00.000Z',
 	updated_at: '2026-12-06T12:00:00.000Z'
@@ -29,6 +37,7 @@ function encode(u: Uint8Array): string {
 
 describe('server collabHub', () => {
 	afterEach(() => {
+		vi.useRealTimers();
 		collabHub.clearAll();
 	});
 
@@ -212,5 +221,161 @@ describe('server collabHub', () => {
 
 		leaveTom();
 		leaveCedric();
+	});
+
+	it('elects waiting peer if initial seeder stalls without sending seed', () => {
+		vi.useFakeTimers();
+		const tomEvents: Array<{ event: string; data: unknown }> = [];
+
+		const leaveCedric = collabHub.join(SAMPLE_POST, {
+			clientId: 3001,
+			sessionId: 'sess-cedric',
+			name: 'Cedric',
+			handle: 'cedric',
+			send: () => {}
+		});
+		const leaveTom = collabHub.join(SAMPLE_POST, {
+			clientId: 3002,
+			sessionId: 'sess-tom',
+			name: 'Tom',
+			handle: 'tom',
+			send: (event, data) => tomEvents.push({ event, data })
+		});
+
+		expect(tomEvents.find((e) => e.event === 'init')?.data).toEqual({ role: 'wait' });
+
+		// Cedric never sends seed (e.g. stalled connection / failed POST)
+		vi.advanceTimersByTime(6_000);
+
+		const tomInits = tomEvents.filter((e) => e.event === 'init');
+		expect(tomInits).toHaveLength(2);
+		expect((tomInits[1].data as { role: string }).role).toBe('seed');
+
+		leaveTom();
+		leaveCedric();
+	});
+
+	it('clears stalled seeder so a later joining peer can seed immediately', () => {
+		vi.useFakeTimers();
+		const tomEvents: Array<{ event: string; data: unknown }> = [];
+
+		const leaveCedric = collabHub.join(SAMPLE_POST, {
+			clientId: 3101,
+			sessionId: 'sess-cedric',
+			name: 'Cedric',
+			handle: 'cedric',
+			send: () => {}
+		});
+
+		// Cedric stalls and times out while alone in the room
+		vi.advanceTimersByTime(6_000);
+
+		const leaveTom = collabHub.join(SAMPLE_POST, {
+			clientId: 3102,
+			sessionId: 'sess-tom',
+			name: 'Tom',
+			handle: 'tom',
+			send: (event, data) => tomEvents.push({ event, data })
+		});
+
+		const tomInit = tomEvents.find((e) => e.event === 'init');
+		expect((tomInit?.data as { role: string } | undefined)?.role).toBe('seed');
+
+		leaveTom();
+		leaveCedric();
+	});
+
+	it('rejects empty seed update when post body_md is non-empty and promotes waiting peer', () => {
+		const tomEvents: Array<{ event: string; data: unknown }> = [];
+		const docCedric = new Y.Doc();
+
+		const leaveCedric = collabHub.join(SAMPLE_POST, {
+			clientId: docCedric.clientID,
+			sessionId: 'sess-cedric',
+			name: 'Cedric',
+			handle: 'cedric',
+			send: () => {}
+		});
+		const leaveTom = collabHub.join(SAMPLE_POST, {
+			clientId: 3202,
+			sessionId: 'sess-tom',
+			name: 'Tom',
+			handle: 'tom',
+			send: (event, data) => tomEvents.push({ event, data })
+		});
+
+		// Cedric mistakenly sends a seed containing only meta and an empty ProseMirror paragraph
+		docCedric.getMap('meta').set('title', SAMPLE_POST.title);
+		const emptyPara = new Y.XmlElement('paragraph');
+		docCedric.getXmlFragment('default').insert(0, [emptyPara]);
+
+		const res = collabHub.applyClientMessage(SAMPLE_POST.id, 'sess-cedric', {
+			kind: 'seed',
+			clientId: docCedric.clientID,
+			update: encode(Y.encodeStateAsUpdate(docCedric))
+		});
+
+		expect(res.ok).toBe(false);
+		if (!res.ok) expect(res.status).toBe(422);
+		expect(tomEvents.some((e) => e.event === 'sync')).toBe(false);
+		const promoted = tomEvents.filter((e) => e.event === 'init');
+		expect(promoted).toHaveLength(2);
+		expect((promoted[1].data as { role: string }).role).toBe('seed');
+
+		leaveTom();
+		leaveCedric();
+	});
+
+	it('auto-heals an idle room whose cached Y.Doc is empty while DB post has body_md', () => {
+		const docCedric = new Y.Doc();
+		const leaveCedric = collabHub.join(SAMPLE_POST, {
+			clientId: docCedric.clientID,
+			sessionId: 'sess-cedric',
+			name: 'Cedric',
+			handle: 'cedric',
+			send: () => {}
+		});
+
+		// Cedric seeds non-empty ProseMirror content
+		const para = new Y.XmlElement('paragraph');
+		const text = new Y.XmlText('Hallo Welt');
+		para.insert(0, [text]);
+		docCedric.getXmlFragment('default').insert(0, [para]);
+
+		const seedRes = collabHub.applyClientMessage(SAMPLE_POST.id, 'sess-cedric', {
+			kind: 'seed',
+			clientId: docCedric.clientID,
+			update: encode(Y.encodeStateAsUpdate(docCedric))
+		});
+		expect(seedRes.ok).toBe(true);
+
+		// Cedric clears the content and leaves without saving to DB
+		const updates: Uint8Array[] = [];
+		docCedric.on('update', (u) => updates.push(u));
+		text.delete(0, text.length);
+		const clearRes = collabHub.applyClientMessage(SAMPLE_POST.id, 'sess-cedric', {
+			kind: 'update',
+			clientId: docCedric.clientID,
+			update: encode(updates[0])
+		});
+		expect(clearRes.ok).toBe(true);
+		leaveCedric();
+
+		// Tom opens the post later; DB still has SAMPLE_POST.body_md ("Hallo Welt"),
+		// so the hub must discard the empty cached Y.Doc and ask Tom to seed fresh.
+		const tomEvents: Array<{ event: string; data: unknown }> = [];
+		const leaveTom = collabHub.join(SAMPLE_POST, {
+			clientId: 3302,
+			sessionId: 'sess-tom',
+			name: 'Tom',
+			handle: 'tom',
+			send: (event, data) => tomEvents.push({ event, data })
+		});
+
+		expect(tomEvents.some((e) => e.event === 'sync')).toBe(false);
+		const tomInit = tomEvents.find((e) => e.event === 'init');
+		expect((tomInit?.data as { role: string } | undefined)?.role).toBe('seed');
+
+		leaveTom();
 	});
 });

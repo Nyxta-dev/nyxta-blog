@@ -74,6 +74,7 @@ export interface PostCollabCallbacks {
 	onPeersChange: (peers: CollabPeerInfo[]) => void;
 	onSeedRequested: (post: CollabSeedPost) => void;
 	onSynced: () => void;
+	onFallbackLocal?: () => void;
 	onMetaChange: (changes: Partial<CollabMetaFields>, isRemote: boolean) => void;
 	onSaved: (payload: { post: Post; savedBy: string }) => void;
 	onCommentsChange?: (comments: PostComment[]) => void;
@@ -95,6 +96,8 @@ export class PostCollabSession {
 	private destroyed = false;
 	private synced = false;
 	private seeding = false;
+	private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+	private fallbackTriggered = false;
 
 	private pendingDocUpdates: Uint8Array[] = [];
 	private docFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -125,9 +128,37 @@ export class PostCollabSession {
 		return this.synced;
 	}
 
+	private clearFallbackTimer() {
+		if (this.fallbackTimer !== null) {
+			clearTimeout(this.fallbackTimer);
+			this.fallbackTimer = null;
+		}
+	}
+
+	private scheduleFallback(delayMs: number, faster = false) {
+		if (this.destroyed || this.synced || this.fallbackTriggered || !this.callbacks.onFallbackLocal) {
+			return;
+		}
+		if (this.fallbackTimer !== null) {
+			if (!faster) return;
+			clearTimeout(this.fallbackTimer);
+			this.fallbackTimer = null;
+		}
+		this.fallbackTimer = setTimeout(() => {
+			this.fallbackTimer = null;
+			if (this.destroyed || this.synced || this.fallbackTriggered) return;
+			this.fallbackTriggered = true;
+			this.callbacks.onFallbackLocal?.();
+		}, delayMs);
+	}
+
 	private connect() {
-		if (this.destroyed || typeof EventSource === 'undefined') return;
+		if (this.destroyed || typeof EventSource === 'undefined') {
+			this.scheduleFallback(0);
+			return;
+		}
 		this.callbacks.onStatusChange('connecting');
+		this.scheduleFallback(3500);
 
 		const url = `/api/posts/${this.postId}/collab?clientId=${this.ydoc.clientID}`;
 		const es = new EventSource(url);
@@ -145,6 +176,9 @@ export class PostCollabSession {
 			this.callbacks.onStatusChange(
 				es.readyState === EventSource.CLOSED ? 'offline' : 'reconnecting'
 			);
+			if (!this.synced) {
+				this.scheduleFallback(1200, true);
+			}
 		};
 
 		es.addEventListener('peers', (ev) => {
@@ -185,6 +219,7 @@ export class PostCollabSession {
 				if (!this.synced) {
 					this.synced = true;
 					this.seeding = false;
+					this.clearFallbackTimer();
 					this.callbacks.onSynced();
 				}
 				this.scheduleAwarenessSend([this.ydoc.clientID]);
@@ -296,12 +331,17 @@ export class PostCollabSession {
 			if (res.ok && !this.destroyed) {
 				this.synced = true;
 				this.seeding = false;
+				this.clearFallbackTimer();
 				this.callbacks.onSynced();
 				this.scheduleAwarenessSend([this.ydoc.clientID]);
+			} else if (!this.destroyed) {
+				this.seeding = false;
+				this.scheduleFallback(1200, true);
 			}
 		} catch {
-			// If transient failure, EventSource reconnect will recover
+			// If transient failure, fall back to local editing so content stays accessible
 			this.seeding = false;
+			this.scheduleFallback(1200, true);
 		}
 	}
 
@@ -449,6 +489,7 @@ export class PostCollabSession {
 	destroy() {
 		if (this.destroyed) return;
 		this.destroyed = true;
+		this.clearFallbackTimer();
 		if (this.docFlushTimer !== null) clearTimeout(this.docFlushTimer);
 		if (this.awarenessFlushTimer !== null) clearTimeout(this.awarenessFlushTimer);
 		this.es?.close();

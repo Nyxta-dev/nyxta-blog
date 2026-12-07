@@ -12,11 +12,13 @@
 			<p class="footer-meta">Geschrieben von Cedric &amp; Tom</p>
 		</div>
 		<div class="footer-links">
+			<a href="/suche">Suche</a>
 			<a href="/kontakt">Kontakt</a>
 			<a href="/rss.xml">RSS-Feed</a>
 			<a href="/llms.txt">llms.txt</a>
 			<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
 			<a href={portalUrl} target="_blank" rel="noopener noreferrer">Nyxta Portal</a>
+			<a href="/partnerhinweise">Partnerhinweise</a>
 			<a href="/impressum">Impressum</a>
 			<a href="/datenschutz">Datenschutz</a>
 			<a href="/cms">Redaktion</a>

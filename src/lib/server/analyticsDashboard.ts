@@ -1,10 +1,16 @@
 import {
+	CONTENT_TYPES,
+	SECTION_CONFIGS,
+	contentUrlForItem,
+	normalizeContentType,
+	type ContentType
+} from '#lib/contentModel';
+import {
 	ANALYTICS_RANGES,
 	ANALYTICS_RANGE_SPECS,
 	type AnalyticsDashboardPayload,
 	type AnalyticsRange,
 	type AnalyticsRangeSpec,
-	type AnalyticsSectionKey,
 	type AnalyticsSummary,
 	type EnrichedPageRow,
 	type MetricDelta,
@@ -23,7 +29,6 @@ export {
 	type AnalyticsDashboardPayload,
 	type AnalyticsRange,
 	type AnalyticsRangeSpec,
-	type AnalyticsSectionKey,
 	type AnalyticsSummary,
 	type EnrichedPageRow,
 	type MetricDelta,
@@ -211,12 +216,7 @@ export function normalizeUmamiStatsResponse(
 			: {};
 
 	let activeVisitors = 0;
-	if (
-		Array.isArray(rawActive) &&
-		rawActive.length > 0 &&
-		typeof rawActive[0] === 'object' &&
-		rawActive[0]
-	) {
+	if (Array.isArray(rawActive) && rawActive.length > 0 && typeof rawActive[0] === 'object' && rawActive[0]) {
 		const first = rawActive[0] as Record<string, unknown>;
 		activeVisitors = Math.max(0, Math.round(asFiniteNumber(first.visitors ?? first.x) ?? 0));
 	} else if (rawActive && typeof rawActive === 'object') {
@@ -230,6 +230,7 @@ export function normalizeUmamiStatsResponse(
 	const bounces = extractStatPair(stats, 'bounces');
 	const totaltime = extractStatPair(stats, 'totaltime');
 
+	// Visits fallback for older Umami v2 payloads where only visitors/bounces exist
 	const currentVisits = visits.value > 0 ? visits.value : visitors.value;
 	const prevVisits =
 		visits.prev !== null ? visits.prev : visitors.prev !== null ? visitors.prev : null;
@@ -245,7 +246,8 @@ export function normalizeUmamiStatsResponse(
 				? 0
 				: null;
 
-	const avgDurationVal = currentVisits > 0 ? Math.round(totaltime.value / currentVisits) : 0;
+	const avgDurationVal =
+		currentVisits > 0 ? Math.round(totaltime.value / currentVisits) : 0;
 	const avgDurationPrev =
 		prevVisits !== null && prevVisits > 0 && totaltime.prev !== null
 			? Math.round(totaltime.prev / prevVisits)
@@ -274,7 +276,9 @@ export function normalizeUmamiStatsResponse(
 			value: bounceRateVal,
 			prev: bounceRatePrev,
 			changePct:
-				bounceRatePrev !== null ? Math.round((bounceRateVal - bounceRatePrev) * 10) / 10 : null
+				bounceRatePrev !== null
+					? Math.round((bounceRateVal - bounceRatePrev) * 10) / 10
+					: null
 		},
 		avgDurationSec: {
 			value: avgDurationVal,
@@ -292,9 +296,7 @@ function normalizeTimestampBucket(rawX: string): string {
 	if (/^\d{4}-\d{2}$/.test(trimmed)) {
 		return `${trimmed}-01T00:00:00.000Z`;
 	}
-	const parsed = new Date(
-		trimmed.includes(' ') && !trimmed.includes('T') ? trimmed.replace(' ', 'T') + 'Z' : trimmed
-	);
+	const parsed = new Date(trimmed.includes(' ') && !trimmed.includes('T') ? trimmed.replace(' ', 'T') + 'Z' : trimmed);
 	if (!Number.isNaN(parsed.getTime())) {
 		return parsed.toISOString();
 	}
@@ -364,11 +366,27 @@ export function normalizeUmamiMetricsResponse(
 
 const STATIC_SITE_PATHS: Record<string, string> = {
 	'/': 'Startseite',
-	'/posts': 'Beitragsübersicht',
+	'/posts': 'Übersicht: Beiträge',
+	'/use-cases': 'Übersicht: Use Cases',
+	'/regeln': 'Übersicht: Regeln',
+	'/vorlagen': 'Übersicht: Vorlagen',
+	'/leitfaden': 'Übersicht: Leitfäden',
+	'/glossar': 'Übersicht: Glossar',
+	'/suche': 'Bibliothekssuche',
 	'/about': 'Über nyxta.dev',
 	'/kontakt': 'Kontakt',
 	'/impressum': 'Impressum',
-	'/datenschutz': 'Datenschutz'
+	'/datenschutz': 'Datenschutz',
+	'/partnerhinweise': 'Partnerhinweise'
+};
+
+const SECTION_PATH_TO_TYPE: Record<string, ContentType> = {
+	'/posts': 'beitrag',
+	'/use-cases': 'use-case',
+	'/regeln': 'regel',
+	'/vorlagen': 'vorlage',
+	'/leitfaden': 'leitfaden',
+	'/glossar': 'glossar'
 };
 
 function normalizeTrackedPath(rawPath: string): string {
@@ -388,20 +406,20 @@ export function enrichPagesWithPosts(
 	sections: SectionAggregateRow[];
 	topics: TopicAggregateRow[];
 } {
+	const byCanonicalUrl = new Map<string, Post>();
 	const bySlug = new Map<string, Post>();
+
 	for (const post of posts) {
+		const canonical = normalizeTrackedPath(contentUrlForItem(post));
+		byCanonicalUrl.set(canonical, post);
 		bySlug.set(post.slug, post);
 	}
 
+	// Merge duplicate paths that only differed by trailing slash or query string
 	const mergedViews = new Map<string, number>();
 	for (const row of rawPageMetrics) {
 		const clean = normalizeTrackedPath(row.label);
-		if (
-			clean === '/cms' ||
-			clean.startsWith('/cms/') ||
-			clean.startsWith('/api/') ||
-			clean.startsWith('/stats/')
-		) {
+		if (clean === '/cms' || clean.startsWith('/cms/') || clean.startsWith('/api/') || clean.startsWith('/stats/')) {
 			continue;
 		}
 		mergedViews.set(clean, (mergedViews.get(clean) ?? 0) + row.value);
@@ -410,22 +428,38 @@ export function enrichPagesWithPosts(
 	const sortedEntries = [...mergedViews.entries()].sort((a, b) => b[1] - a[1]);
 	const totalViews = sortedEntries.reduce((sum, [, v]) => sum + v, 0);
 
-	const sectionTotals = new Map<AnalyticsSectionKey, { views: number; matchedPages: number }>();
+	const sectionTotals = new Map<ContentType | 'site', { views: number; matchedPages: number }>();
 	const topicTotals = new Map<string, { views: number; pages: number }>();
 
 	const pages: EnrichedPageRow[] = sortedEntries.map(([cleanPath, views]) => {
-		let matchedPost: Post | null = null;
-		if (cleanPath.startsWith('/posts/')) {
+		let matchedPost = byCanonicalUrl.get(cleanPath) ?? null;
+
+		// Support legacy `/posts/<slug>` links for non-beitrag types
+		if (!matchedPost && cleanPath.startsWith('/posts/')) {
 			const slug = cleanPath.slice('/posts/'.length);
 			if (slug && !slug.includes('/')) {
 				matchedPost = bySlug.get(slug) ?? null;
 			}
 		}
 
-		const sectionKey: AnalyticsSectionKey =
-			matchedPost || cleanPath.startsWith('/posts/') ? 'post' : 'site';
-		const sectionLabel = sectionKey === 'post' ? 'Beitrag' : 'Seite';
-		const title = matchedPost ? matchedPost.title : STATIC_SITE_PATHS[cleanPath] ?? cleanPath;
+		let sectionKey: ContentType | 'site' = 'site';
+		let sectionLabel = 'Startseite & Meta';
+		let title = STATIC_SITE_PATHS[cleanPath] ?? cleanPath;
+
+		if (matchedPost) {
+			const type = normalizeContentType(matchedPost.type);
+			sectionKey = type;
+			sectionLabel = SECTION_CONFIGS[type].singular;
+			title = matchedPost.title;
+		} else {
+			for (const [prefix, type] of Object.entries(SECTION_PATH_TO_TYPE)) {
+				if (cleanPath === prefix || cleanPath.startsWith(`${prefix}/`)) {
+					sectionKey = type;
+					sectionLabel = SECTION_CONFIGS[type].label;
+					break;
+				}
+			}
+		}
 
 		const prevSec = sectionTotals.get(sectionKey) ?? { views: 0, matchedPages: 0 };
 		prevSec.views += views;
@@ -450,22 +484,19 @@ export function enrichPagesWithPosts(
 			issueNumber: matchedPost?.issue_number ?? null,
 			topic: matchedPost?.topic ?? null,
 			status: matchedPost?.status ?? null,
-			publicUrl: matchedPost ? `/posts/${matchedPost.slug}` : cleanPath,
+			publicUrl: matchedPost ? contentUrlForItem(matchedPost) : cleanPath,
 			editUrl: matchedPost ? `/cms?id=${matchedPost.id}` : null
 		};
 	});
 
 	const sections: SectionAggregateRow[] = [];
-	const labels: Record<AnalyticsSectionKey, string> = {
-		post: 'Beiträge',
-		site: 'Startseite & Meta'
-	};
-	for (const key of ['post', 'site'] as const) {
+	const allSectionKeys: Array<ContentType | 'site'> = [...CONTENT_TYPES, 'site'];
+	for (const key of allSectionKeys) {
 		const agg = sectionTotals.get(key);
 		if (!agg || agg.views <= 0) continue;
 		sections.push({
 			key,
-			label: labels[key],
+			label: key === 'site' ? 'Startseite & Meta' : SECTION_CONFIGS[key].label,
 			views: agg.views,
 			sharePct: totalViews > 0 ? Math.round((agg.views / totalViews) * 1000) / 10 : 0,
 			matchedPages: agg.matchedPages
@@ -646,7 +677,7 @@ export function buildDemoAnalyticsDashboard(
 	candidatePosts.slice(0, baseWeights.length).forEach((post, idx) => {
 		const views = Math.max(5, Math.round(totalPv * baseWeights[idx]));
 		rawPages.push({
-			label: `/posts/${post.slug}`,
+			label: contentUrlForItem(post),
 			value: views,
 			sharePct: 0
 		});
@@ -654,8 +685,9 @@ export function buildDemoAnalyticsDashboard(
 
 	if (rawPages.length < 4) {
 		rawPages.push(
-			{ label: '/about', value: Math.round(totalPv * 0.09), sharePct: 0 },
-			{ label: '/kontakt', value: Math.round(totalPv * 0.06), sharePct: 0 }
+			{ label: '/posts', value: Math.round(totalPv * 0.11), sharePct: 0 },
+			{ label: '/suche', value: Math.round(totalPv * 0.07), sharePct: 0 },
+			{ label: '/glossar', value: Math.round(totalPv * 0.06), sharePct: 0 }
 		);
 	}
 
@@ -825,6 +857,7 @@ export async function fetchAnalyticsDashboard(options: {
 		fetchImpl
 	);
 
+	// Retry login once if a cached JWT expired on the Umami server
 	if (!statsRes.ok && statsRes.status === 401 && config.authMode === 'login') {
 		clearUmamiAuthCache();
 		auth = await resolveUmamiBearerToken(config, fetchImpl, true);
@@ -912,6 +945,7 @@ export async function fetchAnalyticsDashboard(options: {
 		)
 	]);
 
+	// Older Umami v2 uses `type=url` instead of `type=path`
 	let effectivePagesRaw: unknown = pagesPathRes.ok ? pagesPathRes.data : [];
 	if (!pagesPathRes.ok || (Array.isArray(pagesPathRes.data) && pagesPathRes.data.length === 0)) {
 		const fallbackUrlRes = await umamiGetJson(

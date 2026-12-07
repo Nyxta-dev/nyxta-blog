@@ -1,8 +1,25 @@
 <script lang="ts">
-	import type { Post } from '#lib/server/db';
+	import type { Post, TopicRecord } from '#lib/server/db';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
 	import { formatGermanDate, formatIssueNumber, slugify } from '#lib/slug';
 	import { MAX_TAGS_PER_POST, normalizeSingleTag, normalizeTags } from '#lib/tags';
+	import {
+		AI_ASSIST_LEVELS,
+		CONTENT_STATUSES,
+		CONTENT_TYPES,
+		KNOWN_LICENSES,
+		SECTION_CONFIGS,
+		contentUrlForItem,
+		isReviewOverdue,
+		normalizeMitreIds,
+		normalizeSlugList,
+		normalizeStringList,
+		statusLabel,
+		type AiAssistLevel,
+		type ContentMeta,
+		type ContentStatus,
+		type ContentType
+	} from '#lib/contentModel';
 
 	let {
 		post,
@@ -13,8 +30,18 @@
 		folderId,
 		folderOptions,
 		topic,
+		configuredTopics = [],
 		tags,
 		tagSuggestions = [],
+		contentType,
+		contentStatus,
+		reviewedAt,
+		reviewInterval,
+		license,
+		related,
+		sources,
+		aiAssist,
+		meta,
 		coverImage,
 		coverCaption,
 		coverDrawingMeta,
@@ -25,10 +52,21 @@
 		confirmDelete,
 		confirmUnpublish,
 		onClose,
+		onOpenTopicsManager,
 		onSlugChange,
 		onFolderChange,
 		onTopicChange,
 		onTagsChange,
+		onTypeChange,
+		onStatusChange,
+		onReviewedAtChange,
+		onReviewIntervalChange,
+		onLicenseChange,
+		onRelatedChange,
+		onSourcesChange,
+		onAiAssistChange,
+		onMetaChange,
+		onUploadDownloadFile,
 		onCoverImageChange,
 		onCoverCaptionChange,
 		onClearCover,
@@ -53,8 +91,18 @@
 		folderId: number | null;
 		folderOptions: { id: number; label: string }[];
 		topic: string;
+		configuredTopics?: TopicRecord[];
 		tags: string[];
 		tagSuggestions?: string[];
+		contentType: ContentType;
+		contentStatus: ContentStatus;
+		reviewedAt: string;
+		reviewInterval: string;
+		license: string;
+		related: string[];
+		sources: string[];
+		aiAssist: AiAssistLevel | '';
+		meta: ContentMeta;
 		coverImage: string;
 		coverCaption: string;
 		coverDrawingMeta: DrawUploadMetaClient | null;
@@ -65,10 +113,21 @@
 		confirmDelete: boolean;
 		confirmUnpublish: boolean;
 		onClose: () => void;
+		onOpenTopicsManager: () => void;
 		onSlugChange: (val: string) => void;
 		onFolderChange: (id: number | null) => void;
 		onTopicChange: (val: string) => void;
 		onTagsChange: (next: string[]) => void;
+		onTypeChange: (val: ContentType) => void;
+		onStatusChange: (val: ContentStatus) => void;
+		onReviewedAtChange: (val: string) => void;
+		onReviewIntervalChange: (val: string) => void;
+		onLicenseChange: (val: string) => void;
+		onRelatedChange: (next: string[]) => void;
+		onSourcesChange: (next: string[]) => void;
+		onAiAssistChange: (val: AiAssistLevel | '') => void;
+		onMetaChange: (next: ContentMeta) => void;
+		onUploadDownloadFile: (file: File) => void;
 		onCoverImageChange: (val: string) => void;
 		onCoverCaptionChange: (val: string) => void;
 		onClearCover: () => void;
@@ -87,11 +146,27 @@
 	} = $props();
 
 	let coverFileInput: HTMLInputElement | undefined = $state();
+	let downloadFileInput: HTMLInputElement | undefined = $state();
 	let manualUrlOpen = $state(false);
 	let tagDraft = $state('');
 	let coverDragOver = $state(false);
 	let copiedUrl = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const overdue = $derived(isReviewOverdue(reviewedAt, reviewInterval));
+	const sectionPrefix = $derived(`${SECTION_CONFIGS[contentType].path}/`);
+	const previewHref = $derived(contentUrlForItem({ type: contentType, slug: post.slug }));
+	const topicOptions = $derived.by(() => {
+		const names = configuredTopics.map((t) => t.name);
+		if (topic && !names.some((n) => n.toLowerCase() === topic.toLowerCase())) {
+			return [topic, ...names];
+		}
+		return names;
+	});
+
+	function updateMetaField<K extends keyof ContentMeta>(key: K, value: ContentMeta[K]) {
+		onMetaChange({ ...meta, [key]: value });
+	}
 
 	const generatedSlug = $derived(slugify(currentTitle || post.title || ''));
 	const canRegenerateSlug = $derived(
@@ -101,10 +176,8 @@
 	async function copyPublicUrl() {
 		const targetSlug = (slug || post.slug || '').trim();
 		if (!targetSlug || typeof navigator === 'undefined' || !navigator.clipboard) return;
-		const fullUrl =
-			typeof window !== 'undefined'
-				? `${window.location.origin}/posts/${targetSlug}`
-				: `/posts/${targetSlug}`;
+		const path = contentUrlForItem({ type: contentType, slug: targetSlug });
+		const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}${path}` : path;
 		try {
 			await navigator.clipboard.writeText(fullUrl);
 			copiedUrl = true;
@@ -180,7 +253,7 @@
 					<dd class="tabular">
 						{post.status === 'published'
 							? `Live${post.issue_number ? ` · ${formatIssueNumber(post.issue_number)}` : ''}`
-							: 'Entwurf'}
+							: statusLabel(post.status)}
 					</dd>
 				</div>
 				<div class="ins-meta-item">
@@ -202,6 +275,34 @@
 			<h3 class="ins-section-title">Einordnung &amp; Adresse</h3>
 
 			<div class="ins-field">
+				<label for="ins-type">Inhaltstyp</label>
+				<select
+					id="ins-type"
+					class="ins-control"
+					value={contentType}
+					onchange={(e) => onTypeChange(e.currentTarget.value as ContentType)}
+				>
+					{#each CONTENT_TYPES as t (t)}
+						<option value={t}>{SECTION_CONFIGS[t].singular} ({t})</option>
+					{/each}
+				</select>
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-status">Redaktionsstatus</label>
+				<select
+					id="ins-status"
+					class="ins-control"
+					value={contentStatus}
+					onchange={(e) => onStatusChange(e.currentTarget.value as ContentStatus)}
+				>
+					{#each CONTENT_STATUSES as st (st)}
+						<option value={st}>{statusLabel(st)} ({st})</option>
+					{/each}
+				</select>
+			</div>
+
+			<div class="ins-field">
 				<label for="ins-folder">Ordner</label>
 				<select
 					id="ins-folder"
@@ -220,16 +321,34 @@
 			</div>
 
 			<div class="ins-field">
-				<label for="ins-topic">Thema</label>
-				<input
-					id="ins-topic"
-					type="text"
-					class="ins-control"
-					value={topic}
-					oninput={(e) => onTopicChange(e.currentTarget.value)}
-					list="nyxta-topics"
-					placeholder="z. B. Sicherheit"
-				/>
+				<div class="ins-section-head">
+					<label for="ins-topic">Thema</label>
+					<button type="button" class="ins-text-btn" onclick={onOpenTopicsManager}>
+						Verwalten
+					</button>
+				</div>
+				{#if topicOptions.length > 0}
+					<select
+						id="ins-topic"
+						class="ins-control"
+						value={topic}
+						onchange={(e) => onTopicChange(e.currentTarget.value)}
+					>
+						{#each topicOptions as opt (opt)}
+							<option value={opt}>{opt}</option>
+						{/each}
+					</select>
+				{:else}
+					<input
+						id="ins-topic"
+						type="text"
+						class="ins-control"
+						value={topic}
+						oninput={(e) => onTopicChange(e.currentTarget.value)}
+						list="nyxta-topics"
+						placeholder="z. B. SOC"
+					/>
+				{/if}
 			</div>
 
 			<div class="ins-field">
@@ -308,7 +427,7 @@
 					</div>
 				</div>
 				<div class="slug-box" class:slug-box--invalid={!slugValid}>
-					<span class="slug-prefix">/posts/</span>
+					<span class="slug-prefix">{sectionPrefix}</span>
 					<input
 						id="cms-slug-input"
 						class="slug-input"
@@ -330,6 +449,311 @@
 				{/if}
 			</div>
 		</section>
+
+		<section class="ins-section">
+			<h3 class="ins-section-title">Prüfung, Lizenz &amp; Verknüpfungen</h3>
+
+			<div class="ins-field">
+				<label for="ins-reviewed-at">Zuletzt geprüft am (JJJJ-MM-TT)</label>
+				<input
+					id="ins-reviewed-at"
+					type="date"
+					class="ins-control ins-control--mono"
+					value={reviewedAt}
+					oninput={(e) => onReviewedAtChange(e.currentTarget.value)}
+				/>
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-review-interval">Prüfintervall</label>
+				<input
+					id="ins-review-interval"
+					type="text"
+					class="ins-control ins-control--mono"
+					value={reviewInterval}
+					oninput={(e) => onReviewIntervalChange(e.currentTarget.value)}
+					placeholder="6m, 12m, 24m"
+				/>
+				{#if overdue}
+					<p class="ins-hint ins-hint--warn" role="status">
+						Prüfung überfällig — bitte Inhalt fachlich prüfen und Datum aktualisieren.
+					</p>
+				{/if}
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-license">Lizenz (SPDX)</label>
+				<input
+					id="ins-license"
+					type="text"
+					class="ins-control ins-control--mono"
+					value={license}
+					oninput={(e) => onLicenseChange(e.currentTarget.value)}
+					list="nyxta-licenses"
+					placeholder="CC-BY-SA-4.0 oder Apache-2.0"
+				/>
+				<datalist id="nyxta-licenses">
+					{#each Object.keys(KNOWN_LICENSES) as lic (lic)}
+						<option value={lic}></option>
+					{/each}
+				</datalist>
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-ai-assist">KI-Unterstützung (optional)</label>
+				<select
+					id="ins-ai-assist"
+					class="ins-control"
+					value={aiAssist}
+					onchange={(e) => onAiAssistChange(e.currentTarget.value as AiAssistLevel | '')}
+				>
+					<option value="">Nicht angegeben</option>
+					{#each AI_ASSIST_LEVELS as lvl (lvl)}
+						<option value={lvl}>{lvl}</option>
+					{/each}
+				</select>
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-related">Verwandte Slugs (kommagetrennt)</label>
+				<input
+					id="ins-related"
+					type="text"
+					class="ins-control ins-control--mono"
+					value={related.join(', ')}
+					onchange={(e) => onRelatedChange(normalizeSlugList(e.currentTarget.value))}
+					placeholder="slug-a, slug-b"
+				/>
+			</div>
+
+			<div class="ins-field">
+				<label for="ins-sources">Quellen (eine pro Zeile)</label>
+				<textarea
+					id="ins-sources"
+					class="ins-textarea ins-control--mono"
+					rows="3"
+					value={sources.join('\n')}
+					onchange={(e) =>
+						onSourcesChange(
+							e.currentTarget.value
+								.split('\n')
+								.map((s) => s.trim())
+								.filter(Boolean)
+						)}
+					placeholder="https://attack.mitre.org/…"
+				></textarea>
+			</div>
+		</section>
+
+		{#if contentType !== 'beitrag'}
+			<section class="ins-section">
+				<h3 class="ins-section-title">Felder für {SECTION_CONFIGS[contentType].singular}</h3>
+
+				{#if contentType === 'glossar'}
+					<div class="ins-field">
+						<label for="meta-short">Kurzdefinition (Pflicht)</label>
+						<textarea
+							id="meta-short"
+							class="ins-textarea"
+							rows="2"
+							value={meta.short ?? ''}
+							oninput={(e) => updateMetaField('short', e.currentTarget.value || undefined)}
+						></textarea>
+					</div>
+					<div class="ins-field">
+						<label for="meta-en-term">Englischer Begriff</label>
+						<input
+							id="meta-en-term"
+							type="text"
+							class="ins-control"
+							value={meta.en_term ?? ''}
+							oninput={(e) => updateMetaField('en_term', e.currentTarget.value || undefined)}
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-aliases">Synonyme / Kürzel (kommagetrennt)</label>
+						<input
+							id="meta-aliases"
+							type="text"
+							class="ins-control"
+							value={(meta.aliases ?? []).join(', ')}
+							onchange={(e) => updateMetaField('aliases', normalizeStringList(e.currentTarget.value))}
+						/>
+					</div>
+				{:else if contentType === 'use-case'}
+					<div class="ins-field">
+						<label for="meta-data-sources">Datenquellen (kommagetrennt, Pflicht)</label>
+						<input
+							id="meta-data-sources"
+							type="text"
+							class="ins-control"
+							value={(meta.data_sources ?? []).join(', ')}
+							onchange={(e) =>
+								updateMetaField('data_sources', normalizeStringList(e.currentTarget.value))}
+							placeholder="Sysmon, Windows Event Log"
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-mitre">MITRE ATT&amp;CK (kommagetrennt, Pflicht)</label>
+						<input
+							id="meta-mitre"
+							type="text"
+							class="ins-control ins-control--mono"
+							value={(meta.mitre_attack ?? []).join(', ')}
+							onchange={(e) => updateMetaField('mitre_attack', normalizeMitreIds(e.currentTarget.value))}
+							placeholder="T1059.001, T1003"
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-severity">Schweregrad (Pflicht)</label>
+						<select
+							id="meta-severity"
+							class="ins-control"
+							value={meta.severity ?? ''}
+							onchange={(e) => updateMetaField('severity', e.currentTarget.value || undefined)}
+						>
+							<option value="">Wählen …</option>
+							<option value="low">low</option>
+							<option value="medium">medium</option>
+							<option value="high">high</option>
+							<option value="critical">critical</option>
+						</select>
+					</div>
+					<div class="ins-field">
+						<label for="meta-maturity">Reifegrad (Pflicht)</label>
+						<input
+							id="meta-maturity"
+							type="text"
+							class="ins-control"
+							value={meta.maturity ?? ''}
+							oninput={(e) => updateMetaField('maturity', e.currentTarget.value || undefined)}
+							placeholder="z. B. produktiv, beta, experimentell"
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-fp">Fehlalarme (kommagetrennt)</label>
+						<input
+							id="meta-fp"
+							type="text"
+							class="ins-control"
+							value={(meta.false_positives ?? []).join(', ')}
+							onchange={(e) =>
+								updateMetaField('false_positives', normalizeStringList(e.currentTarget.value))}
+						/>
+					</div>
+				{:else if contentType === 'regel'}
+					<div class="ins-field">
+						<label for="meta-format">Format (Pflicht)</label>
+						<input
+							id="meta-format"
+							type="text"
+							class="ins-control ins-control--mono"
+							value={meta.format ?? ''}
+							oninput={(e) => updateMetaField('format', e.currentTarget.value || undefined)}
+							placeholder="Sigma, EQL, KQL, YARA"
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-rule-file">Regeldatei (Pflicht)</label>
+						<input
+							id="meta-rule-file"
+							type="text"
+							class="ins-control ins-control--mono"
+							value={meta.rule_file ?? ''}
+							oninput={(e) => updateMetaField('rule_file', e.currentTarget.value || undefined)}
+							placeholder="/rules/sigma/beispiel.yml"
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-tested">Getestet mit (kommagetrennt, Pflicht)</label>
+						<input
+							id="meta-tested"
+							type="text"
+							class="ins-control"
+							value={(meta.tested_with ?? []).join(', ')}
+							onchange={(e) =>
+								updateMetaField('tested_with', normalizeStringList(e.currentTarget.value))}
+							placeholder="Elastic 8.15, Sysmon 15"
+						/>
+					</div>
+					<div class="ins-field">
+						<label for="meta-regel-mitre">MITRE ATT&amp;CK (optional)</label>
+						<input
+							id="meta-regel-mitre"
+							type="text"
+							class="ins-control ins-control--mono"
+							value={(meta.mitre_attack ?? []).join(', ')}
+							onchange={(e) => updateMetaField('mitre_attack', normalizeMitreIds(e.currentTarget.value))}
+							placeholder="T1059"
+						/>
+					</div>
+				{:else if contentType === 'vorlage'}
+					<div class="ins-field">
+						<label for="meta-download">Download-Pfad / URL (Pflicht)</label>
+						<input
+							id="meta-download"
+							type="text"
+							class="ins-control ins-control--mono"
+							value={meta.download ?? ''}
+							oninput={(e) => updateMetaField('download', e.currentTarget.value || undefined)}
+							placeholder="/downloads/checkliste.pdf oder /uploads/…"
+						/>
+						<input
+							bind:this={downloadFileInput}
+							type="file"
+							hidden
+							onchange={(e) => {
+								const f = e.currentTarget.files?.[0];
+								if (f) onUploadDownloadFile(f);
+								e.currentTarget.value = '';
+							}}
+						/>
+						<button
+							type="button"
+							class="ins-btn"
+							disabled={uploading}
+							onclick={() => downloadFileInput?.click()}
+						>
+							{uploading ? 'Lädt …' : 'Vorlagendatei hochladen'}
+						</button>
+					</div>
+					<div class="ins-field">
+						<label for="meta-audience">Zielgruppe (Pflicht)</label>
+						<input
+							id="meta-audience"
+							type="text"
+							class="ins-control"
+							value={meta.audience ?? ''}
+							oninput={(e) => updateMetaField('audience', e.currentTarget.value || undefined)}
+							placeholder="z. B. SOC-Analysten, ISB"
+						/>
+					</div>
+				{:else if contentType === 'leitfaden'}
+					<div class="ins-field">
+						<label for="meta-steps">Schritte (Slugs in Reihenfolge, kommagetrennt, Pflicht)</label>
+						<textarea
+							id="meta-steps"
+							class="ins-textarea ins-control--mono"
+							rows="3"
+							value={(meta.steps ?? []).join(', ')}
+							onchange={(e) => updateMetaField('steps', normalizeSlugList(e.currentTarget.value))}
+							placeholder="schritt-1-slug, schritt-2-slug"
+						></textarea>
+					</div>
+					<div class="ins-field">
+						<label for="meta-est-time">Geschätzte Dauer (optional)</label>
+						<input
+							id="meta-est-time"
+							type="text"
+							class="ins-control"
+							value={meta.estimated_time ?? ''}
+							oninput={(e) => updateMetaField('estimated_time', e.currentTarget.value || undefined)}
+							placeholder="z. B. 45 Min."
+						/>
+					</div>
+				{/if}
+			</section>
+		{/if}
 
 		<section class="ins-section">
 			<div class="ins-section-head">
@@ -543,9 +967,9 @@
 		<section class="ins-section">
 			<h3 class="ins-section-title">Veröffentlichung</h3>
 
-			{#if post.status === 'draft'}
+			{#if post.status !== 'published'}
 				<a
-					href="/posts/{post.slug}"
+					href={previewHref}
 					target="_blank"
 					rel="noopener noreferrer"
 					class="ins-btn ins-btn--full"
@@ -559,7 +983,7 @@
 							stroke-linejoin="round"
 						/>
 					</svg>
-					Entwurf im Browser ansehen
+					Vorschau im Browser ansehen
 				</a>
 			{:else if confirmUnpublish}
 				<div class="ins-confirm-box" role="alert">
@@ -777,6 +1201,18 @@
 	.ins-control--mono {
 		font-family: var(--font-mono);
 		font-size: 12px;
+	}
+
+	.ins-textarea {
+		width: 100%;
+		padding: 6px 10px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: var(--ink-primary);
+		resize: vertical;
 	}
 
 	.tag-editor-box {
