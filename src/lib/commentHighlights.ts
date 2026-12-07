@@ -7,6 +7,7 @@ export interface CommentHighlightItem {
 	id: string;
 	quote: string;
 	resolved: boolean;
+	kind?: 'comment' | 'spellcheck';
 }
 
 interface CommentHighlightMeta {
@@ -110,8 +111,10 @@ function buildDecorations(doc: ProseMirrorNode, state: CommentHighlightMeta): De
 		const range = findQuoteRange(index, comment.quote, docSize);
 		if (!range) continue;
 		const isActive = comment.id === state.activeCommentId;
+		const isSpellcheck = comment.kind === 'spellcheck';
 		const classes = [
 			'comment-highlight',
+			isSpellcheck ? 'comment-highlight--spellcheck' : '',
 			isActive ? 'comment-highlight--active' : '',
 			comment.resolved ? 'comment-highlight--resolved' : ''
 		]
@@ -121,7 +124,7 @@ function buildDecorations(doc: ProseMirrorNode, state: CommentHighlightMeta): De
 			Decoration.inline(range.from, range.to, {
 				class: classes,
 				'data-comment-id': comment.id,
-				title: 'Kommentar anzeigen'
+				title: isSpellcheck ? 'Korrekturvorschlag anzeigen' : 'Kommentar anzeigen'
 			})
 		);
 	}
@@ -196,4 +199,43 @@ export function updateCommentHighlights(
 		pendingQuote
 	} satisfies CommentHighlightMeta);
 	editor.view.dispatch(tr);
+}
+
+/**
+ * Replaces the first matching quoted passage inside a single textblock in the editor.
+ * Preserves inline marks, Undo history, and Yjs collaboration sync.
+ */
+export function replaceQuoteInEditor(
+	editor: Editor,
+	rawQuote: string,
+	replacement: string
+): boolean {
+	if (editor.isDestroyed) return false;
+	const nextText = replacement.replace(/\s+/g, ' ').trim();
+	if (!nextText) return false;
+
+	const { doc } = editor.state;
+	const index = buildNormalizedDocIndex(doc);
+	const range = findQuoteRange(index, rawQuote, doc.content.size);
+	if (!range) return false;
+
+	const $from = doc.resolve(range.from);
+	const $to = doc.resolve(range.to);
+	if (!$from.sameParent($to)) {
+		return false;
+	}
+
+	let hasNonTextLeaf = false;
+	doc.nodesBetween(range.from, range.to, (node) => {
+		if (node.isLeaf && !node.isText) {
+			hasNonTextLeaf = true;
+			return false;
+		}
+		return true;
+	});
+	if (hasNonTextLeaf) return false;
+
+	const tr = editor.state.tr.insertText(nextText, range.from, range.to);
+	editor.view.dispatch(tr);
+	return true;
 }

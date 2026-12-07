@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import type { PostComment } from '#lib/server/db';
+	import type { PostComment, PostCommentCategory } from '#lib/server/db';
 	import { collabColorForHandle } from '#lib/collabClient';
 
 	let {
@@ -9,19 +9,31 @@
 		pendingQuote = '',
 		submitting = false,
 		composerFocusNonce = 0,
+		spellcheckConfigured = false,
+		spellcheckModel = '',
+		spellcheckRunning = false,
+		canRunSpellcheck = false,
+		applyingSuggestionId = null,
 		onClose,
 		onClearQuote,
 		onCreateComment,
 		onReplyComment,
 		onToggleResolve,
 		onDeleteComment,
-		onJumpToQuote
+		onJumpToQuote,
+		onRunSpellcheck,
+		onApplySuggestion
 	}: {
 		comments: PostComment[];
 		activeCommentId?: string | null;
 		pendingQuote?: string;
 		submitting?: boolean;
 		composerFocusNonce?: number;
+		spellcheckConfigured?: boolean;
+		spellcheckModel?: string;
+		spellcheckRunning?: boolean;
+		canRunSpellcheck?: boolean;
+		applyingSuggestionId?: string | null;
 		onClose: () => void;
 		onClearQuote: () => void;
 		onCreateComment: (quote: string, body: string) => Promise<boolean>;
@@ -29,7 +41,15 @@
 		onToggleResolve: (commentId: string, resolved: boolean) => Promise<void>;
 		onDeleteComment: (commentId: string) => Promise<void>;
 		onJumpToQuote: (commentId: string) => void;
+		onRunSpellcheck?: () => Promise<void>;
+		onApplySuggestion?: (comment: PostComment) => Promise<void>;
 	} = $props();
+
+	function categoryLabel(category: PostCommentCategory | null | undefined): string {
+		if (category === 'grammatik') return 'Grammatik';
+		if (category === 'zeichensetzung') return 'Zeichensetzung';
+		return 'Rechtschreibung';
+	}
 
 	let filter = $state<'open' | 'resolved'>('open');
 	let draft = $state('');
@@ -173,6 +193,32 @@
 		</button>
 	</div>
 
+	{#if onRunSpellcheck}
+		<div class="cm-ai-bar">
+			<div class="cm-ai-meta">
+				<span class="cm-ai-label">KI-Lektorat</span>
+				<span class="cm-ai-sub">
+					{#if spellcheckConfigured}
+						Rechtschreibung &amp; Grammatik
+					{:else}
+						OPENROUTER_API_KEY fehlt
+					{/if}
+				</span>
+			</div>
+			<button
+				type="button"
+				class="cm-ai-btn"
+				disabled={!spellcheckConfigured || !canRunSpellcheck || spellcheckRunning}
+				title={spellcheckConfigured
+					? `Beitrag auf Rechtschreibung & Grammatik prüfen (${spellcheckModel})`
+					: 'OPENROUTER_API_KEY in der Server-Konfiguration setzen'}
+				onclick={() => void onRunSpellcheck()}
+			>
+				{spellcheckRunning ? 'Prüft …' : 'Prüfen'}
+			</button>
+		</div>
+	{/if}
+
 	<form
 		class="cm-composer"
 		onsubmit={(e) => {
@@ -240,6 +286,7 @@
 				{#each visibleComments as comment (comment.id)}
 					<article
 						class="cm-card"
+						class:cm-card--spellcheck={comment.kind === 'spellcheck'}
 						class:cm-card--active={comment.id === activeCommentId}
 						class:cm-card--resolved={comment.resolved}
 						data-comment-card-id={comment.id}
@@ -248,11 +295,18 @@
 							<div class="cm-author">
 								<span
 									class="cm-author-dot"
-									style="background-color: {collabColorForHandle(comment.author_handle)};"
+									class:cm-author-dot--ai={comment.kind === 'spellcheck'}
+									style={comment.kind === 'spellcheck'
+										? undefined
+										: `background-color: ${collabColorForHandle(comment.author_handle)};`}
 									aria-hidden="true"
 								></span>
 								<span class="cm-author-name">{comment.author_name}</span>
-								<span class="cm-time">{formatTime(comment.created_at)}</span>
+								{#if comment.kind === 'spellcheck'}
+									<span class="cm-category-pill">{categoryLabel(comment.category)}</span>
+								{:else}
+									<span class="cm-time">{formatTime(comment.created_at)}</span>
+								{/if}
 							</div>
 							<div class="cm-card-icons">
 								<button
@@ -316,11 +370,19 @@
 							<button
 								type="button"
 								class="cm-quote-btn"
+								class:cm-quote-btn--spellcheck={comment.kind === 'spellcheck'}
 								onclick={() => onJumpToQuote(comment.id)}
 								title="Zur Textstelle im Editor springen"
 							>
 								<span class="cm-quote-text">„{comment.quote}“</span>
 							</button>
+						{/if}
+
+						{#if comment.kind === 'spellcheck' && comment.suggestion}
+							<div class="cm-suggestion">
+								<span class="cm-suggestion-label">Vorschlag</span>
+								<span class="cm-suggestion-text">„{comment.suggestion}“</span>
+							</div>
 						{/if}
 
 						<p class="cm-body">{comment.body}</p>
@@ -383,6 +445,16 @@
 							</form>
 						{:else}
 							<div class="cm-card-foot">
+								{#if comment.kind === 'spellcheck' && comment.suggestion && !comment.resolved && onApplySuggestion}
+									<button
+										type="button"
+										class="cm-apply-btn"
+										disabled={applyingSuggestionId === comment.id}
+										onclick={() => void onApplySuggestion(comment)}
+									>
+										{applyingSuggestionId === comment.id ? 'Übernimmt …' : 'Vorschlag übernehmen'}
+									</button>
+								{/if}
 								<button
 									type="button"
 									class="cm-action-link"
@@ -505,6 +577,67 @@
 		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		color: var(--ink-muted);
+	}
+
+	.cm-ai-bar {
+		flex: none;
+		padding: 10px 12px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		border-bottom: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+	}
+
+	.cm-ai-meta {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.cm-ai-label {
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--ink-primary);
+		line-height: 1.25;
+	}
+
+	.cm-ai-sub {
+		font-size: 11px;
+		color: var(--ink-muted);
+		line-height: 1.3;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.cm-ai-btn {
+		flex: none;
+		height: 28px;
+		padding: 0 11px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		cursor: pointer;
+		transition:
+			border-color 140ms var(--ease),
+			color 140ms var(--ease),
+			background-color 140ms var(--ease);
+	}
+
+	.cm-ai-btn:hover:not(:disabled) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.cm-ai-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	.cm-composer {
@@ -675,6 +808,10 @@
 		background-color: var(--bg-page);
 	}
 
+	.cm-card--spellcheck.cm-card--active {
+		border-color: var(--status-danger);
+	}
+
 	.cm-card--resolved {
 		opacity: 0.86;
 	}
@@ -698,6 +835,21 @@
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
+	}
+
+	.cm-author-dot--ai {
+		background-color: var(--status-danger);
+	}
+
+	.cm-category-pill {
+		flex: none;
+		font-size: 10.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		padding: 1px 6px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
 	}
 
 	.cm-author-dot--sm {
@@ -794,6 +946,40 @@
 		border-color: var(--status-draft);
 	}
 
+	.cm-quote-btn--spellcheck {
+		border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+		background-color: var(--danger-soft);
+	}
+
+	.cm-quote-btn--spellcheck:hover {
+		border-color: var(--status-danger);
+		background-color: color-mix(in srgb, var(--status-danger) 14%, transparent);
+	}
+
+	.cm-suggestion {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 6px 10px;
+		border: 1px solid color-mix(in srgb, var(--status-live) 35%, transparent);
+		border-radius: var(--radius-sm);
+		background-color: color-mix(in srgb, var(--status-live) 7%, var(--bg-page));
+	}
+
+	.cm-suggestion-label {
+		font-size: 10.5px;
+		font-weight: 600;
+		color: var(--status-live);
+		line-height: 1.25;
+	}
+
+	.cm-suggestion-text {
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--ink-primary);
+		word-break: break-word;
+	}
+
 	.cm-quote-text {
 		font-size: 12px;
 		line-height: 1.4;
@@ -850,8 +1036,34 @@
 	.cm-card-foot {
 		display: flex;
 		align-items: center;
-		justify-content: flex-start;
+		justify-content: space-between;
+		gap: 8px;
 		padding-top: 2px;
+	}
+
+	.cm-apply-btn {
+		height: 26px;
+		padding: 0 10px;
+		border: 1px solid var(--accent);
+		border-radius: var(--radius-sm);
+		background-color: var(--accent-soft);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--accent);
+		cursor: pointer;
+		transition:
+			background-color 140ms var(--ease),
+			color 140ms var(--ease);
+	}
+
+	.cm-apply-btn:hover:not(:disabled) {
+		background-color: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.cm-apply-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	.cm-action-link {
@@ -919,6 +1131,8 @@
 
 	.cm-close:focus-visible,
 	.cm-tab:focus-visible,
+	.cm-ai-btn:focus-visible,
+	.cm-apply-btn:focus-visible,
 	.cm-submit-btn:focus-visible,
 	.cm-icon-btn:focus-visible,
 	.cm-quote-btn:focus-visible,

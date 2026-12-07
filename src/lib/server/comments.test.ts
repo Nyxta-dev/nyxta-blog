@@ -9,6 +9,7 @@ import {
 	deletePost,
 	deletePostComment,
 	listPostComments,
+	replaceOpenSpellcheckComments,
 	setPostCommentResolved
 } from './db';
 
@@ -92,5 +93,91 @@ describe('post comments persistence (local store)', () => {
 
 		expect(await deletePost(post.id)).toBe(true);
 		expect(await listPostComments(post.id)).toEqual([]);
+	});
+
+	it('replaces only open unreplied AI spellcheck comments while keeping human, replied, and resolved comments', async () => {
+		const post = await createPost({
+			title: 'Firewall Regeln',
+			excerpt: 'Kurzfassung',
+			body_md: 'Die Konfiguartion ist wichtg damit alles lauft.',
+			topic: 'Netzwerk',
+			tags: ['Firewall'],
+			author_name: 'Cedric',
+			author_handle: 'cedric',
+			status: 'draft'
+		});
+
+		const human = await createPostComment({
+			post_id: post.id,
+			quote: 'Die Konfiguartion',
+			body: 'Bitte Beispiel ergänzen.',
+			author_name: 'Cedric',
+			author_handle: 'cedric'
+		});
+		expect(human.kind).toBe('comment');
+		expect(human.suggestion).toBeNull();
+
+		const firstRun = await replaceOpenSpellcheckComments(post.id, [
+			{
+				quote: 'Die Konfiguartion',
+				body: 'Tippfehler: „Konfiguration“.',
+				category: 'rechtschreibung',
+				suggestion: 'Die Konfiguration',
+				author_name: 'KI-Lektorat',
+				author_handle: 'ai-spellcheck'
+			},
+			{
+				quote: 'ist wichtg',
+				body: 'Tippfehler: „wichtig“.',
+				category: 'rechtschreibung',
+				suggestion: 'ist wichtig',
+				author_name: 'KI-Lektorat',
+				author_handle: 'ai-spellcheck'
+			},
+			{
+				quote: 'alles lauft.',
+				body: 'Tippfehler: „läuft“.',
+				category: 'rechtschreibung',
+				suggestion: 'alles läuft.',
+				author_name: 'KI-Lektorat',
+				author_handle: 'ai-spellcheck'
+			}
+		]);
+		expect(firstRun.created).toHaveLength(3);
+		expect(firstRun.removedCount).toBe(0);
+		expect(firstRun.created[0].kind).toBe('spellcheck');
+		expect(firstRun.created[0].category).toBe('rechtschreibung');
+		expect(firstRun.created[0].suggestion).toBe('Die Konfiguration');
+
+		// Resolve the first AI comment and reply to the second AI comment
+		await setPostCommentResolved(post.id, firstRun.created[0].id, true, 'Cedric');
+		await addPostCommentReply(post.id, firstRun.created[1].id, {
+			body: 'Sehen wir uns gleich an.',
+			author_name: 'Tom',
+			author_handle: 'tom'
+		});
+
+		// Second scan should remove ONLY the 3rd (open, unreplied) AI comment
+		const secondRun = await replaceOpenSpellcheckComments(post.id, [
+			{
+				quote: 'wichtig damit',
+				body: 'Komma vor „damit“ fehlt.',
+				category: 'zeichensetzung',
+				suggestion: 'wichtig, damit',
+				author_name: 'KI-Lektorat',
+				author_handle: 'ai-spellcheck'
+			}
+		]);
+
+		expect(secondRun.removedCount).toBe(1);
+		expect(secondRun.created).toHaveLength(1);
+		const ids = secondRun.comments.map((c) => c.id);
+		expect(ids).toContain(human.id);
+		expect(ids).toContain(firstRun.created[0].id);
+		expect(ids).toContain(firstRun.created[1].id);
+		expect(ids).not.toContain(firstRun.created[2].id);
+		expect(ids).toContain(secondRun.created[0].id);
+
+		await deletePost(post.id);
 	});
 });

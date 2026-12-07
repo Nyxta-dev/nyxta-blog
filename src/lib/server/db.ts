@@ -109,11 +109,17 @@ export interface PostCommentReply {
 	created_at: string;
 }
 
+export type PostCommentKind = 'comment' | 'spellcheck';
+export type PostCommentCategory = 'rechtschreibung' | 'grammatik' | 'zeichensetzung';
+
 export interface PostComment {
 	id: string;
 	post_id: number;
 	quote: string;
 	body: string;
+	kind: PostCommentKind;
+	category: PostCommentCategory | null;
+	suggestion: string | null;
 	author_name: string;
 	author_handle: string;
 	resolved: boolean;
@@ -333,6 +339,9 @@ async function ensureInitialized(): Promise<void> {
 				post_id INT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
 				quote TEXT NOT NULL DEFAULT '',
 				body TEXT NOT NULL,
+				kind TEXT NOT NULL DEFAULT 'comment',
+				category TEXT,
+				suggestion TEXT,
 				author_name TEXT NOT NULL,
 				author_handle TEXT NOT NULL,
 				resolved BOOLEAN NOT NULL DEFAULT FALSE,
@@ -342,6 +351,10 @@ async function ensureInitialized(): Promise<void> {
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
+
+			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'comment';
+			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS category TEXT;
+			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion TEXT;
 
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
 			CREATE INDEX IF NOT EXISTS idx_posts_folder_id ON posts (folder_id);
@@ -1172,12 +1185,32 @@ function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
 		.filter((r) => r.id && r.body);
 }
 
+function normalizeCommentKind(raw: unknown): PostCommentKind {
+	return raw === 'spellcheck' ? 'spellcheck' : 'comment';
+}
+
+function normalizeCommentCategory(raw: unknown): PostCommentCategory | null {
+	if (raw === 'rechtschreibung' || raw === 'grammatik' || raw === 'zeichensetzung') {
+		return raw;
+	}
+	return null;
+}
+
+function normalizeCommentSuggestion(raw: unknown): string | null {
+	if (typeof raw !== 'string') return null;
+	const clean = raw.replace(/\s+/g, ' ').trim().slice(0, 280);
+	return clean ? clean : null;
+}
+
 function mapPgComment(row: Record<string, unknown>): PostComment {
 	return {
 		id: String(row.id),
 		post_id: Number(row.post_id),
 		quote: String(row.quote ?? ''),
 		body: String(row.body ?? ''),
+		kind: normalizeCommentKind(row.kind),
+		category: normalizeCommentCategory(row.category),
+		suggestion: normalizeCommentSuggestion(row.suggestion),
 		author_name: String(row.author_name ?? 'Redaktion'),
 		author_handle: String(row.author_handle ?? 'editor'),
 		resolved: Boolean(row.resolved),
@@ -1189,12 +1222,22 @@ function mapPgComment(row: Record<string, unknown>): PostComment {
 	};
 }
 
+function normalizeLocalComment(c: PostComment): PostComment {
+	return {
+		...c,
+		kind: normalizeCommentKind(c.kind),
+		category: normalizeCommentCategory(c.category),
+		suggestion: normalizeCommentSuggestion(c.suggestion),
+		replies: normalizeCommentReplies(c.replies)
+	};
+}
+
 export async function listPostComments(postId: number): Promise<PostComment[]> {
 	await ensureInitialized();
 	if (getDbMode() === 'local') {
 		return (readLocalStore().comments ?? [])
 			.filter((c) => c.post_id === postId)
-			.map((c) => ({ ...c, replies: normalizeCommentReplies(c.replies) }))
+			.map(normalizeLocalComment)
 			.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 	}
 	const res = await getPool().query(
@@ -1208,6 +1251,9 @@ export async function createPostComment(input: {
 	post_id: number;
 	quote?: string;
 	body: string;
+	kind?: PostCommentKind;
+	category?: PostCommentCategory | null;
+	suggestion?: string | null;
 	author_name: string;
 	author_handle: string;
 }): Promise<PostComment> {
@@ -1215,6 +1261,9 @@ export async function createPostComment(input: {
 	const body = input.body.trim().slice(0, 4000);
 	if (!body) throw new Error('Kommentar darf nicht leer sein');
 	const quote = (input.quote || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+	const kind = normalizeCommentKind(input.kind);
+	const category = normalizeCommentCategory(input.category);
+	const suggestion = normalizeCommentSuggestion(input.suggestion);
 	const id = crypto.randomBytes(10).toString('hex');
 	const now = new Date().toISOString();
 
@@ -1225,6 +1274,9 @@ export async function createPostComment(input: {
 			post_id: input.post_id,
 			quote,
 			body,
+			kind,
+			category,
+			suggestion,
 			author_name: input.author_name,
 			author_handle: input.author_handle,
 			resolved: false,
@@ -1240,12 +1292,125 @@ export async function createPostComment(input: {
 	}
 
 	const res = await getPool().query(
-		`INSERT INTO post_comments (id, post_id, quote, body, author_name, author_handle)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		`INSERT INTO post_comments (id, post_id, quote, body, kind, category, suggestion, author_name, author_handle)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 RETURNING *`,
-		[id, input.post_id, quote, body, input.author_name, input.author_handle]
+		[id, input.post_id, quote, body, kind, category, suggestion, input.author_name, input.author_handle]
 	);
 	return mapPgComment(res.rows[0]);
+}
+
+export async function replaceOpenSpellcheckComments(
+	postId: number,
+	items: Array<{
+		quote: string;
+		body: string;
+		category: PostCommentCategory;
+		suggestion: string | null;
+		author_name: string;
+		author_handle: string;
+	}>
+): Promise<{ created: PostComment[]; removedCount: number; comments: PostComment[] }> {
+	await ensureInitialized();
+	const baseTime = Date.now();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const existing = (store.comments ?? []).map(normalizeLocalComment);
+		const kept: PostComment[] = [];
+		let removedCount = 0;
+
+		for (const c of existing) {
+			const isStaleAi =
+				c.post_id === postId &&
+				c.kind === 'spellcheck' &&
+				!c.resolved &&
+				c.replies.length === 0;
+			if (isStaleAi) {
+				removedCount += 1;
+			} else {
+				kept.push(c);
+			}
+		}
+
+		const created: PostComment[] = [];
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i];
+			const body = item.body.trim().slice(0, 4000);
+			if (!body) continue;
+			const quote = item.quote.replace(/\s+/g, ' ').trim().slice(0, 280);
+			const suggestion = normalizeCommentSuggestion(item.suggestion);
+			const ts = new Date(baseTime + i).toISOString();
+			created.push({
+				id: crypto.randomBytes(10).toString('hex'),
+				post_id: postId,
+				quote,
+				body,
+				kind: 'spellcheck',
+				category: normalizeCommentCategory(item.category),
+				suggestion,
+				author_name: item.author_name,
+				author_handle: item.author_handle,
+				resolved: false,
+				resolved_by: null,
+				resolved_at: null,
+				replies: [],
+				created_at: ts,
+				updated_at: ts
+			});
+		}
+
+		store.comments = [...kept, ...created];
+		writeLocalStore(store);
+		const comments = store.comments
+			.filter((c) => c.post_id === postId)
+			.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+		return { created, removedCount, comments };
+	}
+
+	const db = getPool();
+	const delRes = await db.query(
+		`DELETE FROM post_comments
+		 WHERE post_id = $1
+		   AND kind = 'spellcheck'
+		   AND resolved = FALSE
+		   AND jsonb_array_length(replies) = 0`,
+		[postId]
+	);
+	const removedCount = delRes.rowCount ?? 0;
+
+	const created: PostComment[] = [];
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		const body = item.body.trim().slice(0, 4000);
+		if (!body) continue;
+		const quote = item.quote.replace(/\s+/g, ' ').trim().slice(0, 280);
+		const suggestion = normalizeCommentSuggestion(item.suggestion);
+		const id = crypto.randomBytes(10).toString('hex');
+		const ts = new Date(baseTime + i).toISOString();
+		const res = await db.query(
+			`INSERT INTO post_comments (
+				id, post_id, quote, body, kind, category, suggestion, author_name, author_handle, created_at, updated_at
+			)
+			VALUES ($1, $2, $3, $4, 'spellcheck', $5, $6, $7, $8, $9, $9)
+			RETURNING *`,
+			[
+				id,
+				postId,
+				quote,
+				body,
+				normalizeCommentCategory(item.category),
+				suggestion,
+				item.author_name,
+				item.author_handle,
+				ts
+			]
+		);
+		if (res.rows[0]) created.push(mapPgComment(res.rows[0]));
+	}
+
+	const comments = await listPostComments(postId);
+	return { created, removedCount, comments };
 }
 
 export async function addPostCommentReply(

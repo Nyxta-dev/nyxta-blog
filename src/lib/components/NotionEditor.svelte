@@ -12,7 +12,11 @@
 	import type * as Y from 'yjs';
 	import type { Awareness } from 'y-protocols/awareness';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
-	import { CommentHighlights, updateCommentHighlights } from '#lib/commentHighlights';
+	import {
+		CommentHighlights,
+		replaceQuoteInEditor,
+		updateCommentHighlights
+	} from '#lib/commentHighlights';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
 	import type { PostComment } from '#lib/server/db';
 
@@ -541,6 +545,15 @@
 		return true;
 	}
 
+	export function replaceCommentQuote(quote: string, suggestion: string): boolean {
+		if (!editor) return false;
+		const replaced = replaceQuoteInEditor(editor, quote, suggestion);
+		if (replaced) {
+			syncActiveState(editor);
+		}
+		return replaced;
+	}
+
 	function syncDrawingSnapshotMarkers() {
 		if (!mountEl) return;
 		for (const img of mountEl.querySelectorAll('img')) {
@@ -729,7 +742,8 @@
 		const items = comments.map((c) => ({
 			id: c.id,
 			quote: c.quote,
-			resolved: c.resolved
+			resolved: c.resolved,
+			kind: c.kind
 		}));
 		updateCommentHighlights(ed, items, activeCommentId, pendingCommentQuote);
 	});
@@ -2202,6 +2216,20 @@
 	.editor-mount :global(.comment-highlight--active) {
 		background-color: var(--comment-bg-active);
 		border-bottom-color: var(--status-draft);
+	}
+
+	.editor-mount :global(.comment-highlight--spellcheck) {
+		background-color: var(--danger-soft);
+		border-bottom: 2px dotted var(--status-danger);
+	}
+
+	.editor-mount :global(.comment-highlight--spellcheck:hover) {
+		background-color: color-mix(in srgb, var(--status-danger) 14%, transparent);
+	}
+
+	.editor-mount :global(.comment-highlight--spellcheck.comment-highlight--active) {
+		background-color: color-mix(in srgb, var(--status-danger) 18%, transparent);
+		border-bottom: 2px solid var(--status-danger);
 	}
 
 	.editor-mount :global(.comment-highlight--resolved) {

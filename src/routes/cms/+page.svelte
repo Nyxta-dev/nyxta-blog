@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import type { Folder, Post, PostComment } from '#lib/server/db';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
@@ -96,6 +96,7 @@
 		folders: [...data.folders],
 		gitSync: { ...data.gitSync },
 		draw: { ...data.draw },
+		spellcheck: { ...data.spellcheck },
 		drawingUploads: { ...data.drawingUploads },
 		selectedId: data.initialSelectedId,
 		previewHtml: data.initialPreviewHtml || ''
@@ -105,6 +106,7 @@
 	let folders = $state<Folder[]>(initialData.folders);
 	let gitSyncStatus = $state<GitSyncStatus>(initialData.gitSync);
 	const drawStatus = initialData.draw;
+	const spellcheckStatus = initialData.spellcheck;
 	let drawingUploads = $state<Record<string, DrawUploadMetaClient>>(initialData.drawingUploads);
 
 	// Draw picker & embed modal state
@@ -140,6 +142,7 @@
 		applyExternalMarkdown: (markdown: string) => void;
 		getCurrentMarkdown: () => string;
 		focusCommentHighlight: (commentId: string) => boolean;
+		replaceCommentQuote: (quote: string, suggestion: string) => boolean;
 	} | null>(null);
 
 	// Live collaboration (Yjs CRDT + SSE + Awareness)
@@ -191,6 +194,8 @@
 	let pendingCommentQuote = $state('');
 	let commentSubmitting = $state(false);
 	let commentComposerNonce = $state(0);
+	let spellcheckRunning = $state(false);
+	let applyingSuggestionId = $state<string | null>(null);
 	let sidebarCollapsed = $state(false);
 	let foldersOpen = $state(true);
 	let gitInfoOpen = $state(false);
@@ -523,6 +528,17 @@
 				keywords: ['kommentare', 'review', 'feedback'],
 				run: toggleCommentsPanel
 			},
+			...(spellcheckStatus.configured
+				? [
+						{
+							id: 'run-spellcheck',
+							label: 'KI-Prüfung: Rechtschreibung & Grammatik',
+							hint: spellcheckStatus.model,
+							keywords: ['ki', 'ai', 'rechtschreibung', 'grammatik', 'lektorat', 'pruefung', 'openrouter'],
+							run: () => void runAiSpellcheck()
+						}
+					]
+				: []),
 			{
 				id: 'toggle-sidebar',
 				label: sidebarCollapsed ? 'Seitenleiste einblenden' : 'Seitenleiste ausblenden',
@@ -1049,6 +1065,84 @@
 			if (activeCommentId === commentId) activeCommentId = null;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Löschen fehlgeschlagen';
+		}
+	}
+
+	async function runAiSpellcheck(): Promise<void> {
+		if (!selectedPost || spellcheckRunning) return;
+		if (!spellcheckStatus.configured) {
+			errorNotice = 'KI-Prüfung ist nicht konfiguriert (OPENROUTER_API_KEY fehlt).';
+			return;
+		}
+		const currentBody =
+			editorMode === 'editor' && notionEditorRef
+				? notionEditorRef.getCurrentMarkdown() || bodyMd
+				: bodyMd;
+		if (!currentBody.trim()) {
+			statusNotice = 'Beitrag enthält noch keinen Text zum Prüfen';
+			return;
+		}
+
+		const targetPostId = selectedPost.id;
+		spellcheckRunning = true;
+		errorNotice = '';
+		statusNotice = 'KI prüft Rechtschreibung und Grammatik …';
+		try {
+			const res = await fetch(`/api/posts/${targetPostId}/spellcheck`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ body_md: currentBody, title })
+			});
+			const out = (await res.json().catch(() => ({}))) as {
+				issuesCount?: number;
+				comments?: PostComment[];
+				message?: string;
+			};
+			if (!res.ok) {
+				throw new Error(out.message || 'KI-Prüfung fehlgeschlagen.');
+			}
+			if (selectedId === targetPostId && Array.isArray(out.comments)) {
+				postComments = out.comments;
+				detailsOpen = false;
+				commentsOpen = true;
+				const firstAi = out.comments.find((c) => c.kind === 'spellcheck' && !c.resolved);
+				if (firstAi) {
+					activeCommentId = firstAi.id;
+				}
+			}
+			const count = out.issuesCount ?? 0;
+			statusNotice =
+				count === 0
+					? 'KI-Prüfung: Keine Rechtschreib- oder Grammatikfehler gefunden'
+					: count === 1
+						? 'KI-Prüfung: 1 Hinweis im Text markiert'
+						: `KI-Prüfung: ${count} Hinweise im Text markiert`;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'KI-Prüfung fehlgeschlagen';
+			statusNotice = '';
+		} finally {
+			spellcheckRunning = false;
+		}
+	}
+
+	async function applyCommentSuggestion(comment: PostComment): Promise<void> {
+		if (!selectedPost || !comment.quote || !comment.suggestion) return;
+		applyingSuggestionId = comment.id;
+		errorNotice = '';
+		try {
+			if (editorMode !== 'editor') {
+				switchMode('editor');
+				await tick();
+			}
+			const replaced = notionEditorRef?.replaceCommentQuote(comment.quote, comment.suggestion) ?? false;
+			if (!replaced) {
+				statusNotice = 'Textstelle wurde bereits verändert — bitte manuell prüfen';
+				return;
+			}
+			await toggleResolveComment(comment.id, true);
+			statusNotice = `Korrektur übernommen: „${comment.suggestion}“`;
+		} finally {
+			applyingSuggestionId = null;
 		}
 	}
 
@@ -2580,6 +2674,28 @@
 						<button
 							type="button"
 							class="tb-btn"
+							class:tb-btn--active={spellcheckRunning}
+							disabled={!spellcheckStatus.configured || spellcheckRunning || !bodyMd.trim()}
+							onclick={() => void runAiSpellcheck()}
+							title={spellcheckStatus.configured
+								? `KI-Prüfung für Rechtschreibung & Grammatik starten (${spellcheckStatus.model})`
+								: 'KI-Prüfung nicht konfiguriert (OPENROUTER_API_KEY fehlt)'}
+						>
+							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<path
+									d="M2.5 11.5L5.2 4h.6l2.7 7.5M3.4 9.2h4.2M9.5 11.5l1.6 1.6 3.2-3.6"
+									stroke="currentColor"
+									stroke-width="1.35"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
+							</svg>
+							<span class="tb-btn-label">{spellcheckRunning ? 'Prüft …' : 'KI-Prüfung'}</span>
+						</button>
+
+						<button
+							type="button"
+							class="tb-btn"
 							class:tb-btn--active={commentsOpen}
 							aria-expanded={commentsOpen}
 							onclick={toggleCommentsPanel}
@@ -3160,6 +3276,11 @@
 							pendingQuote={pendingCommentQuote}
 							submitting={commentSubmitting}
 							composerFocusNonce={commentComposerNonce}
+							spellcheckConfigured={spellcheckStatus.configured}
+							spellcheckModel={spellcheckStatus.model}
+							{spellcheckRunning}
+							canRunSpellcheck={Boolean(bodyMd.trim())}
+							{applyingSuggestionId}
 							onClose={() => (commentsOpen = false)}
 							onClearQuote={() => (pendingCommentQuote = '')}
 							onCreateComment={createComment}
@@ -3167,6 +3288,8 @@
 							onToggleResolve={toggleResolveComment}
 							onDeleteComment={removeComment}
 							onJumpToQuote={jumpToCommentQuote}
+							onRunSpellcheck={runAiSpellcheck}
+							onApplySuggestion={applyCommentSuggestion}
 						/>
 					{/if}
 				</div>

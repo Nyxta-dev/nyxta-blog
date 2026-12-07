@@ -5,6 +5,7 @@ import { toPublicSession } from '#lib/server/auth';
 import { getDrawPublicStatus } from '#lib/server/draw';
 import { renderMarkdown } from '#lib/server/markdown';
 import { getGitSyncStatus } from '#lib/server/gitSync';
+import { getSpellcheckStatus } from '#lib/server/spellcheck';
 import type { DrawUploadMetaClient } from '#lib/drawTypes';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -34,6 +35,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		folders,
 		gitSync: getGitSyncStatus(),
 		draw: getDrawPublicStatus(),
+		spellcheck: getSpellcheckStatus(),
 		drawingUploads,
 		initialSelectedId: initialPost?.id ?? null,
 		initialPreviewHtml: initialPost
