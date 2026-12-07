@@ -1,0 +1,987 @@
+import {
+	ANALYTICS_RANGES,
+	ANALYTICS_RANGE_SPECS,
+	type AnalyticsDashboardPayload,
+	type AnalyticsRange,
+	type AnalyticsRangeSpec,
+	type AnalyticsSectionKey,
+	type AnalyticsSummary,
+	type EnrichedPageRow,
+	type MetricDelta,
+	type MetricRow,
+	type PublicDashboardSetupStatus,
+	type SectionAggregateRow,
+	type TimeSeriesPoint,
+	type TopicAggregateRow
+} from '#lib/analyticsTypes';
+import type { Post } from '#lib/server/db';
+import { getUmamiConfig, type UmamiConfig } from './analytics';
+
+export {
+	ANALYTICS_RANGES,
+	ANALYTICS_RANGE_SPECS,
+	type AnalyticsDashboardPayload,
+	type AnalyticsRange,
+	type AnalyticsRangeSpec,
+	type AnalyticsSectionKey,
+	type AnalyticsSummary,
+	type EnrichedPageRow,
+	type MetricDelta,
+	type MetricRow,
+	type PublicDashboardSetupStatus,
+	type SectionAggregateRow,
+	type TimeSeriesPoint,
+	type TopicAggregateRow
+};
+
+export function normalizeAnalyticsRange(raw: string | null | undefined): AnalyticsRange {
+	if (!raw) return '30d';
+	const clean = raw.trim().toLowerCase();
+	if ((ANALYTICS_RANGES as readonly string[]).includes(clean)) {
+		return clean as AnalyticsRange;
+	}
+	return '30d';
+}
+
+export interface UmamiDashboardConfig {
+	trackingConfigured: boolean;
+	apiConfigured: boolean;
+	authMode: 'token' | 'login' | 'none';
+	apiPrefix: string;
+	timezone: string;
+	dashboardUrl: string | null;
+	umami: UmamiConfig | null;
+	apiToken: string | null;
+	username: string | null;
+	password: string | null;
+}
+
+interface CachedJwt {
+	cacheKey: string;
+	token: string;
+	expiresAt: number;
+}
+
+const JWT_TTL_MS = 12 * 60 * 60 * 1000;
+const API_TIMEOUT_MS = 6000;
+const SAFE_API_PREFIX_RE = /^\/[a-zA-Z0-9._/-]*$/;
+
+let jwtCache: CachedJwt | null = null;
+
+export function clearUmamiAuthCache(): void {
+	jwtCache = null;
+}
+
+function normalizeHttpUrl(raw: string | undefined): string | null {
+	const trimmed = (raw || '').trim().replace(/\/+$/, '');
+	if (!trimmed) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+			return trimmed;
+		}
+	} catch {}
+	return null;
+}
+
+function normalizeApiPrefix(raw: string | undefined): string {
+	const trimmed = (raw || '').trim().replace(/\/+$/, '');
+	if (!trimmed) return '/api';
+	const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+	if (!SAFE_API_PREFIX_RE.test(withSlash) || withSlash.includes('..')) {
+		return '/api';
+	}
+	return withSlash;
+}
+
+function normalizeTimezone(raw: string | undefined): string {
+	const candidate = (raw || '').trim() || 'Europe/Berlin';
+	try {
+		Intl.DateTimeFormat('de-DE', { timeZone: candidate });
+		return candidate;
+	} catch {
+		return 'Europe/Berlin';
+	}
+}
+
+export function getUmamiDashboardConfig(): UmamiDashboardConfig {
+	const umami = getUmamiConfig();
+	const apiToken = (process.env.UMAMI_API_TOKEN || '').trim() || null;
+	const username = (process.env.UMAMI_USERNAME || '').trim() || null;
+	const password = (process.env.UMAMI_PASSWORD || '').trim() || null;
+
+	const authMode: 'token' | 'login' | 'none' = apiToken
+		? 'token'
+		: username && password
+			? 'login'
+			: 'none';
+
+	return {
+		trackingConfigured: Boolean(umami),
+		apiConfigured: Boolean(umami && authMode !== 'none'),
+		authMode,
+		apiPrefix: normalizeApiPrefix(process.env.UMAMI_API_PREFIX),
+		timezone: normalizeTimezone(process.env.UMAMI_TIMEZONE),
+		dashboardUrl: normalizeHttpUrl(process.env.UMAMI_DASHBOARD_URL),
+		umami,
+		apiToken,
+		username,
+		password
+	};
+}
+
+export function toPublicDashboardSetup(config: UmamiDashboardConfig): PublicDashboardSetupStatus {
+	return {
+		trackingConfigured: config.trackingConfigured,
+		apiConfigured: config.apiConfigured,
+		authMode: config.authMode,
+		domains: config.umami?.domains ?? null,
+		websiteId: config.umami?.websiteId ?? null,
+		timezone: config.timezone,
+		dashboardUrl: config.dashboardUrl
+	};
+}
+
+export function computeRangeWindow(
+	range: AnalyticsRange,
+	nowMs = Date.now()
+): { startAt: number; endAt: number; spec: AnalyticsRangeSpec } {
+	const spec = ANALYTICS_RANGE_SPECS[range];
+	const endAt = nowMs;
+	const startAt = endAt - spec.durationMs;
+	return { startAt, endAt, spec };
+}
+
+function asFiniteNumber(value: unknown): number | null {
+	if (typeof value === 'number' && Number.isFinite(value)) return value;
+	if (typeof value === 'string' && value.trim() !== '') {
+		const n = Number(value);
+		if (Number.isFinite(n)) return n;
+	}
+	return null;
+}
+
+function computeChangePct(value: number, prev: number | null): number | null {
+	if (prev === null || !Number.isFinite(prev)) return null;
+	if (prev === 0) {
+		return value === 0 ? 0 : null;
+	}
+	return Math.round(((value - prev) / prev) * 1000) / 10;
+}
+
+function extractStatPair(
+	raw: Record<string, unknown>,
+	key: string
+): { value: number; prev: number | null } {
+	const field = raw[key];
+	const comparison =
+		raw.comparison && typeof raw.comparison === 'object' && !Array.isArray(raw.comparison)
+			? (raw.comparison as Record<string, unknown>)
+			: null;
+
+	if (field && typeof field === 'object' && !Array.isArray(field)) {
+		const rec = field as Record<string, unknown>;
+		const value = Math.max(0, asFiniteNumber(rec.value) ?? 0);
+		const prevExplicit = asFiniteNumber(rec.prev);
+		if (prevExplicit !== null) {
+			return { value, prev: Math.max(0, prevExplicit) };
+		}
+		const change = asFiniteNumber(rec.change);
+		if (change !== null) {
+			return { value, prev: Math.max(0, value - change) };
+		}
+		return { value, prev: null };
+	}
+
+	const value = Math.max(0, asFiniteNumber(field) ?? 0);
+	const prevComp = comparison ? asFiniteNumber(comparison[key]) : null;
+	return {
+		value,
+		prev: prevComp !== null ? Math.max(0, prevComp) : null
+	};
+}
+
+export function normalizeUmamiStatsResponse(
+	rawStats: unknown,
+	rawActive: unknown
+): AnalyticsSummary {
+	const stats =
+		rawStats && typeof rawStats === 'object' && !Array.isArray(rawStats)
+			? (rawStats as Record<string, unknown>)
+			: {};
+
+	let activeVisitors = 0;
+	if (
+		Array.isArray(rawActive) &&
+		rawActive.length > 0 &&
+		typeof rawActive[0] === 'object' &&
+		rawActive[0]
+	) {
+		const first = rawActive[0] as Record<string, unknown>;
+		activeVisitors = Math.max(0, Math.round(asFiniteNumber(first.visitors ?? first.x) ?? 0));
+	} else if (rawActive && typeof rawActive === 'object') {
+		const rec = rawActive as Record<string, unknown>;
+		activeVisitors = Math.max(0, Math.round(asFiniteNumber(rec.visitors ?? rec.x) ?? 0));
+	}
+
+	const pageviews = extractStatPair(stats, 'pageviews');
+	const visitors = extractStatPair(stats, 'visitors');
+	const visits = extractStatPair(stats, 'visits');
+	const bounces = extractStatPair(stats, 'bounces');
+	const totaltime = extractStatPair(stats, 'totaltime');
+
+	const currentVisits = visits.value > 0 ? visits.value : visitors.value;
+	const prevVisits =
+		visits.prev !== null ? visits.prev : visitors.prev !== null ? visitors.prev : null;
+
+	const bounceRateVal =
+		currentVisits > 0
+			? Math.min(100, Math.round((Math.min(bounces.value, currentVisits) / currentVisits) * 1000) / 10)
+			: 0;
+	const bounceRatePrev =
+		prevVisits !== null && prevVisits > 0 && bounces.prev !== null
+			? Math.min(100, Math.round((Math.min(bounces.prev, prevVisits) / prevVisits) * 1000) / 10)
+			: prevVisits === 0
+				? 0
+				: null;
+
+	const avgDurationVal = currentVisits > 0 ? Math.round(totaltime.value / currentVisits) : 0;
+	const avgDurationPrev =
+		prevVisits !== null && prevVisits > 0 && totaltime.prev !== null
+			? Math.round(totaltime.prev / prevVisits)
+			: prevVisits === 0
+				? 0
+				: null;
+
+	return {
+		activeVisitors,
+		pageviews: {
+			value: Math.round(pageviews.value),
+			prev: pageviews.prev !== null ? Math.round(pageviews.prev) : null,
+			changePct: computeChangePct(pageviews.value, pageviews.prev)
+		},
+		visitors: {
+			value: Math.round(visitors.value),
+			prev: visitors.prev !== null ? Math.round(visitors.prev) : null,
+			changePct: computeChangePct(visitors.value, visitors.prev)
+		},
+		visits: {
+			value: Math.round(currentVisits),
+			prev: prevVisits !== null ? Math.round(prevVisits) : null,
+			changePct: computeChangePct(currentVisits, prevVisits)
+		},
+		bounceRate: {
+			value: bounceRateVal,
+			prev: bounceRatePrev,
+			changePct:
+				bounceRatePrev !== null ? Math.round((bounceRateVal - bounceRatePrev) * 10) / 10 : null
+		},
+		avgDurationSec: {
+			value: avgDurationVal,
+			prev: avgDurationPrev,
+			changePct: computeChangePct(avgDurationVal, avgDurationPrev)
+		}
+	};
+}
+
+function normalizeTimestampBucket(rawX: string): string {
+	const trimmed = rawX.trim();
+	if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+		return `${trimmed}T00:00:00.000Z`;
+	}
+	if (/^\d{4}-\d{2}$/.test(trimmed)) {
+		return `${trimmed}-01T00:00:00.000Z`;
+	}
+	const parsed = new Date(
+		trimmed.includes(' ') && !trimmed.includes('T') ? trimmed.replace(' ', 'T') + 'Z' : trimmed
+	);
+	if (!Number.isNaN(parsed.getTime())) {
+		return parsed.toISOString();
+	}
+	return trimmed;
+}
+
+export function normalizeUmamiSeriesResponse(raw: unknown): TimeSeriesPoint[] {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+	const rec = raw as Record<string, unknown>;
+	const rawPv = Array.isArray(rec.pageviews) ? rec.pageviews : [];
+	const rawSess = Array.isArray(rec.sessions) ? rec.sessions : [];
+
+	const byKey = new Map<string, { timestamp: string; pageviews: number; sessions: number }>();
+
+	for (const item of rawPv) {
+		if (!item || typeof item !== 'object') continue;
+		const row = item as Record<string, unknown>;
+		if (typeof row.x !== 'string') continue;
+		const ts = normalizeTimestampBucket(row.x);
+		const y = Math.max(0, Math.round(asFiniteNumber(row.y) ?? 0));
+		const existing = byKey.get(ts);
+		if (existing) existing.pageviews = y;
+		else byKey.set(ts, { timestamp: ts, pageviews: y, sessions: 0 });
+	}
+
+	for (const item of rawSess) {
+		if (!item || typeof item !== 'object') continue;
+		const row = item as Record<string, unknown>;
+		if (typeof row.x !== 'string') continue;
+		const ts = normalizeTimestampBucket(row.x);
+		const y = Math.max(0, Math.round(asFiniteNumber(row.y) ?? 0));
+		const existing = byKey.get(ts);
+		if (existing) existing.sessions = y;
+		else byKey.set(ts, { timestamp: ts, pageviews: 0, sessions: y });
+	}
+
+	return [...byKey.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+}
+
+export function normalizeUmamiMetricsResponse(
+	raw: unknown,
+	options?: { emptyLabel?: string; limit?: number }
+): MetricRow[] {
+	if (!Array.isArray(raw)) return [];
+	const emptyLabel = options?.emptyLabel ?? '(Direkt / unbekannt)';
+	const limit = options?.limit ?? 20;
+
+	const cleaned: Array<{ label: string; value: number }> = [];
+	for (const item of raw) {
+		if (!item || typeof item !== 'object') continue;
+		const rec = item as Record<string, unknown>;
+		const rawLabel = typeof rec.x === 'string' ? rec.x.trim() : '';
+		const value = Math.max(0, Math.round(asFiniteNumber(rec.y) ?? 0));
+		if (value <= 0) continue;
+		cleaned.push({ label: rawLabel || emptyLabel, value });
+	}
+
+	cleaned.sort((a, b) => b.value - a.value);
+	const total = cleaned.reduce((sum, item) => sum + item.value, 0);
+
+	return cleaned.slice(0, limit).map((item) => ({
+		label: item.label,
+		value: item.value,
+		sharePct: total > 0 ? Math.round((item.value / total) * 1000) / 10 : 0
+	}));
+}
+
+const STATIC_SITE_PATHS: Record<string, string> = {
+	'/': 'Startseite',
+	'/posts': 'Beitragsübersicht',
+	'/about': 'Über nyxta.dev',
+	'/kontakt': 'Kontakt',
+	'/impressum': 'Impressum',
+	'/datenschutz': 'Datenschutz'
+};
+
+function normalizeTrackedPath(rawPath: string): string {
+	const stripped = rawPath.split('?')[0]?.split('#')[0]?.trim() || '/';
+	const withSlash = stripped.startsWith('/') ? stripped : `/${stripped}`;
+	if (withSlash.length > 1 && withSlash.endsWith('/')) {
+		return withSlash.slice(0, -1);
+	}
+	return withSlash;
+}
+
+export function enrichPagesWithPosts(
+	rawPageMetrics: MetricRow[],
+	posts: Post[]
+): {
+	pages: EnrichedPageRow[];
+	sections: SectionAggregateRow[];
+	topics: TopicAggregateRow[];
+} {
+	const bySlug = new Map<string, Post>();
+	for (const post of posts) {
+		bySlug.set(post.slug, post);
+	}
+
+	const mergedViews = new Map<string, number>();
+	for (const row of rawPageMetrics) {
+		const clean = normalizeTrackedPath(row.label);
+		if (
+			clean === '/cms' ||
+			clean.startsWith('/cms/') ||
+			clean.startsWith('/api/') ||
+			clean.startsWith('/stats/')
+		) {
+			continue;
+		}
+		mergedViews.set(clean, (mergedViews.get(clean) ?? 0) + row.value);
+	}
+
+	const sortedEntries = [...mergedViews.entries()].sort((a, b) => b[1] - a[1]);
+	const totalViews = sortedEntries.reduce((sum, [, v]) => sum + v, 0);
+
+	const sectionTotals = new Map<AnalyticsSectionKey, { views: number; matchedPages: number }>();
+	const topicTotals = new Map<string, { views: number; pages: number }>();
+
+	const pages: EnrichedPageRow[] = sortedEntries.map(([cleanPath, views]) => {
+		let matchedPost: Post | null = null;
+		if (cleanPath.startsWith('/posts/')) {
+			const slug = cleanPath.slice('/posts/'.length);
+			if (slug && !slug.includes('/')) {
+				matchedPost = bySlug.get(slug) ?? null;
+			}
+		}
+
+		const sectionKey: AnalyticsSectionKey =
+			matchedPost || cleanPath.startsWith('/posts/') ? 'post' : 'site';
+		const sectionLabel = sectionKey === 'post' ? 'Beitrag' : 'Seite';
+		const title = matchedPost ? matchedPost.title : STATIC_SITE_PATHS[cleanPath] ?? cleanPath;
+
+		const prevSec = sectionTotals.get(sectionKey) ?? { views: 0, matchedPages: 0 };
+		prevSec.views += views;
+		prevSec.matchedPages += 1;
+		sectionTotals.set(sectionKey, prevSec);
+
+		if (matchedPost?.topic) {
+			const prevTop = topicTotals.get(matchedPost.topic) ?? { views: 0, pages: 0 };
+			prevTop.views += views;
+			prevTop.pages += 1;
+			topicTotals.set(matchedPost.topic, prevTop);
+		}
+
+		return {
+			path: cleanPath,
+			views,
+			sharePct: totalViews > 0 ? Math.round((views / totalViews) * 1000) / 10 : 0,
+			sectionKey,
+			sectionLabel,
+			title,
+			postId: matchedPost?.id ?? null,
+			issueNumber: matchedPost?.issue_number ?? null,
+			topic: matchedPost?.topic ?? null,
+			status: matchedPost?.status ?? null,
+			publicUrl: matchedPost ? `/posts/${matchedPost.slug}` : cleanPath,
+			editUrl: matchedPost ? `/cms?id=${matchedPost.id}` : null
+		};
+	});
+
+	const sections: SectionAggregateRow[] = [];
+	const labels: Record<AnalyticsSectionKey, string> = {
+		post: 'Beiträge',
+		site: 'Startseite & Meta'
+	};
+	for (const key of ['post', 'site'] as const) {
+		const agg = sectionTotals.get(key);
+		if (!agg || agg.views <= 0) continue;
+		sections.push({
+			key,
+			label: labels[key],
+			views: agg.views,
+			sharePct: totalViews > 0 ? Math.round((agg.views / totalViews) * 1000) / 10 : 0,
+			matchedPages: agg.matchedPages
+		});
+	}
+	sections.sort((a, b) => b.views - a.views);
+
+	const topicTotalViews = [...topicTotals.values()].reduce((sum, item) => sum + item.views, 0);
+	const topics: TopicAggregateRow[] = [...topicTotals.entries()]
+		.map(([topic, agg]) => ({
+			topic,
+			views: agg.views,
+			sharePct: topicTotalViews > 0 ? Math.round((agg.views / topicTotalViews) * 1000) / 10 : 0,
+			pages: agg.pages
+		}))
+		.sort((a, b) => b.views - a.views);
+
+	return { pages, sections, topics };
+}
+
+async function resolveUmamiBearerToken(
+	config: UmamiDashboardConfig,
+	fetchImpl: typeof fetch,
+	forceRefresh = false
+): Promise<{ ok: true; token: string } | { ok: false; message: string }> {
+	if (!config.umami) {
+		return { ok: false, message: 'Umami ist nicht konfiguriert.' };
+	}
+
+	if (config.apiToken) {
+		return { ok: true, token: config.apiToken };
+	}
+
+	if (!config.username || !config.password) {
+		return { ok: false, message: 'Keine Umami-API-Zugangsdaten hinterlegt.' };
+	}
+
+	const cacheKey = `${config.umami.internalUrl}|${config.apiPrefix}|${config.username}`;
+	const now = Date.now();
+	if (!forceRefresh && jwtCache && jwtCache.cacheKey === cacheKey && jwtCache.expiresAt > now) {
+		return { ok: true, token: jwtCache.token };
+	}
+
+	const loginUrl = `${config.umami.internalUrl}${config.apiPrefix}/auth/login`;
+	try {
+		const res = await fetchImpl(loginUrl, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Accept: 'application/json'
+			},
+			body: JSON.stringify({
+				username: config.username,
+				password: config.password
+			}),
+			redirect: 'error',
+			signal: AbortSignal.timeout(API_TIMEOUT_MS)
+		});
+
+		if (!res.ok) {
+			return {
+				ok: false,
+				message: `Anmeldung an der Umami-API fehlgeschlagen (HTTP ${res.status}).`
+			};
+		}
+
+		const data = (await res.json()) as Record<string, unknown>;
+		const token = typeof data.token === 'string' ? data.token.trim() : '';
+		if (!token) {
+			return {
+				ok: false,
+				message: 'Umami-Login lieferte kein gültiges Token zurück.'
+			};
+		}
+
+		jwtCache = {
+			cacheKey,
+			token,
+			expiresAt: now + JWT_TTL_MS
+		};
+		return { ok: true, token };
+	} catch {
+		return {
+			ok: false,
+			message: 'Die Umami-Instanz ist intern derzeit nicht erreichbar.'
+		};
+	}
+}
+
+async function umamiGetJson(
+	config: UmamiDashboardConfig,
+	token: string,
+	endpointPath: string,
+	params: Record<string, string | number>,
+	fetchImpl: typeof fetch
+): Promise<{ ok: true; status: number; data: unknown } | { ok: false; status: number }> {
+	if (!config.umami) return { ok: false, status: 500 };
+
+	const url = new URL(`${config.umami.internalUrl}${config.apiPrefix}${endpointPath}`);
+	for (const [k, v] of Object.entries(params)) {
+		url.searchParams.set(k, String(v));
+	}
+
+	try {
+		const res = await fetchImpl(url.toString(), {
+			method: 'GET',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				Accept: 'application/json'
+			},
+			redirect: 'error',
+			signal: AbortSignal.timeout(API_TIMEOUT_MS)
+		});
+
+		if (!res.ok) {
+			return { ok: false, status: res.status };
+		}
+
+		const data: unknown = await res.json();
+		return { ok: true, status: res.status, data };
+	} catch {
+		return { ok: false, status: 502 };
+	}
+}
+
+export function buildDemoAnalyticsDashboard(
+	range: AnalyticsRange,
+	posts: Post[],
+	setup: PublicDashboardSetupStatus,
+	nowMs = Date.now()
+): AnalyticsDashboardPayload {
+	const { startAt, endAt, spec } = computeRangeWindow(range, nowMs);
+	const count = spec.bucketCount;
+	const scale =
+		range === '24h'
+			? 0.14
+			: range === '7d'
+				? 0.42
+				: range === '30d'
+					? 1
+					: range === '90d'
+						? 2.6
+						: 9.4;
+
+	const series: TimeSeriesPoint[] = [];
+	const stepMs = spec.durationMs / count;
+	let totalPv = 0;
+	let totalSessions = 0;
+
+	for (let i = 0; i < count; i++) {
+		const ts = new Date(startAt + stepMs * (i + 1));
+		const wave = Math.sin((i + 1) * 0.65) * 0.28 + Math.cos((i + 2) * 0.27) * 0.18 + 1;
+		const basePv = range === '24h' ? 28 : range === '12m' ? 2150 : 145;
+		const pv = Math.max(4, Math.round(basePv * wave * (1 + i / (count * 3))));
+		const sess = Math.max(2, Math.round(pv * 0.62));
+		totalPv += pv;
+		totalSessions += sess;
+		series.push({
+			timestamp: ts.toISOString(),
+			pageviews: pv,
+			sessions: sess
+		});
+	}
+
+	const visitorsVal = Math.round(totalSessions * 0.84);
+	const prevPv = Math.round(totalPv * 0.88);
+	const prevVisitors = Math.round(visitorsVal * 0.91);
+	const prevVisits = Math.round(totalSessions * 0.9);
+
+	const published = posts.filter((p) => p.status === 'published');
+	const candidatePosts = published.length > 0 ? published : posts;
+	const rawPages: MetricRow[] = [];
+
+	const baseWeights = [0.24, 0.17, 0.13, 0.1, 0.08, 0.06, 0.05, 0.04];
+	const homeViews = Math.max(12, Math.round(totalPv * 0.13));
+	rawPages.push({ label: '/', value: homeViews, sharePct: 0 });
+
+	candidatePosts.slice(0, baseWeights.length).forEach((post, idx) => {
+		const views = Math.max(5, Math.round(totalPv * baseWeights[idx]));
+		rawPages.push({
+			label: `/posts/${post.slug}`,
+			value: views,
+			sharePct: 0
+		});
+	});
+
+	if (rawPages.length < 4) {
+		rawPages.push(
+			{ label: '/about', value: Math.round(totalPv * 0.09), sharePct: 0 },
+			{ label: '/kontakt', value: Math.round(totalPv * 0.06), sharePct: 0 }
+		);
+	}
+
+	const { pages, sections, topics } = enrichPagesWithPosts(rawPages, posts);
+
+	const mkRows = (items: Array<[string, number]>): MetricRow[] => {
+		const scaled = items.map(([label, base]) => ({
+			label,
+			value: Math.max(1, Math.round(base * scale))
+		}));
+		const sum = scaled.reduce((acc, item) => acc + item.value, 0);
+		return scaled.map((item) => ({
+			...item,
+			sharePct: sum > 0 ? Math.round((item.value / sum) * 1000) / 10 : 0
+		}));
+	};
+
+	return {
+		status: 'ready',
+		demo: true,
+		range,
+		rangeLabel: spec.label,
+		unit: spec.unit,
+		startAt,
+		endAt,
+		fetchedAt: new Date(nowMs).toISOString(),
+		setup,
+		errorMessage: null,
+		summary: {
+			activeVisitors: 4,
+			pageviews: {
+				value: totalPv,
+				prev: prevPv,
+				changePct: computeChangePct(totalPv, prevPv)
+			},
+			visitors: {
+				value: visitorsVal,
+				prev: prevVisitors,
+				changePct: computeChangePct(visitorsVal, prevVisitors)
+			},
+			visits: {
+				value: totalSessions,
+				prev: prevVisits,
+				changePct: computeChangePct(totalSessions, prevVisits)
+			},
+			bounceRate: {
+				value: 38.4,
+				prev: 41.2,
+				changePct: -2.8
+			},
+			avgDurationSec: {
+				value: 214,
+				prev: 196,
+				changePct: computeChangePct(214, 196)
+			}
+		},
+		series,
+		pages,
+		sections,
+		topics,
+		referrers: mkRows([
+			['Direkt / Lesezeichen', 680],
+			['duckduckgo.com', 410],
+			['github.com', 285],
+			['google.de', 230],
+			['news.ycombinator.com', 145],
+			['linkedin.com', 82]
+		]),
+		browsers: mkRows([
+			['Firefox', 820],
+			['Chrome', 640],
+			['Safari', 265],
+			['Edge', 105],
+			['Brave', 64]
+		]),
+		os: mkRows([
+			['Linux', 710],
+			['macOS', 560],
+			['Windows 11', 420],
+			['iOS', 145],
+			['Android', 95]
+		]),
+		devices: mkRows([
+			['Desktop', 1540],
+			['Mobil', 295],
+			['Tablet', 48]
+		]),
+		countries: mkRows([
+			['DE', 1120],
+			['AT', 215],
+			['CH', 190],
+			['NL', 98],
+			['US', 86],
+			['FR', 54]
+		])
+	};
+}
+
+export async function fetchAnalyticsDashboard(options: {
+	range: AnalyticsRange;
+	posts: Post[];
+	demo?: boolean;
+	nowMs?: number;
+	fetchImpl?: typeof fetch;
+}): Promise<AnalyticsDashboardPayload> {
+	const config = getUmamiDashboardConfig();
+	const setup = toPublicDashboardSetup(config);
+	const nowMs = options.nowMs ?? Date.now();
+	const { startAt, endAt, spec } = computeRangeWindow(options.range, nowMs);
+
+	if (options.demo) {
+		return buildDemoAnalyticsDashboard(options.range, options.posts, setup, nowMs);
+	}
+
+	const emptyShell = (
+		status: AnalyticsDashboardPayload['status'],
+		errorMessage: string | null = null
+	): AnalyticsDashboardPayload => ({
+		status,
+		demo: false,
+		range: options.range,
+		rangeLabel: spec.label,
+		unit: spec.unit,
+		startAt,
+		endAt,
+		fetchedAt: new Date(nowMs).toISOString(),
+		setup,
+		errorMessage,
+		summary: null,
+		series: [],
+		pages: [],
+		sections: [],
+		topics: [],
+		referrers: [],
+		browsers: [],
+		os: [],
+		devices: [],
+		countries: []
+	});
+
+	if (!config.trackingConfigured || !config.umami) {
+		return emptyShell('not_configured');
+	}
+
+	if (!config.apiConfigured) {
+		return emptyShell('missing_credentials');
+	}
+
+	const fetchImpl = options.fetchImpl ?? fetch;
+	let auth = await resolveUmamiBearerToken(config, fetchImpl, false);
+	if (!auth.ok) {
+		return emptyShell('error', auth.message);
+	}
+
+	const websiteId = config.umami.websiteId;
+	const baseParams = {
+		startAt,
+		endAt,
+		timezone: config.timezone
+	};
+
+	let statsRes = await umamiGetJson(
+		config,
+		auth.token,
+		`/websites/${websiteId}/stats`,
+		{ ...baseParams, compare: 'prev' },
+		fetchImpl
+	);
+
+	if (!statsRes.ok && statsRes.status === 401 && config.authMode === 'login') {
+		clearUmamiAuthCache();
+		auth = await resolveUmamiBearerToken(config, fetchImpl, true);
+		if (!auth.ok) {
+			return emptyShell('error', auth.message);
+		}
+		statsRes = await umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/stats`,
+			{ ...baseParams, compare: 'prev' },
+			fetchImpl
+		);
+	}
+
+	if (!statsRes.ok) {
+		const message =
+			statsRes.status === 401 || statsRes.status === 403
+				? `Umami-API hat den Zugriff abgelehnt (HTTP ${statsRes.status}). Bitte Token oder Zugangsdaten prüfen.`
+				: statsRes.status === 404
+					? 'Die konfigurierte UMAMI_WEBSITE_ID wurde in Umami nicht gefunden (HTTP 404).'
+					: `Umami-API lieferte einen Fehler (HTTP ${statsRes.status}).`;
+		return emptyShell('error', message);
+	}
+
+	const [
+		activeRes,
+		seriesRes,
+		pagesPathRes,
+		referrersRes,
+		browsersRes,
+		osRes,
+		devicesRes,
+		countriesRes
+	] = await Promise.all([
+		umamiGetJson(config, auth.token, `/websites/${websiteId}/active`, {}, fetchImpl),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/pageviews`,
+			{ ...baseParams, unit: spec.unit },
+			fetchImpl
+		),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'path', limit: 30 },
+			fetchImpl
+		),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'referrer', limit: 15 },
+			fetchImpl
+		),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'browser', limit: 10 },
+			fetchImpl
+		),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'os', limit: 10 },
+			fetchImpl
+		),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'device', limit: 10 },
+			fetchImpl
+		),
+		umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'country', limit: 12 },
+			fetchImpl
+		)
+	]);
+
+	let effectivePagesRaw: unknown = pagesPathRes.ok ? pagesPathRes.data : [];
+	if (!pagesPathRes.ok || (Array.isArray(pagesPathRes.data) && pagesPathRes.data.length === 0)) {
+		const fallbackUrlRes = await umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/metrics`,
+			{ ...baseParams, type: 'url', limit: 30 },
+			fetchImpl
+		);
+		if (fallbackUrlRes.ok && Array.isArray(fallbackUrlRes.data) && fallbackUrlRes.data.length > 0) {
+			effectivePagesRaw = fallbackUrlRes.data;
+		}
+	}
+
+	const summary = normalizeUmamiStatsResponse(
+		statsRes.data,
+		activeRes.ok ? activeRes.data : null
+	);
+	const series = seriesRes.ok ? normalizeUmamiSeriesResponse(seriesRes.data) : [];
+	const rawPages = normalizeUmamiMetricsResponse(effectivePagesRaw, {
+		emptyLabel: '/',
+		limit: 30
+	});
+	const { pages, sections, topics } = enrichPagesWithPosts(rawPages, options.posts);
+
+	return {
+		status: 'ready',
+		demo: false,
+		range: options.range,
+		rangeLabel: spec.label,
+		unit: spec.unit,
+		startAt,
+		endAt,
+		fetchedAt: new Date(nowMs).toISOString(),
+		setup,
+		errorMessage: null,
+		summary,
+		series,
+		pages,
+		sections,
+		topics,
+		referrers: referrersRes.ok
+			? normalizeUmamiMetricsResponse(referrersRes.data, {
+					emptyLabel: 'Direkt / ohne Referrer',
+					limit: 12
+				})
+			: [],
+		browsers: browsersRes.ok
+			? normalizeUmamiMetricsResponse(browsersRes.data, {
+					emptyLabel: 'Unbekannt',
+					limit: 8
+				})
+			: [],
+		os: osRes.ok
+			? normalizeUmamiMetricsResponse(osRes.data, {
+					emptyLabel: 'Unbekannt',
+					limit: 8
+				})
+			: [],
+		devices: devicesRes.ok
+			? normalizeUmamiMetricsResponse(devicesRes.data, {
+					emptyLabel: 'Unbekannt',
+					limit: 6
+				})
+			: [],
+		countries: countriesRes.ok
+			? normalizeUmamiMetricsResponse(countriesRes.data, {
+					emptyLabel: 'Unbekannt',
+					limit: 10
+				})
+			: []
+	};
+}

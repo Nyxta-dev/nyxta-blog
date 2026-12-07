@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { beforeNavigate, replaceState } from '$app/navigation';
+	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import type { Folder, Post, PostComment } from '#lib/server/db';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
 	import {
@@ -529,6 +529,13 @@
 				shortcut: 'Strg+\\',
 				keywords: ['seitenleiste', 'sidebar', 'fokus', 'zen'],
 				run: toggleSidebar
+			},
+			{
+				id: 'open-analytics',
+				label: 'Statistik (Umami) öffnen',
+				hint: '/cms/analytics',
+				keywords: ['statistik', 'umami', 'analytics', 'reichweite', 'besucher', 'aufrufe', 'dashboard'],
+				run: () => void goto('/cms/analytics')
 			},
 			{
 				id: 'toggle-theme',
@@ -1899,6 +1906,21 @@
 					<NyxtaLogo size="xs" decorative />
 				</a>
 				<div class="sb-header-actions">
+					<a
+						href="/cms/analytics"
+						class="icon-btn"
+						title="Statistik (Umami)"
+						aria-label="Statistik (Umami) öffnen"
+					>
+						<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<path
+								d="M2.5 13.5h11M4.25 11V8M8 11V4.5M11.75 11V6.5"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+							/>
+						</svg>
+					</a>
 					<button
 						type="button"
 						class="sb-new-btn"
