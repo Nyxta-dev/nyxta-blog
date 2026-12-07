@@ -35,6 +35,9 @@ Datum der letzten fachlichen Prüfung (`JJJJ-MM-TT`) und Prüfintervall (z. B. `
 Die fortlaufende Nummerierung eines veröffentlichten **Beitrags** (z. B. `#01`).
 _Avoid_: Heft, Edition, Nummer
 
+**Änderungsentwurf** (`draft_revision`):
+Eine unveröffentlichte Überarbeitung eines bereits veröffentlichten **Inhalts**, die im CMS bearbeitet, per `?preview=draft` in der Vorschau geprüft, verworfen oder gezielt live geschaltet werden kann, ohne die bestehende veröffentlichte Version vorzeitig zu verändern.
+
 **Ordner**:
 Ein hierarchischer Container im CMS, der **Beiträge** für die Redaktion und die Git-Ablage strukturiert.
 _Avoid_: Kategorie, Verzeichnis, Tag

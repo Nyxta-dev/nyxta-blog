@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import type { Post, PostComment } from './db';
+import { getEditablePostFields } from '#lib/contentModel';
 
 export interface CollabPeerSummary {
 	clientId: number;
@@ -137,16 +138,17 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 function toSeedPost(post: Post): CollabSeedPost {
+	const editable = getEditablePostFields(post);
 	return {
-		title: post.title,
-		slug: post.slug,
-		excerpt: post.excerpt,
-		topic: post.topic,
-		tags: Array.isArray(post.tags) ? [...post.tags] : [],
-		folder_id: post.folder_id,
-		cover_image: post.cover_image,
-		cover_caption: post.cover_caption,
-		body_md: post.body_md
+		title: editable.title,
+		slug: editable.slug,
+		excerpt: editable.excerpt,
+		topic: editable.topic,
+		tags: Array.isArray(editable.tags) ? [...editable.tags] : [],
+		folder_id: editable.folder_id,
+		cover_image: editable.cover_image,
+		cover_caption: editable.cover_caption,
+		body_md: editable.body_md
 	};
 }
 
@@ -211,12 +213,13 @@ class CollabHub {
 
 	private getOrCreateRoom(post: Post): CollabRoom {
 		this.pruneExpiredRooms();
+		const seed = toSeedPost(post);
 		const existing = this.rooms.get(post.id);
 		if (existing) {
 			if (
 				existing.peers.size === 0 &&
 				existing.seeded &&
-				post.body_md.trim().length > 0 &&
+				seed.body_md.trim().length > 0 &&
 				isYDocContentEmpty(existing.ydoc)
 			) {
 				this.clearSeedTimer(existing);
@@ -224,7 +227,7 @@ class CollabHub {
 				this.rooms.delete(post.id);
 			} else {
 				if (!existing.seeded) {
-					existing.seedPost = toSeedPost(post);
+					existing.seedPost = seed;
 				}
 				existing.emptySince = null;
 				existing.lastActivity = Date.now();
@@ -237,7 +240,7 @@ class CollabHub {
 			seeded: false,
 			seederClientId: null,
 			seedTimer: null,
-			seedPost: toSeedPost(post),
+			seedPost: seed,
 			peers: new Map(),
 			awarenessByClient: new Map(),
 			emptySince: null,
@@ -455,14 +458,15 @@ class CollabHub {
 	notifySaved(post: Post, savedBy: string) {
 		const room = this.rooms.get(post.id);
 		if (!room) return;
-		room.seedPost = toSeedPost(post);
+		const seed = toSeedPost(post);
+		room.seedPost = seed;
 		if (room.peers.size === 0) {
 			this.clearSeedTimer(room);
 			room.ydoc.destroy();
 			this.rooms.delete(post.id);
 			return;
 		}
-		if (room.seeded && post.body_md.trim().length > 0 && isYDocContentEmpty(room.ydoc)) {
+		if (room.seeded && seed.body_md.trim().length > 0 && isYDocContentEmpty(room.ydoc)) {
 			this.resetRoom(post.id, 'external_update');
 			return;
 		}
