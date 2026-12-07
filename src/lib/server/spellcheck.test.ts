@@ -25,13 +25,15 @@ describe('spellcheck config & status', () => {
 			OPENROUTER_MODEL: 'anthropic/claude-sonnet-4.5',
 			OPENROUTER_BASE_URL: 'https://proxy.example.com/v1/',
 			OPENROUTER_TIMEOUT_MS: '999999',
+			OPENROUTER_REASONING_EFFORT: 'low',
 			PUBLIC_SITE_URL: 'https://nyxta.dev'
 		});
 		expect(cfg).toEqual({
 			apiKey: 'sk-or-test',
 			model: 'anthropic/claude-sonnet-4.5',
 			baseUrl: 'https://proxy.example.com/v1',
-			timeoutMs: 120_000,
+			timeoutMs: 180_000,
+			reasoningEffort: 'low',
 			siteUrl: 'https://nyxta.dev'
 		});
 	});
@@ -174,9 +176,11 @@ describe('runSpellcheck (OpenRouter HTTP integration)', () => {
 		expect((init1?.headers as Record<string, string>).Authorization).toBe('Bearer sk-or-test-key');
 		expect((init1?.headers as Record<string, string>)['HTTP-Referer']).toBe('https://nyxta.dev');
 		expect(JSON.parse(String(init1?.body)).response_format).toEqual({ type: 'json_object' });
+		expect(JSON.parse(String(init1?.body)).reasoning).toEqual({ enabled: false });
 
 		const [, init2] = fetchMock.mock.calls[1];
 		expect(JSON.parse(String(init2?.body)).response_format).toBeUndefined();
+		expect(JSON.parse(String(init2?.body)).reasoning).toBeUndefined();
 
 		expect(result.model).toBe(DEFAULT_OPENROUTER_MODEL);
 		expect(result.issues).toHaveLength(1);

@@ -2,9 +2,11 @@ import type { PostCommentCategory } from './db';
 
 export const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 export const DEFAULT_OPENROUTER_MODEL = 'google/gemini-2.5-flash';
-export const DEFAULT_OPENROUTER_TIMEOUT_MS = 45_000;
+export const DEFAULT_OPENROUTER_TIMEOUT_MS = 90_000;
 export const MAX_SPELLCHECK_INPUT_CHARS = 80_000;
 export const MAX_SPELLCHECK_ISSUES = 40;
+
+export type OpenRouterReasoningEffort = 'none' | 'low' | 'medium' | 'high';
 
 export const AI_SPELLCHECK_AUTHOR_NAME = 'KI-Lektorat';
 export const AI_SPELLCHECK_AUTHOR_HANDLE = 'ai-spellcheck';
@@ -19,6 +21,7 @@ export interface SpellcheckConfig {
 	model: string;
 	baseUrl: string;
 	timeoutMs: number;
+	reasoningEffort: OpenRouterReasoningEffort;
 	siteUrl: string;
 }
 
@@ -56,11 +59,14 @@ export function getSpellcheckConfig(env: NodeJS.ProcessEnv = process.env): Spell
 	);
 	const rawTimeout = Number.parseInt(env.OPENROUTER_TIMEOUT_MS || '', 10);
 	const timeoutMs = Number.isFinite(rawTimeout)
-		? Math.max(5_000, Math.min(120_000, rawTimeout))
+		? Math.max(5_000, Math.min(180_000, rawTimeout))
 		: DEFAULT_OPENROUTER_TIMEOUT_MS;
+	const rawEffort = (env.OPENROUTER_REASONING_EFFORT || '').trim().toLowerCase();
+	const reasoningEffort: OpenRouterReasoningEffort =
+		rawEffort === 'low' || rawEffort === 'medium' || rawEffort === 'high' ? rawEffort : 'none';
 	const siteUrl = (env.PUBLIC_SITE_URL || '').trim() || 'https://nyxta.dev';
 
-	return { apiKey, model, baseUrl, timeoutMs, siteUrl };
+	return { apiKey, model, baseUrl, timeoutMs, reasoningEffort, siteUrl };
 }
 
 export function getSpellcheckStatus(env: NodeJS.ProcessEnv = process.env): SpellcheckStatus {
@@ -330,7 +336,7 @@ Antworte ausschließlich mit validem JSON in exakt diesem Format:
       "quote": "exakter unveränderter Textausschnitt (ca. 2 bis 7 Wörter rund um den Fehler, ohne Markdown-Zeichen)",
       "suggestion": "exakt derselbe Ausschnitt mit korrigiertem Fehler",
       "category": "rechtschreibung",
-      "explanation": "Kurze, sachliche Begründung auf Deutsch (max. 1 Satz)"
+      "explanation": "Kurze, sachliche Begründung in natürlichem Deutsch (max. 1 Satz, keine englischen Grammatikbegriffe)"
     }
   ]
 }
@@ -367,7 +373,7 @@ async function callOpenRouter(
 	config: SpellcheckConfig,
 	promptText: string,
 	title: string | undefined,
-	useJsonResponseFormat: boolean,
+	useOptionalParams: boolean,
 	fetchImpl: typeof fetch
 ): Promise<Response> {
 	const controller = new AbortController();
@@ -385,8 +391,12 @@ async function callOpenRouter(
 			{ role: 'user', content: userMessage }
 		]
 	};
-	if (useJsonResponseFormat) {
+	if (useOptionalParams) {
 		body.response_format = { type: 'json_object' };
+		body.reasoning =
+			config.reasoningEffort === 'none'
+				? { enabled: false }
+				: { effort: config.reasoningEffort };
 	}
 
 	try {
