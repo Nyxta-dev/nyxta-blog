@@ -2,8 +2,6 @@
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { formatGermanDate, formatIssueNumber } from '#lib/slug';
 	import {
-		CONTENT_TYPES,
-		SECTION_CONFIGS,
 		mitreAttackUrl,
 		type LicenseInfo,
 		type SectionConfig
@@ -68,21 +66,6 @@
 </svelte:head>
 
 <div class="wrap section-shell">
-	<nav class="section-tabs" aria-label="Bibliotheksbereiche">
-		{#each CONTENT_TYPES as t (t)}
-			{@const cfg = SECTION_CONFIGS[t]}
-			<a
-				href={cfg.path}
-				class="section-tab"
-				class:section-tab--active={cfg.type === section.type}
-				aria-current={cfg.type === section.type ? 'page' : undefined}
-			>
-				{cfg.label}
-			</a>
-		{/each}
-		<a href="/suche" class="section-tab section-tab--search">Gesamtsuche</a>
-	</nav>
-
 	<header class="section-head">
 		<div class="section-head-main">
 			<h1 class="section-title">{section.label}</h1>
@@ -344,47 +327,6 @@
 		padding-bottom: 80px;
 	}
 
-	.section-tabs {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		padding-bottom: var(--space-6);
-		border-bottom: 1px solid var(--line-hairline);
-		margin-bottom: var(--space-8);
-	}
-
-	.section-tab {
-		display: inline-flex;
-		align-items: center;
-		min-height: 32px;
-		padding: 0 12px;
-		border-radius: var(--radius-xs);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-page);
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--ink-secondary);
-		transition:
-			border-color 140ms var(--ease),
-			color 140ms var(--ease),
-			background-color 140ms var(--ease);
-	}
-
-	.section-tab:hover {
-		border-color: var(--line-control);
-		color: var(--ink-primary);
-	}
-
-	.section-tab--active {
-		border-color: var(--accent);
-		background-color: var(--accent-soft);
-		color: var(--accent);
-	}
-
-	.section-tab--search {
-		margin-left: auto;
-	}
-
 	.section-head {
 		display: flex;
 		flex-wrap: wrap;
@@ -640,9 +582,6 @@
 		.item-row {
 			grid-template-columns: 1fr;
 			gap: var(--space-2);
-		}
-		.section-tab--search {
-			margin-left: 0;
 		}
 	}
 </style>
