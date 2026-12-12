@@ -1,5 +1,5 @@
 import type { RequestHandler } from './$types';
-import { listPublishedPosts } from '#lib/server/db';
+import { getVisibleContentTypes, listPublishedPosts } from '#lib/server/db';
 import { contentUrlForItem } from '#lib/contentModel';
 
 function escapeXml(value: string): string {
@@ -13,7 +13,9 @@ function escapeXml(value: string): string {
 
 export const GET: RequestHandler = async () => {
 	const siteUrl = (process.env.PUBLIC_SITE_URL || 'https://nyxta.dev').replace(/\/+$/, '');
-	const posts = await listPublishedPosts();
+	const [rawPosts, visibleTypes] = await Promise.all([listPublishedPosts(), getVisibleContentTypes()]);
+	const visibleSet = new Set(visibleTypes);
+	const posts = rawPosts.filter((p) => visibleSet.has(p.type));
 
 	const items = posts
 		.map((post) => {

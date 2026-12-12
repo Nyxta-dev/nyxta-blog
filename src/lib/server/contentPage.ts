@@ -1,6 +1,8 @@
 import { error, redirect } from '@sveltejs/kit';
 import {
 	getPostBySlug,
+	getVisibleContentTypes,
+	isSectionVisible,
 	listDrawingUploadSummaries,
 	listFolders,
 	listMitreTechniques,
@@ -36,7 +38,22 @@ export interface FolderFilterOption {
 	count: number;
 }
 
-export async function loadSectionOverview(type: ContentType, url: URL) {
+export async function loadSectionOverview(
+	type: ContentType,
+	url: URL,
+	options: {
+		includeHidden?: boolean;
+		setHeaders?: (headers: Record<string, string>) => void;
+	} = {}
+) {
+	const visible = await isSectionVisible(type);
+	if (!visible && !options.includeHidden) {
+		error(404, 'Bereich nicht gefunden');
+	}
+	if (!visible) {
+		options.setHeaders?.({ 'Cache-Control': 'private, no-store' });
+	}
+
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';
 	const activeFolder = url.searchParams.get('folder')?.trim() || '';
 	const activeTag = url.searchParams.get('tag')?.trim() || '';
@@ -85,6 +102,7 @@ export async function loadSectionOverview(type: ContentType, url: URL) {
 
 	return {
 		section: SECTION_CONFIGS[type],
+		sectionHidden: !visible,
 		items: enriched,
 		totalInSection: allOfType.length,
 		activeTopic,
@@ -106,7 +124,10 @@ export async function loadContentDetail(options: {
 	url: URL;
 	setHeaders?: (headers: Record<string, string>) => void;
 }) {
-	const rawPost = await getPostBySlug(options.slug, options.includeDrafts);
+	const [rawPost, visibleTypes] = await Promise.all([
+		getPostBySlug(options.slug, options.includeDrafts),
+		getVisibleContentTypes()
+	]);
 	if (!rawPost) {
 		error(404, 'Inhalt nicht gefunden');
 	}
@@ -117,7 +138,13 @@ export async function loadContentDetail(options: {
 		hasUpdateDraft(rawPost);
 	const post = wantsDraftPreview ? applyDraftRevisionToPost(rawPost) : rawPost;
 
-	if (post.status !== 'published' || wantsDraftPreview) {
+	const visibleSet = new Set<ContentType>(visibleTypes);
+	const sectionVisible = visibleSet.has(post.type);
+	if (!sectionVisible && !options.includeDrafts) {
+		error(404, 'Inhalt nicht gefunden');
+	}
+
+	if (post.status !== 'published' || wantsDraftPreview || !sectionVisible) {
 		options.setHeaders?.({ 'Cache-Control': 'private, no-store' });
 	}
 
@@ -130,11 +157,14 @@ export async function loadContentDetail(options: {
 		);
 	}
 
-	const [allPublished, drawingUploads, folders] = await Promise.all([
+	const [rawAllPublished, drawingUploads, folders] = await Promise.all([
 		listPublishedPosts(),
 		listDrawingUploadSummaries(),
 		listFolders()
 	]);
+	const allPublished = options.includeDrafts
+		? rawAllPublished
+		: rawAllPublished.filter((p) => visibleSet.has(p.type));
 	const drawingUploadUrls = new Set(drawingUploads.map((u) => u.url));
 	const glossaryEntries = allPublished.filter((p) => p.type === 'glossar');
 
@@ -219,6 +249,7 @@ export async function loadContentDetail(options: {
 
 	return {
 		section: SECTION_CONFIGS[post.type],
+		sectionHidden: !sectionVisible,
 		post: {
 			...post,
 			canonicalPath: contentUrlForItem(post),
@@ -243,12 +274,21 @@ export async function loadContentDetail(options: {
 }
 
 export async function serveMarkdownPost(slug: string, includeDrafts: boolean): Promise<Response> {
-	const [post, folders] = await Promise.all([getPostBySlug(slug, includeDrafts), listFolders()]);
+	const [post, folders, visibleTypes] = await Promise.all([
+		getPostBySlug(slug, includeDrafts),
+		listFolders(),
+		getVisibleContentTypes()
+	]);
 	if (!post) {
+		error(404, 'Inhalt nicht gefunden');
+	}
+	const sectionVisible = visibleTypes.includes(post.type);
+	if (!sectionVisible && !includeDrafts) {
 		error(404, 'Inhalt nicht gefunden');
 	}
 	const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
 	return markdownResponse(formatPostAsMarkdown(post, undefined, { folderPath }), {
-		'Cache-Control': post.status === 'published' ? 'public, max-age=120' : 'private, no-store'
+		'Cache-Control':
+			post.status === 'published' && sectionVisible ? 'public, max-age=120' : 'private, no-store'
 	});
 }
