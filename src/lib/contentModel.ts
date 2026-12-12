@@ -27,6 +27,46 @@ export const DEFAULT_TOPICS = [
 
 export const COMPLIANCE_TOPIC_NAME = 'Compliance und Governance';
 
+export const SECTION_SHORT_CODES: Record<ContentType, string> = {
+	beitrag: 'BTG',
+	glossar: 'GLS',
+	'use-case': 'UC',
+	regel: 'RGL',
+	vorlage: 'VRL',
+	leitfaden: 'LTF'
+};
+
+export type SectionVisibilityMap = Record<ContentType, boolean>;
+
+export interface SectionSettingRecord {
+	type: ContentType;
+	visible: boolean;
+	updated_at: string;
+}
+
+export function defaultSectionVisibilityMap(): SectionVisibilityMap {
+	return {
+		beitrag: true,
+		glossar: true,
+		'use-case': true,
+		regel: true,
+		vorlage: true,
+		leitfaden: true
+	};
+}
+
+export function normalizeSectionVisibilityMap(raw: unknown): SectionVisibilityMap {
+	const defaults = defaultSectionVisibilityMap();
+	if (!raw || typeof raw !== 'object') return defaults;
+	const obj = raw as Record<string, unknown>;
+	for (const type of CONTENT_TYPES) {
+		if (typeof obj[type] === 'boolean') {
+			defaults[type] = obj[type];
+		}
+	}
+	return defaults;
+}
+
 export interface SectionConfig {
 	type: ContentType;
 	segment: string;
@@ -721,3 +761,123 @@ export function validateContentRecord(
 		warnings
 	};
 }
+
+export interface CmsTemplateRecord {
+	id: number;
+	slug: string;
+	name: string;
+	description: string;
+	type: ContentType;
+	topic: string;
+	tags: string[];
+	review_interval: string | null;
+	license: string;
+	meta: ContentMeta;
+	body_md: string;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface CmsTemplateInput {
+	slug?: string;
+	name: string;
+	description?: string;
+	type: ContentType;
+	topic?: string;
+	tags?: string[];
+	review_interval?: string | null;
+	license?: string;
+	meta?: ContentMeta;
+	body_md: string;
+}
+
+export const DEFAULT_CMS_TEMPLATES: readonly CmsTemplateInput[] = [
+	{
+		slug: 'use-case-standard',
+		name: 'Use Case (Standard)',
+		description: 'Strukturiertes Erkennungsszenario mit Ziel, Datenquellen, Logik, Fehlalarmen und Reaktion.',
+		type: 'use-case',
+		topic: 'Detection Engineering',
+		tags: ['use-case'],
+		review_interval: '6m',
+		license: 'CC-BY-SA-4.0',
+		meta: {
+			severity: 'mittel',
+			maturity: 'entwurf',
+			data_sources: ['Windows Security Events', 'Firewall-Logs'],
+			mitre_attack: ['T1078'],
+			false_positives: ['Wartungsfenster', 'Automatisierte Scanner']
+		},
+		body_md: [
+			'## Ziel',
+			'',
+			'Welches Angriffs- oder Fehlverhalten soll dieser Use Case zuverlässig sichtbar machen?',
+			'',
+			'## Datenquellen',
+			'',
+			'- Logquelle / Sensor (benötigte Felder und Event-IDs)',
+			'- Mindestaufbewahrung und Zeitabgleich',
+			'',
+			'## Erkennungslogik',
+			'',
+			'- Relevante Ereignisse und Schwellenwerte',
+			'- Korrelation und Zeitfenster',
+			'- Ausnahmeliste für bekannte Dienste',
+			'',
+			'## Bekannte Fehlalarme',
+			'',
+			'- Typische harmlose Auslöser und wie sie im Triage-Prozess ausgeschlossen werden',
+			'',
+			'## Reaktion (Playbook)',
+			'',
+			'1. Betroffenen Host, Account und Kontextdaten prüfen',
+			'2. Aktivität gegen erwartetes Normalverhalten verifizieren',
+			'3. Bei Bestätigung an Incident Response eskalieren'
+		].join('\n')
+	},
+	{
+		slug: 'regel-sigma-standard',
+		name: 'Erkennungsregel (Sigma)',
+		description: 'Vorlage für Sigma- und SIEM-Regeln mit Logik, Regeldatei, Testumgebung und Tuning-Hinweisen.',
+		type: 'regel',
+		topic: 'Detection Engineering',
+		tags: ['sigma', 'regel'],
+		review_interval: '6m',
+		license: 'Apache-2.0',
+		meta: {
+			format: 'Sigma',
+			rule_file: 'rules/sigma/beispiel-regel.yml',
+			tested_with: ['Elastic 8.x', 'Sigma CLI'],
+			mitre_attack: ['T1110']
+		},
+		body_md: [
+			'## Überblick',
+			'',
+			'Kurze Beschreibung, welche Aktivität die Regel erkennt und in welcher Umgebung sie eingesetzt wird.',
+			'',
+			'## Voraussetzungen & Logfelder',
+			'',
+			'- Benötigtes Logschema (z. B. Windows Security / Sysmon / Zeek)',
+			'- Erforderliche Felder und Normalisierung',
+			'',
+			'## Regeldefinition',
+			'',
+			'```yaml',
+			'title: Beispiel-Erkennungsregel',
+			'status: experimental',
+			'logsource:',
+			'  category: authentication',
+			'detection:',
+			'  selection:',
+			'    event.outcome: failure',
+			'  condition: selection',
+			'level: medium',
+			'```',
+			'',
+			'## Tests & Tuning',
+			'',
+			'- Getestete Logbeispiele und erwartete Fehlalarme',
+			'- Empfohlene Filter für produktiven Betrieb'
+		].join('\n')
+	}
+];

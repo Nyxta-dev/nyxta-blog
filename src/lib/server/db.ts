@@ -17,20 +17,28 @@ import { buildFolderBreadcrumb, buildFolderPathSegments, wouldCreateFolderCycle,
 import { normalizeDrawCrop, type DrawCropRect } from '#lib/drawTypes';
 import { normalizeTags } from '#lib/tags';
 import {
+	CONTENT_TYPES,
+	DEFAULT_CMS_TEMPLATES,
 	DEFAULT_TOPICS,
 	defaultLicenseForType,
+	defaultSectionVisibilityMap,
 	normalizeAiAssist,
 	normalizeContentMeta,
 	normalizeContentStatus,
 	normalizeContentType,
 	normalizeReviewedAt,
+	normalizeSectionVisibilityMap,
 	normalizeSlugList,
 	normalizeStringList,
 	parseReviewInterval,
 	type AiAssistLevel,
+	type CmsTemplateInput,
+	type CmsTemplateRecord,
 	type ContentMeta,
 	type ContentStatus,
-	type ContentType
+	type ContentType,
+	type SectionSettingRecord,
+	type SectionVisibilityMap
 } from '#lib/contentModel';
 
 export type { Folder };
@@ -231,7 +239,10 @@ interface LocalStoreFile {
 	nextIssueNumber: number;
 	nextFolderId: number;
 	nextTopicId: number;
+	nextTemplateId?: number;
 	topics: TopicRecord[];
+	sectionSettings?: SectionVisibilityMap;
+	cmsTemplates?: CmsTemplateRecord[];
 	folders: Folder[];
 	posts: Post[];
 	uploads: Array<
@@ -349,6 +360,51 @@ function seedDefaultTopics(now: string, existingPosts: Post[] = []): TopicRecord
 	return topics;
 }
 
+function normalizeCmsTemplateRecord(raw: Partial<CmsTemplateRecord>, fallbackId = 1, now = new Date().toISOString()): CmsTemplateRecord {
+	const type = normalizeContentType(raw.type);
+	const name = String(raw.name ?? 'Neue Vorlage').trim() || 'Neue Vorlage';
+	const rawSlug = typeof raw.slug === 'string' && raw.slug.trim() ? raw.slug.trim() : slugify(name);
+	return {
+		id: Number(raw.id ?? fallbackId),
+		slug: isValidSlug(rawSlug) ? rawSlug : slugify(name) || `vorlage-${fallbackId}`,
+		name,
+		description: String(raw.description ?? ''),
+		type,
+		topic: String(raw.topic ?? DEFAULT_TOPICS[0]).trim() || DEFAULT_TOPICS[0],
+		tags: normalizeTags(raw.tags),
+		review_interval: parseReviewInterval(raw.review_interval)?.normalized ?? null,
+		license: (raw.license ? String(raw.license).trim() : '') || defaultLicenseForType(type),
+		meta: normalizeContentMeta(raw.meta),
+		body_md: String(raw.body_md ?? ''),
+		created_at: String(raw.created_at ?? now),
+		updated_at: String(raw.updated_at ?? now)
+	};
+}
+
+function seedDefaultCmsTemplates(now: string): CmsTemplateRecord[] {
+	return DEFAULT_CMS_TEMPLATES.map((tpl, idx) =>
+		normalizeCmsTemplateRecord(
+			{
+				id: idx + 1,
+				slug: tpl.slug,
+				name: tpl.name,
+				description: tpl.description ?? '',
+				type: tpl.type,
+				topic: tpl.topic ?? DEFAULT_TOPICS[0],
+				tags: tpl.tags ?? [],
+				review_interval: tpl.review_interval ?? '12m',
+				license: tpl.license ?? defaultLicenseForType(tpl.type),
+				meta: tpl.meta ?? {},
+				body_md: tpl.body_md,
+				created_at: now,
+				updated_at: now
+			},
+			idx + 1,
+			now
+		)
+	);
+}
+
 function readLocalStore(): LocalStoreFile {
 	const filePath = getLocalStorePath();
 	if (!fs.existsSync(filePath)) {
@@ -386,12 +442,16 @@ function readLocalStore(): LocalStoreFile {
 				)
 			: [];
 		const topics = seedDefaultTopics(now, seeded);
+		const cmsTemplates = seedDefaultCmsTemplates(now);
 		const initial: LocalStoreFile = {
 			nextPostId: seeded.length + 1,
 			nextIssueNumber: seeded.length + 1,
 			nextFolderId: 1,
 			nextTopicId: topics.length + 1,
+			nextTemplateId: cmsTemplates.length + 1,
 			topics,
+			sectionSettings: defaultSectionVisibilityMap(),
+			cmsTemplates,
 			folders: [],
 			posts: seeded,
 			uploads: [],
@@ -422,13 +482,20 @@ function readLocalStore(): LocalStoreFile {
 		topics = seedDefaultTopics(now, posts);
 	}
 	const maxTopicId = topics.reduce((m, t) => Math.max(m, t.id), 0);
+	const cmsTemplates: CmsTemplateRecord[] = Array.isArray(parsed.cmsTemplates)
+		? parsed.cmsTemplates.map((tpl, idx) => normalizeCmsTemplateRecord(tpl, idx + 1, now))
+		: seedDefaultCmsTemplates(now);
+	const maxTemplateId = cmsTemplates.reduce((m, t) => Math.max(m, t.id), 0);
 
 	return {
 		nextPostId: parsed.nextPostId ?? posts.length + 1,
 		nextIssueNumber: parsed.nextIssueNumber ?? posts.length + 1,
 		nextFolderId: parsed.nextFolderId ?? maxFolderId + 1,
 		nextTopicId: parsed.nextTopicId ?? maxTopicId + 1,
+		nextTemplateId: parsed.nextTemplateId ?? maxTemplateId + 1,
 		topics,
+		sectionSettings: normalizeSectionVisibilityMap(parsed.sectionSettings),
+		cmsTemplates,
 		folders,
 		posts,
 		uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
@@ -587,6 +654,28 @@ async function ensureInitialized(): Promise<void> {
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 
+			CREATE TABLE IF NOT EXISTS section_settings (
+				type TEXT PRIMARY KEY,
+				visible BOOLEAN NOT NULL DEFAULT TRUE,
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
+
+			CREATE TABLE IF NOT EXISTS cms_templates (
+				id SERIAL PRIMARY KEY,
+				slug TEXT UNIQUE NOT NULL,
+				name TEXT NOT NULL,
+				description TEXT NOT NULL DEFAULT '',
+				type TEXT NOT NULL DEFAULT 'use-case',
+				topic TEXT NOT NULL DEFAULT 'Detection Engineering',
+				tags TEXT[] NOT NULL DEFAULT '{}',
+				review_interval TEXT,
+				license TEXT NOT NULL DEFAULT 'CC-BY-SA-4.0',
+				meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+				body_md TEXT NOT NULL DEFAULT '',
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
+
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'comment';
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS category TEXT;
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion TEXT;
@@ -623,6 +712,36 @@ async function ensureInitialized(): Promise<void> {
 					[t, slugify(t) || `thema-${order}`, order]
 				);
 				order++;
+			}
+		}
+
+		for (const type of CONTENT_TYPES) {
+			await db.query(
+				`INSERT INTO section_settings (type, visible) VALUES ($1, TRUE) ON CONFLICT (type) DO NOTHING`,
+				[type]
+			);
+		}
+
+		const tplCountRes = await db.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM cms_templates');
+		if (Number(tplCountRes.rows[0]?.count || '0') === 0) {
+			for (const tpl of DEFAULT_CMS_TEMPLATES) {
+				await db.query(
+					`INSERT INTO cms_templates (slug, name, description, type, topic, tags, review_interval, license, meta, body_md)
+					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+					 ON CONFLICT (slug) DO NOTHING`,
+					[
+						tpl.slug || slugify(tpl.name),
+						tpl.name,
+						tpl.description ?? '',
+						tpl.type,
+						tpl.topic ?? DEFAULT_TOPICS[0],
+						normalizeTags(tpl.tags),
+						tpl.review_interval ?? '12m',
+						tpl.license ?? defaultLicenseForType(tpl.type),
+						JSON.stringify(normalizeContentMeta(tpl.meta)),
+						tpl.body_md
+					]
+				);
 			}
 		}
 
@@ -1675,17 +1794,21 @@ export async function clearContentForRebuild(): Promise<void> {
 		store.posts = [];
 		store.folders = [];
 		store.topics = [];
+		store.sectionSettings = defaultSectionVisibilityMap();
+		store.cmsTemplates = [];
 		store.repoAssets = [];
 		store.comments = [];
 		store.nextPostId = 1;
 		store.nextIssueNumber = 1;
 		store.nextFolderId = 1;
 		store.nextTopicId = 1;
+		store.nextTemplateId = 1;
 		writeLocalStore(store);
 		return;
 	}
 	const db = getPool();
-	await db.query('TRUNCATE TABLE post_comments, posts, folders, topics, repo_assets RESTART IDENTITY CASCADE');
+	await db.query('TRUNCATE TABLE post_comments, posts, folders, topics, cms_templates, repo_assets RESTART IDENTITY CASCADE');
+	await db.query('UPDATE section_settings SET visible = TRUE, updated_at = NOW()');
 }
 
 // ============================================================================
@@ -2538,4 +2661,307 @@ export async function deletePostComment(postId: number, commentId: string): Prom
 		postId
 	]);
 	return (res.rowCount ?? 0) > 0;
+}
+
+// ============================================================================
+// Section Visibility Settings (sections.json)
+// ============================================================================
+
+export async function listSectionSettings(): Promise<SectionSettingRecord[]> {
+	await ensureInitialized();
+	const now = new Date().toISOString();
+	if (getDbMode() === 'local') {
+		const map = normalizeSectionVisibilityMap(readLocalStore().sectionSettings);
+		return CONTENT_TYPES.map((type) => ({
+			type,
+			visible: map[type],
+			updated_at: now
+		}));
+	}
+	const res = await getPool().query('SELECT type, visible, updated_at FROM section_settings');
+	const byType = new Map<ContentType, SectionSettingRecord>();
+	for (const row of res.rows) {
+		const t = normalizeContentType(row.type);
+		byType.set(t, {
+			type: t,
+			visible: Boolean(row.visible),
+			updated_at: row.updated_at ? new Date(String(row.updated_at)).toISOString() : now
+		});
+	}
+	return CONTENT_TYPES.map((type) => byType.get(type) ?? { type, visible: true, updated_at: now });
+}
+
+export async function getVisibleContentTypes(): Promise<ContentType[]> {
+	const settings = await listSectionSettings();
+	return settings.filter((s) => s.visible).map((s) => s.type);
+}
+
+export async function isSectionVisible(type: ContentType): Promise<boolean> {
+	const settings = await listSectionSettings();
+	return settings.find((s) => s.type === type)?.visible ?? true;
+}
+
+export async function setSectionVisibility(
+	type: ContentType,
+	visible: boolean
+): Promise<SectionSettingRecord[]> {
+	return replaceSectionSettingsFromGit({ [type]: visible }, true);
+}
+
+export async function replaceSectionSettingsFromGit(
+	partial: Partial<Record<ContentType, boolean>>,
+	mergeWithCurrent = false
+): Promise<SectionSettingRecord[]> {
+	await ensureInitialized();
+	const current = mergeWithCurrent
+		? await listSectionSettings()
+		: CONTENT_TYPES.map((type) => ({ type, visible: true, updated_at: new Date().toISOString() }));
+	const nextMap = defaultSectionVisibilityMap();
+	for (const item of current) {
+		nextMap[item.type] = item.visible;
+	}
+	for (const type of CONTENT_TYPES) {
+		if (typeof partial[type] === 'boolean') {
+			nextMap[type] = partial[type]!;
+		}
+	}
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		store.sectionSettings = nextMap;
+		writeLocalStore(store);
+		return listSectionSettings();
+	}
+
+	const db = getPool();
+	for (const type of CONTENT_TYPES) {
+		await db.query(
+			`INSERT INTO section_settings (type, visible, updated_at)
+			 VALUES ($1, $2, NOW())
+			 ON CONFLICT (type) DO UPDATE SET visible = EXCLUDED.visible, updated_at = NOW()`,
+			[type, nextMap[type]]
+		);
+	}
+	return listSectionSettings();
+}
+
+// ============================================================================
+// CMS Authoring Templates / Blueprints (cms-templates/*.md)
+// ============================================================================
+
+function mapPgCmsTemplate(row: Record<string, unknown>): CmsTemplateRecord {
+	const type = normalizeContentType(row.type);
+	return {
+		id: Number(row.id),
+		slug: String(row.slug),
+		name: String(row.name),
+		description: String(row.description ?? ''),
+		type,
+		topic: String(row.topic ?? DEFAULT_TOPICS[0]),
+		tags: normalizeTags(row.tags),
+		review_interval: parseReviewInterval(row.review_interval)?.normalized ?? null,
+		license: (row.license ? String(row.license).trim() : '') || defaultLicenseForType(type),
+		meta: normalizeContentMeta(row.meta),
+		body_md: String(row.body_md ?? ''),
+		created_at: new Date(String(row.created_at)).toISOString(),
+		updated_at: new Date(String(row.updated_at)).toISOString()
+	};
+}
+
+export async function listCmsTemplates(): Promise<CmsTemplateRecord[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return [...(readLocalStore().cmsTemplates ?? [])].sort((a, b) =>
+			a.type.localeCompare(b.type) || a.name.localeCompare(b.name, 'de', { sensitivity: 'base' })
+		);
+	}
+	const res = await getPool().query('SELECT * FROM cms_templates ORDER BY type ASC, name ASC, id ASC');
+	return res.rows.map(mapPgCmsTemplate);
+}
+
+export async function getCmsTemplateById(id: number): Promise<CmsTemplateRecord | null> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return (readLocalStore().cmsTemplates ?? []).find((t) => t.id === id) ?? null;
+	}
+	const res = await getPool().query('SELECT * FROM cms_templates WHERE id = $1 LIMIT 1', [id]);
+	return res.rows[0] ? mapPgCmsTemplate(res.rows[0]) : null;
+}
+
+export async function createCmsTemplate(input: CmsTemplateInput): Promise<CmsTemplateRecord> {
+	await ensureInitialized();
+	const name = input.name.trim().slice(0, 120);
+	if (!name) throw new Error('Vorlagenname darf nicht leer sein');
+	const type = normalizeContentType(input.type);
+	const description = (input.description ?? '').trim().slice(0, 400);
+	const topic = (input.topic ?? DEFAULT_TOPICS[0]).trim() || DEFAULT_TOPICS[0];
+	const tags = normalizeTags(input.tags);
+	const reviewInterval = parseReviewInterval(input.review_interval)?.normalized ?? null;
+	const license = (input.license ?? '').trim() || defaultLicenseForType(type);
+	const meta = normalizeContentMeta(input.meta);
+	const bodyMd = String(input.body_md ?? '');
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.cmsTemplates ?? [];
+		const existingSlugs = new Set(list.map((t) => t.slug));
+		const baseSlug = input.slug?.trim() ? slugify(input.slug.trim()) : slugify(name);
+		const slug = resolveUniqueSlug(baseSlug, existingSlugs, 'vorlage');
+		const record: CmsTemplateRecord = {
+			id: (store.nextTemplateId ?? 1),
+			slug,
+			name,
+			description,
+			type,
+			topic,
+			tags,
+			review_interval: reviewInterval,
+			license,
+			meta,
+			body_md: bodyMd,
+			created_at: now,
+			updated_at: now
+		};
+		store.nextTemplateId = record.id + 1;
+		store.cmsTemplates = [...list, record];
+		writeLocalStore(store);
+		return record;
+	}
+
+	const db = getPool();
+	const slugRows = await db.query<{ slug: string }>('SELECT slug FROM cms_templates');
+	const existingSlugs = new Set(slugRows.rows.map((r) => r.slug));
+	const baseSlug = input.slug?.trim() ? slugify(input.slug.trim()) : slugify(name);
+	const slug = resolveUniqueSlug(baseSlug, existingSlugs, 'vorlage');
+	const res = await db.query(
+		`INSERT INTO cms_templates (slug, name, description, type, topic, tags, review_interval, license, meta, body_md)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+		 RETURNING *`,
+		[slug, name, description, type, topic, tags, reviewInterval, license, JSON.stringify(meta), bodyMd]
+	);
+	return mapPgCmsTemplate(res.rows[0]);
+}
+
+export async function updateCmsTemplate(
+	id: number,
+	input: Partial<CmsTemplateInput>
+): Promise<CmsTemplateRecord | null> {
+	await ensureInitialized();
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.cmsTemplates ?? [];
+		const idx = list.findIndex((t) => t.id === id);
+		if (idx === -1) return null;
+		const cur = list[idx];
+		const nextName = input.name !== undefined ? input.name.trim().slice(0, 120) : cur.name;
+		if (!nextName) throw new Error('Vorlagenname darf nicht leer sein');
+		const nextType = input.type !== undefined ? normalizeContentType(input.type) : cur.type;
+		const existingSlugs = new Set(list.filter((t) => t.id !== id).map((t) => t.slug));
+		let nextSlug = cur.slug;
+		if (input.slug !== undefined && input.slug.trim()) {
+			nextSlug = resolveUniqueSlug(slugify(input.slug.trim()), existingSlugs, 'vorlage');
+		}
+		const updated: CmsTemplateRecord = {
+			...cur,
+			slug: nextSlug,
+			name: nextName,
+			description: input.description !== undefined ? input.description.trim().slice(0, 400) : cur.description,
+			type: nextType,
+			topic: input.topic !== undefined ? input.topic.trim() || DEFAULT_TOPICS[0] : cur.topic,
+			tags: input.tags !== undefined ? normalizeTags(input.tags) : cur.tags,
+			review_interval:
+				input.review_interval !== undefined
+					? parseReviewInterval(input.review_interval)?.normalized ?? null
+					: cur.review_interval,
+			license:
+				input.license !== undefined
+					? input.license.trim() || defaultLicenseForType(nextType)
+					: cur.license,
+			meta: input.meta !== undefined ? normalizeContentMeta(input.meta) : cur.meta,
+			body_md: input.body_md !== undefined ? String(input.body_md) : cur.body_md,
+			updated_at: now
+		};
+		list[idx] = updated;
+		store.cmsTemplates = list;
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const db = getPool();
+	const curRes = await db.query('SELECT * FROM cms_templates WHERE id = $1 LIMIT 1', [id]);
+	if (!curRes.rows[0]) return null;
+	const cur = mapPgCmsTemplate(curRes.rows[0]);
+	const nextName = input.name !== undefined ? input.name.trim().slice(0, 120) : cur.name;
+	if (!nextName) throw new Error('Vorlagenname darf nicht leer sein');
+	const nextType = input.type !== undefined ? normalizeContentType(input.type) : cur.type;
+	let nextSlug = cur.slug;
+	if (input.slug !== undefined && input.slug.trim()) {
+		const slugRows = await db.query<{ slug: string }>('SELECT slug FROM cms_templates WHERE id <> $1', [id]);
+		nextSlug = resolveUniqueSlug(
+			slugify(input.slug.trim()),
+			new Set(slugRows.rows.map((r) => r.slug)),
+			'vorlage'
+		);
+	}
+	const nextDesc = input.description !== undefined ? input.description.trim().slice(0, 400) : cur.description;
+	const nextTopic = input.topic !== undefined ? input.topic.trim() || DEFAULT_TOPICS[0] : cur.topic;
+	const nextTags = input.tags !== undefined ? normalizeTags(input.tags) : cur.tags;
+	const nextInterval =
+		input.review_interval !== undefined
+			? parseReviewInterval(input.review_interval)?.normalized ?? null
+			: cur.review_interval;
+	const nextLicense =
+		input.license !== undefined ? input.license.trim() || defaultLicenseForType(nextType) : cur.license;
+	const nextMeta = input.meta !== undefined ? normalizeContentMeta(input.meta) : cur.meta;
+	const nextBody = input.body_md !== undefined ? String(input.body_md) : cur.body_md;
+
+	const res = await db.query(
+		`UPDATE cms_templates
+		 SET slug = $1, name = $2, description = $3, type = $4, topic = $5, tags = $6, review_interval = $7, license = $8, meta = $9::jsonb, body_md = $10, updated_at = NOW()
+		 WHERE id = $11
+		 RETURNING *`,
+		[
+			nextSlug,
+			nextName,
+			nextDesc,
+			nextType,
+			nextTopic,
+			nextTags,
+			nextInterval,
+			nextLicense,
+			JSON.stringify(nextMeta),
+			nextBody,
+			id
+		]
+	);
+	return res.rows[0] ? mapPgCmsTemplate(res.rows[0]) : null;
+}
+
+export async function deleteCmsTemplate(id: number): Promise<boolean> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.cmsTemplates ?? [];
+		const next = list.filter((t) => t.id !== id);
+		if (next.length === list.length) return false;
+		store.cmsTemplates = next;
+		writeLocalStore(store);
+		return true;
+	}
+	const res = await getPool().query('DELETE FROM cms_templates WHERE id = $1', [id]);
+	return (res.rowCount ?? 0) > 0;
+}
+
+export async function seedDefaultCmsTemplatesIfEmpty(): Promise<CmsTemplateRecord[]> {
+	await ensureInitialized();
+	const current = await listCmsTemplates();
+	if (current.length > 0) return current;
+	const created: CmsTemplateRecord[] = [];
+	for (const tpl of DEFAULT_CMS_TEMPLATES) {
+		created.push(await createCmsTemplate(tpl));
+	}
+	return created;
 }

@@ -46,7 +46,7 @@
 {:else}
 	<div class="site-shell">
 		<a href="#main-content" class="skip-link">Zum Inhalt springen</a>
-		<Masthead session={data.session} />
+		<Masthead session={data.session} visibleSections={data.visibleSections} />
 		<main id="main-content" class="site-main" tabindex="-1">
 			{@render children()}
 		</main>

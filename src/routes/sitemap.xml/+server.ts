@@ -1,11 +1,11 @@
 import type { RequestHandler } from './$types';
-import { listPublishedPosts } from '#lib/server/db';
+import { getVisibleContentTypes, listPublishedPosts } from '#lib/server/db';
 import { buildSitemapXml } from '#lib/server/sitemap';
 
 export const GET: RequestHandler = async () => {
 	const siteUrl = process.env.PUBLIC_SITE_URL || 'https://nyxta.dev';
-	const posts = await listPublishedPosts();
-	const xml = buildSitemapXml(siteUrl, posts);
+	const [posts, visibleTypes] = await Promise.all([listPublishedPosts(), getVisibleContentTypes()]);
+	const xml = buildSitemapXml(siteUrl, posts, visibleTypes);
 
 	return new Response(xml, {
 		headers: {

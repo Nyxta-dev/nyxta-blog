@@ -1,14 +1,21 @@
 import {
 	clearContentForRebuild as dbClearContentForRebuild,
+	createCmsTemplate as dbCreateCmsTemplate,
 	createFolder as dbCreateFolder,
 	createPost as dbCreatePost,
+	deleteCmsTemplate as dbDeleteCmsTemplate,
 	deletePost as dbDeletePost,
 	deleteRepoAsset as dbDeleteRepoAsset,
 	listAllPosts as dbListAllPosts,
+	listCmsTemplates as dbListCmsTemplates,
 	listConfiguredTopics as dbListConfiguredTopics,
 	listFolders as dbListFolders,
+	listSectionSettings as dbListSectionSettings,
+	replaceSectionSettingsFromGit as dbReplaceSectionSettingsFromGit,
 	replaceTopicsFromGit as dbReplaceTopicsFromGit,
 	saveRepoAsset as dbSaveRepoAsset,
+	seedDefaultCmsTemplatesIfEmpty as dbSeedDefaultCmsTemplatesIfEmpty,
+	updateCmsTemplate as dbUpdateCmsTemplate,
 	updatePost as dbUpdatePost,
 	type Folder,
 	type FolderInput,
@@ -20,20 +27,32 @@ import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
 import { tagsEqual } from '#lib/tags';
 import { slugify } from '#lib/slug';
 import {
+	CONTENT_TYPES,
 	DEFAULT_TOPICS,
+	defaultSectionVisibilityMap,
 	formatValidationIssue,
-	validateContentRecord
+	validateContentRecord,
+	type CmsTemplateInput,
+	type CmsTemplateRecord,
+	type ContentType,
+	type SectionSettingRecord
 } from '#lib/contentModel';
 import { formatPostAsMarkdown, getPublicSiteUrl } from './agentMarkdown';
 import { collectLinkWarnings } from './linking';
 import { mimeTypeForDownloadFilename } from './security';
 import {
+	SECTIONS_CONFIG_GIT_PATH,
 	TOPICS_CONFIG_GIT_PATH,
 	extractPushChanges,
+	formatSectionsConfigJson,
+	formatTemplateForGit,
 	formatTopicsConfigJson,
 	isManagedGitAssetPath,
 	isManagedGitMarkdownPath,
+	isManagedGitTemplatePath,
 	parseGitMarkdownFile,
+	parseGitTemplateFile,
+	parseSectionsConfigJson,
 	parseTopicsConfigJson,
 	type ParsedFolderSegment
 } from './gitMarkdown';
@@ -92,6 +111,14 @@ export interface GitPullStore {
 	listFolders: () => Promise<Folder[]>;
 	listConfiguredTopics?: () => Promise<TopicRecord[]>;
 	replaceTopicsFromGit?: (topicNames: string[]) => Promise<TopicRecord[]>;
+	replaceSectionSettingsFromGit?: (
+		settings: Partial<Record<ContentType, boolean>>
+	) => Promise<SectionSettingRecord[]>;
+	listCmsTemplates?: () => Promise<CmsTemplateRecord[]>;
+	createCmsTemplate?: (input: CmsTemplateInput) => Promise<CmsTemplateRecord>;
+	updateCmsTemplate?: (id: number, input: Partial<CmsTemplateInput>) => Promise<CmsTemplateRecord | null>;
+	deleteCmsTemplate?: (id: number) => Promise<boolean>;
+	seedDefaultCmsTemplatesIfEmpty?: () => Promise<CmsTemplateRecord[]>;
 	createFolder: (input: FolderInput) => Promise<Folder>;
 	createPost: (input: PostInput) => Promise<Post>;
 	updatePost: (id: number, input: Partial<PostInput>) => Promise<Post | null>;
@@ -106,6 +133,12 @@ const DEFAULT_PULL_STORE: GitPullStore = {
 	listFolders: dbListFolders,
 	listConfiguredTopics: dbListConfiguredTopics,
 	replaceTopicsFromGit: dbReplaceTopicsFromGit,
+	replaceSectionSettingsFromGit: dbReplaceSectionSettingsFromGit,
+	listCmsTemplates: dbListCmsTemplates,
+	createCmsTemplate: dbCreateCmsTemplate,
+	updateCmsTemplate: dbUpdateCmsTemplate,
+	deleteCmsTemplate: dbDeleteCmsTemplate,
+	seedDefaultCmsTemplatesIfEmpty: dbSeedDefaultCmsTemplatesIfEmpty,
 	createFolder: dbCreateFolder,
 	createPost: dbCreatePost,
 	updatePost: dbUpdatePost,
@@ -295,7 +328,9 @@ async function deleteRemoteFile(
 interface RemoteTreeInventory {
 	markdownPaths: string[];
 	assetPaths: string[];
+	templatePaths: string[];
 	hasTopicsConfig: boolean;
+	hasSectionsConfig: boolean;
 }
 
 async function listManagedRemoteTree(
@@ -310,31 +345,49 @@ async function listManagedRemoteTree(
 		signal: AbortSignal.timeout(12_000)
 	});
 	if (res.status === 404 || res.status === 409) {
-		return { markdownPaths: [], assetPaths: [], hasTopicsConfig: false };
+		return {
+			markdownPaths: [],
+			assetPaths: [],
+			templatePaths: [],
+			hasTopicsConfig: false,
+			hasSectionsConfig: false
+		};
 	}
 	if (!res.ok) {
 		if (throwOnError) {
 			throw new Error(`GitHub Tree GET ${res.status} für ${cfg.repo}@${cfg.branch}`);
 		}
-		return { markdownPaths: [], assetPaths: [], hasTopicsConfig: false };
+		return {
+			markdownPaths: [],
+			assetPaths: [],
+			templatePaths: [],
+			hasTopicsConfig: false,
+			hasSectionsConfig: false
+		};
 	}
 	const data = (await res.json()) as {
 		tree?: Array<{ path?: string; type?: string }>;
 	};
 	const markdownPaths: string[] = [];
 	const assetPaths: string[] = [];
+	const templatePaths: string[] = [];
 	let hasTopicsConfig = false;
+	let hasSectionsConfig = false;
 	for (const item of data.tree ?? []) {
 		if (item.type !== 'blob' || typeof item.path !== 'string') continue;
 		if (item.path === TOPICS_CONFIG_GIT_PATH) {
 			hasTopicsConfig = true;
+		} else if (item.path === SECTIONS_CONFIG_GIT_PATH) {
+			hasSectionsConfig = true;
 		} else if (isManagedGitMarkdownPath(item.path)) {
 			markdownPaths.push(item.path);
 		} else if (isManagedGitAssetPath(item.path)) {
 			assetPaths.push(item.path);
+		} else if (isManagedGitTemplatePath(item.path)) {
+			templatePaths.push(item.path);
 		}
 	}
-	return { markdownPaths, assetPaths, hasTopicsConfig };
+	return { markdownPaths, assetPaths, templatePaths, hasTopicsConfig, hasSectionsConfig };
 }
 
 function recordSuccess(
@@ -388,6 +441,127 @@ export async function syncTopicsToGit(
 	} catch (err) {
 		const errorMsg = recordError(err);
 		return { synced: false, skipped: false, path: TOPICS_CONFIG_GIT_PATH, error: errorMsg };
+	}
+}
+
+export async function syncSectionSettingsToGit(
+	settings: SectionSettingRecord[],
+	options: {
+		actor?: string;
+		fetchImpl?: typeof fetch;
+		config?: GitSyncConfig | null;
+	} = {}
+): Promise<GitSyncResult> {
+	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
+	if (!cfg) {
+		return { synced: false, skipped: true, path: SECTIONS_CONFIG_GIT_PATH };
+	}
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const actor = (options.actor || 'cms').replace(/[\r\n]/g, ' ').trim();
+	const map = defaultSectionVisibilityMap();
+	for (const s of settings) {
+		map[s.type] = s.visible;
+	}
+	const content = formatSectionsConfigJson(map);
+
+	try {
+		const putRes = await putRemoteFile(
+			cfg,
+			SECTIONS_CONFIG_GIT_PATH,
+			content,
+			`cms: update ${SECTIONS_CONFIG_GIT_PATH} (${actor})`,
+			fetchImpl
+		);
+		recordSuccess(putRes.commitUrl, 'push');
+		return {
+			synced: true,
+			skipped: false,
+			unchanged: putRes.unchanged,
+			path: SECTIONS_CONFIG_GIT_PATH,
+			commitUrl: putRes.commitUrl
+		};
+	} catch (err) {
+		const errorMsg = recordError(err);
+		return { synced: false, skipped: false, path: SECTIONS_CONFIG_GIT_PATH, error: errorMsg };
+	}
+}
+
+export function buildGitTemplatePath(tpl: Pick<CmsTemplateRecord, 'id' | 'slug'>): string {
+	const safeSlug = tpl.slug.replace(/[^a-z0-9-]/g, '') || `vorlage-${tpl.id}`;
+	return `cms-templates/${safeSlug}.md`;
+}
+
+export async function syncTemplateToGit(
+	tpl: CmsTemplateRecord,
+	options: {
+		previousPath?: string | null;
+		actor?: string;
+		fetchImpl?: typeof fetch;
+		config?: GitSyncConfig | null;
+	} = {}
+): Promise<GitSyncResult> {
+	const nextPath = buildGitTemplatePath(tpl);
+	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
+	if (!cfg) {
+		return { synced: false, skipped: true, path: nextPath };
+	}
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const actor = (options.actor || 'cms').replace(/[\r\n]/g, ' ').trim();
+	const content = formatTemplateForGit(tpl);
+
+	try {
+		const putRes = await putRemoteFile(
+			cfg,
+			nextPath,
+			content,
+			`cms: ${nextPath} (${actor})`,
+			fetchImpl
+		);
+		if (options.previousPath && options.previousPath !== nextPath) {
+			await deleteRemoteFile(
+				cfg,
+				options.previousPath,
+				`cms: move ${options.previousPath} -> ${nextPath} (${actor})`,
+				fetchImpl
+			);
+		}
+		recordSuccess(putRes.commitUrl, 'push');
+		return {
+			synced: true,
+			skipped: false,
+			unchanged: putRes.unchanged,
+			path: nextPath,
+			commitUrl: putRes.commitUrl
+		};
+	} catch (err) {
+		const errorMsg = recordError(err);
+		return { synced: false, skipped: false, path: nextPath, error: errorMsg };
+	}
+}
+
+export async function deleteTemplateFromGit(
+	tpl: Pick<CmsTemplateRecord, 'id' | 'slug'>,
+	options: {
+		actor?: string;
+		fetchImpl?: typeof fetch;
+		config?: GitSyncConfig | null;
+	} = {}
+): Promise<GitSyncResult> {
+	const targetPath = buildGitTemplatePath(tpl);
+	const cfg = options.config !== undefined ? options.config : getGitSyncConfig();
+	if (!cfg) {
+		return { synced: false, skipped: true, path: targetPath };
+	}
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const actor = (options.actor || 'cms').replace(/[\r\n]/g, ' ').trim();
+
+	try {
+		await deleteRemoteFile(cfg, targetPath, `cms: delete ${targetPath} (${actor})`, fetchImpl);
+		recordSuccess(null, 'push');
+		return { synced: true, skipped: false, path: targetPath };
+	} catch (err) {
+		const errorMsg = recordError(err);
+		return { synced: false, skipped: false, path: targetPath, error: errorMsg };
 	}
 }
 
@@ -476,6 +650,8 @@ export async function syncAllPostsToGit(
 	folders: Folder[],
 	options: {
 		topics?: TopicRecord[];
+		sectionSettings?: SectionSettingRecord[];
+		templates?: CmsTemplateRecord[];
 		actor?: string;
 		fetchImpl?: typeof fetch;
 		config?: GitSyncConfig | null;
@@ -507,6 +683,24 @@ export async function syncAllPostsToGit(
 		if (topicRes.error) errors.push(topicRes.error);
 	}
 
+	if (options.sectionSettings && options.sectionSettings.length > 0) {
+		const secRes = await syncSectionSettingsToGit(options.sectionSettings, {
+			actor,
+			fetchImpl,
+			config: cfg
+		});
+		if (secRes.error) errors.push(secRes.error);
+	}
+
+	const expectedTemplatePaths = new Set<string>();
+	if (options.templates) {
+		for (const tpl of options.templates) {
+			expectedTemplatePaths.add(buildGitTemplatePath(tpl));
+			const tplRes = await syncTemplateToGit(tpl, { actor, fetchImpl, config: cfg });
+			if (tplRes.error) errors.push(tplRes.error);
+		}
+	}
+
 	for (const post of posts) {
 		const expected = buildGitPostPath(post, folders);
 		expectedPaths.add(expected);
@@ -532,6 +726,19 @@ export async function syncAllPostsToGit(
 						fetchImpl
 					);
 					if (removed) deletedCount++;
+				}
+			}
+			if (options.templates) {
+				for (const remoteTplPath of inventory.templatePaths) {
+					if (!expectedTemplatePaths.has(remoteTplPath)) {
+						const removed = await deleteRemoteFile(
+							cfg,
+							remoteTplPath,
+							`cms: prune ${remoteTplPath} (${actor})`,
+							fetchImpl
+						);
+						if (removed) deletedCount++;
+					}
 				}
 			}
 		} catch (err) {
@@ -616,7 +823,10 @@ async function pullPathsFromGit(
 	options: {
 		upsertAssetPaths?: string[];
 		removedAssetPaths?: string[];
+		upsertTemplatePaths?: string[];
+		removedTemplatePaths?: string[];
 		syncTopicsConfig?: boolean;
+		syncSectionsConfig?: boolean;
 		defaultAuthorName?: string;
 		defaultAuthorHandle?: string;
 		commitUrl?: string | null;
@@ -634,7 +844,7 @@ async function pullPathsFromGit(
 	const errors: string[] = [];
 	const warnings: string[] = [];
 
-	// 1. Pull topics.json first so the validator uses up-to-date configured topics
+	// 1. Pull topics.json and sections.json first so validator & visibility are up-to-date
 	if (options.syncTopicsConfig && store.replaceTopicsFromGit) {
 		try {
 			const topicsFile = await fetchRemoteFile(cfg, TOPICS_CONFIG_GIT_PATH, fetchImpl);
@@ -644,6 +854,22 @@ async function pullPathsFromGit(
 					await store.replaceTopicsFromGit(parsedTopics);
 				} else {
 					warnings.push(`${TOPICS_CONFIG_GIT_PATH} (topics): Ungültiges JSON-Format, Standardthemen bleiben aktiv.`);
+				}
+			}
+		} catch (err) {
+			errors.push(recordError(err));
+		}
+	}
+
+	if (options.syncSectionsConfig && store.replaceSectionSettingsFromGit) {
+		try {
+			const secFile = await fetchRemoteFile(cfg, SECTIONS_CONFIG_GIT_PATH, fetchImpl);
+			if (secFile?.contentUtf8) {
+				const parsedSections = parseSectionsConfigJson(secFile.contentUtf8);
+				if (parsedSections) {
+					await store.replaceSectionSettingsFromGit(parsedSections);
+				} else {
+					warnings.push(`${SECTIONS_CONFIG_GIT_PATH} (sections): Ungültiges JSON-Format, bestehende Bereichssichtbarkeit bleibt aktiv.`);
 				}
 			}
 		} catch (err) {
@@ -870,6 +1096,41 @@ async function pullPathsFromGit(
 		}
 	}
 
+	// 4b. Sync managed CMS authoring templates (cms-templates/*.md)
+	if (store.listCmsTemplates && store.createCmsTemplate && store.updateCmsTemplate) {
+		const existingTemplates = await store.listCmsTemplates();
+		const upsertedTemplateSlugs = new Set<string>();
+		for (const tplPath of options.upsertTemplatePaths ?? []) {
+			if (!isManagedGitTemplatePath(tplPath)) continue;
+			try {
+				const remote = await fetchRemoteFile(cfg, tplPath, fetchImpl);
+				if (!remote || remote.contentUtf8 === null) continue;
+				const parsedTpl = parseGitTemplateFile(tplPath, remote.contentUtf8);
+				upsertedTemplateSlugs.add(parsedTpl.slug);
+				const existing = existingTemplates.find((t) => t.slug === parsedTpl.slug);
+				if (!existing) {
+					const created = await store.createCmsTemplate(parsedTpl);
+					existingTemplates.push(created);
+				} else {
+					await store.updateCmsTemplate(existing.id, parsedTpl);
+				}
+			} catch (err) {
+				errors.push(recordError(err));
+			}
+		}
+		if (store.deleteCmsTemplate) {
+			for (const removedTplPath of options.removedTemplatePaths ?? []) {
+				if (!isManagedGitTemplatePath(removedTplPath)) continue;
+				const stemSlug = slugify(removedTplPath.split('/').pop()?.replace(/\.md$/i, '') || '');
+				if (!stemSlug || upsertedTemplateSlugs.has(stemSlug)) continue;
+				const existing = existingTemplates.find((t) => t.slug === stemSlug);
+				if (existing) {
+					await store.deleteCmsTemplate(existing.id);
+				}
+			}
+		}
+	}
+
 	// 5. Cross-link & guide step warnings (Issues #5, #6)
 	const linkWarnings = collectLinkWarnings(
 		posts.map((p) => ({
@@ -936,7 +1197,9 @@ export async function pullAllPostsFromGit(
 		const inventory = await listManagedRemoteTree(cfg, fetchImpl, true);
 		return await pullPathsFromGit(cfg, inventory.markdownPaths, [], {
 			upsertAssetPaths: inventory.assetPaths,
+			upsertTemplatePaths: inventory.templatePaths,
 			syncTopicsConfig: inventory.hasTopicsConfig,
+			syncSectionsConfig: inventory.hasSectionsConfig,
 			defaultAuthorName: options.defaultAuthorName,
 			defaultAuthorHandle: options.defaultAuthorHandle,
 			siteUrl: options.siteUrl,
@@ -999,9 +1262,14 @@ export async function rebuildAllFromGit(
 		if (!inventory.hasTopicsConfig && store.replaceTopicsFromGit) {
 			await store.replaceTopicsFromGit([...DEFAULT_TOPICS]);
 		}
+		if (inventory.templatePaths.length === 0 && store.seedDefaultCmsTemplatesIfEmpty) {
+			await store.seedDefaultCmsTemplatesIfEmpty();
+		}
 		return await pullPathsFromGit(cfg, inventory.markdownPaths, [], {
 			upsertAssetPaths: inventory.assetPaths,
+			upsertTemplatePaths: inventory.templatePaths,
 			syncTopicsConfig: inventory.hasTopicsConfig,
+			syncSectionsConfig: inventory.hasSectionsConfig,
 			defaultAuthorName: options.defaultAuthorName,
 			defaultAuthorHandle: options.defaultAuthorHandle,
 			siteUrl: options.siteUrl,
@@ -1075,7 +1343,10 @@ export async function syncGitHubPushWebhook(
 		changes.removedPaths.length === 0 &&
 		changes.upsertAssetPaths.length === 0 &&
 		changes.removedAssetPaths.length === 0 &&
-		!changes.topicsChanged
+		changes.upsertTemplatePaths.length === 0 &&
+		changes.removedTemplatePaths.length === 0 &&
+		!changes.topicsChanged &&
+		!changes.sectionsChanged
 	) {
 		return {
 			configured: true,
@@ -1095,7 +1366,10 @@ export async function syncGitHubPushWebhook(
 	return await pullPathsFromGit(cfg, changes.upsertPaths, changes.removedPaths, {
 		upsertAssetPaths: changes.upsertAssetPaths,
 		removedAssetPaths: changes.removedAssetPaths,
+		upsertTemplatePaths: changes.upsertTemplatePaths,
+		removedTemplatePaths: changes.removedTemplatePaths,
 		syncTopicsConfig: changes.topicsChanged,
+		syncSectionsConfig: changes.sectionsChanged,
 		defaultAuthorName: changes.commitAuthorName,
 		defaultAuthorHandle: changes.commitAuthorHandle,
 		commitUrl: changes.headCommitUrl,

@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
-import { listPublishedPosts, listTags, listTopics } from '#lib/server/db';
+import { getVisibleContentTypes, listPublishedPosts } from '#lib/server/db';
 import { estimateReadingMinutes } from '#lib/server/markdown';
-import { CONTENT_TYPES, SECTION_CONFIGS, contentUrlForItem } from '#lib/contentModel';
+import { SECTION_CONFIGS, contentUrlForItem, type ContentType } from '#lib/contentModel';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';
@@ -9,18 +9,35 @@ export const load: PageServerLoad = async ({ url }) => {
 	const initialQuery = url.searchParams.get('q')?.trim() || '';
 	const hasFilter = Boolean(activeTopic || activeTag);
 
-	const [posts, topics, tags, allPublished] = await Promise.all([
+	const [visibleTypes, rawPosts, rawAllPublished] = await Promise.all([
+		getVisibleContentTypes(),
 		listPublishedPosts({
 			topic: activeTopic || undefined,
 			tag: activeTag || undefined
 		}),
-		listTopics(),
-		listTags(),
 		hasFilter ? listPublishedPosts() : Promise.resolve(null)
 	]);
 
-	const allForCounts = allPublished ?? posts;
-	const sections = CONTENT_TYPES.map((type) => ({
+	const visibleSet = new Set<ContentType>(visibleTypes);
+	const posts = rawPosts.filter((p) => visibleSet.has(p.type));
+	const allForCounts = (rawAllPublished ?? rawPosts).filter((p) => visibleSet.has(p.type));
+
+	const topicMap = new Map<string, number>();
+	const tagMap = new Map<string, number>();
+	for (const p of allForCounts) {
+		if (p.topic) topicMap.set(p.topic, (topicMap.get(p.topic) || 0) + 1);
+		for (const tg of p.tags ?? []) {
+			tagMap.set(tg, (tagMap.get(tg) || 0) + 1);
+		}
+	}
+	const topics = [...topicMap.entries()]
+		.map(([topic, count]) => ({ topic, count }))
+		.sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic, 'de'));
+	const tags = [...tagMap.entries()]
+		.map(([tag, count]) => ({ tag, count }))
+		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'de'));
+
+	const sections = visibleTypes.map((type) => ({
 		...SECTION_CONFIGS[type],
 		count: allForCounts.filter((p) => p.type === type).length
 	}));
