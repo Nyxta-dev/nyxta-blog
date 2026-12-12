@@ -2,6 +2,14 @@
 
 Minimal Swiss-editorial blog, knowledge library, and Markdown CMS for `nyxta.dev` (SvelteKit 5 + TypeScript + PostgreSQL or local JSON fallback).
 
+## Related Repositories
+
+The `nyxta.dev` platform spans three repositories under `Nyxta-dev`:
+
+- **`Nyxta-dev/nyxta-blog`** *(public, this repo)* — SvelteKit 5 web application, editorial frontend, Markdown CMS (`/cms`), two-way Git-Sync engine, and agent/Markdown endpoints (`/llms.txt`, `*.md`).
+- **`Nyxta-dev/nyxta-blog-content`** *(private)* — Source-of-truth Markdown content archive (`posts/`, `drafts/`, `topics.json`, `downloads/`, `rules/`) synced with `/cms` via `GIT_SYNC_REPO` (see `docs/adr/0003-content-model-and-git-source-of-truth.md` and `docs/notfallplan.md`).
+- **`Nyxta-dev/nyxta-blog-geruest`** *(private)* — Editorial planning and curriculum repository (`CONTEXT.md`, `docs/themenplan.md`, `docs/lernpfade.md`, `docs/strategie-und-issues.md`, bullet-point scaffolds in `plan/`, templates, and editorial agent rules). Consult it when accessible for planned content waves, learning paths, and editorial conventions.
+
 ## Stack & Key Files
 
 - **Design system:** `DESIGN.md` and `src/app.css` (Montserrat + IBM Plex Mono via `@fontsource`, Swiss ultramarine `#0040C1`).
