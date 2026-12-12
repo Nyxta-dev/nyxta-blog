@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import { isValidSlug, slugify } from '#lib/slug';
 import { normalizeTags } from '#lib/tags';
 import {
+	CONTENT_TYPES,
 	defaultLicenseForType,
+	isContentType,
 	normalizeAiAssist,
 	normalizeContentMeta,
 	normalizeContentStatus,
@@ -12,13 +14,17 @@ import {
 	normalizeStringList,
 	parseReviewInterval,
 	type AiAssistLevel,
+	type CmsTemplateInput,
+	type CmsTemplateRecord,
 	type ContentMeta,
 	type ContentStatus,
-	type ContentType
+	type ContentType,
+	type SectionVisibilityMap
 } from '#lib/contentModel';
 import { ALLOWED_DOWNLOAD_EXTENSIONS, sanitizeCoverImageUrl, sanitizeDownloadUrl } from './security';
 
 export const TOPICS_CONFIG_GIT_PATH = 'topics.json';
+export const SECTIONS_CONFIG_GIT_PATH = 'sections.json';
 
 export interface ParsedFolderSegment {
 	slug: string;
@@ -69,7 +75,10 @@ export interface GitHubPushChanges {
 	removedPaths: string[];
 	upsertAssetPaths: string[];
 	removedAssetPaths: string[];
+	upsertTemplatePaths: string[];
+	removedTemplatePaths: string[];
 	topicsChanged: boolean;
+	sectionsChanged: boolean;
 	commitAuthorName?: string;
 	commitAuthorHandle?: string;
 	headCommitUrl?: string | null;
@@ -103,6 +112,41 @@ export function isManagedGitAssetPath(filePath: string): boolean {
 	const dot = fileName.lastIndexOf('.');
 	if (dot === -1) return false;
 	return ALLOWED_DOWNLOAD_EXTENSIONS.has(fileName.slice(dot));
+}
+
+export function isManagedGitTemplatePath(filePath: string): boolean {
+	if (!filePath || filePath.startsWith('/') || filePath.includes('\\')) return false;
+	if (!filePath.endsWith('.md')) return false;
+	const segments = filePath.split('/');
+	if (segments.length !== 2 || segments[0] !== 'cms-templates') return false;
+	const file = segments[1];
+	return file.length > 3 && file !== '.md' && !file.startsWith('.') && !file.includes('..');
+}
+
+export function formatSectionsConfigJson(settings: SectionVisibilityMap): string {
+	return `${JSON.stringify({ sections: settings }, null, 2)}\n`;
+}
+
+export function parseSectionsConfigJson(raw: string): Partial<Record<ContentType, boolean>> | null {
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		if (!parsed || typeof parsed !== 'object') return null;
+		const root =
+			(parsed as { sections?: unknown }).sections && typeof (parsed as { sections?: unknown }).sections === 'object'
+				? ((parsed as { sections: Record<string, unknown> }).sections)
+				: (parsed as Record<string, unknown>);
+		const out: Partial<Record<ContentType, boolean>> = {};
+		let matched = false;
+		for (const type of CONTENT_TYPES) {
+			if (typeof root[type] === 'boolean') {
+				out[type] = root[type];
+				matched = true;
+			}
+		}
+		return matched ? out : null;
+	} catch {
+		return null;
+	}
 }
 
 export function formatTopicsConfigJson(topicNames: string[]): string {
@@ -462,6 +506,94 @@ export function parseGitMarkdownFile(
 	};
 }
 
+export function parseGitTemplateFile(
+	filePath: string,
+	rawContent: string
+): CmsTemplateInput & { slug: string } {
+	const { fields, body } = splitFrontmatter(rawContent);
+	const stem = filePath.split('/').pop()?.replace(/\.md$/i, '') || 'vorlage';
+	const stemSlug = slugify(stem) || 'vorlage';
+	const fmSlug = slugify(fields.get('slug') || '');
+	const slug = isValidSlug(stemSlug) ? stemSlug : isValidSlug(fmSlug) ? fmSlug : 'vorlage';
+	const name = (fields.get('name') || fields.get('title') || humanizeSlug(slug)).trim() || 'Neue Vorlage';
+	const description = (fields.get('description') || '').trim();
+	const type = normalizeContentType(fields.get('type'));
+	const topic = fields.get('topic')?.trim() || undefined;
+	const tags = fields.has('tags') ? normalizeTags(fields.get('tags')) : [];
+	const reviewInterval = parseReviewInterval(fields.get('review_interval'))?.normalized ?? null;
+	const license = fields.get('license')?.trim() || defaultLicenseForType(type);
+	const rawDownload = fields.get('download')?.trim() || undefined;
+	const safeDownload = rawDownload ? sanitizeDownloadUrl(rawDownload) ?? undefined : undefined;
+	const meta = normalizeContentMeta({
+		short: fields.get('short'),
+		aliases: fields.get('aliases'),
+		en_term: fields.get('en_term'),
+		data_sources: fields.get('data_sources'),
+		mitre_attack: fields.get('mitre_attack'),
+		severity: fields.get('severity'),
+		maturity: fields.get('maturity'),
+		false_positives: fields.get('false_positives'),
+		format: fields.get('format'),
+		rule_file: fields.get('rule_file'),
+		tested_with: fields.get('tested_with'),
+		download: safeDownload,
+		audience: fields.get('audience'),
+		steps: fields.get('steps'),
+		estimated_time: fields.get('estimated_time')
+	});
+	return {
+		slug,
+		name,
+		description,
+		type,
+		topic,
+		tags,
+		review_interval: reviewInterval,
+		license,
+		meta,
+		body_md: body.trim()
+	};
+}
+
+export function formatTemplateForGit(tpl: CmsTemplateRecord): string {
+	const esc = (v: string) => JSON.stringify(v);
+	const escArr = (arr: string[]) => `[${arr.map(esc).join(', ')}]`;
+	const lines = [
+		'---',
+		`name: ${esc(tpl.name)}`,
+		`slug: ${esc(tpl.slug)}`,
+		`type: ${esc(tpl.type)}`,
+		`topic: ${esc(tpl.topic)}`
+	];
+	if (tpl.description) lines.push(`description: ${esc(tpl.description)}`);
+	if (tpl.tags.length > 0) lines.push(`tags: ${escArr(tpl.tags)}`);
+	if (tpl.review_interval) lines.push(`review_interval: ${esc(tpl.review_interval)}`);
+	if (tpl.license) lines.push(`license: ${esc(tpl.license)}`);
+
+	const m = tpl.meta ?? {};
+	if (m.short) lines.push(`short: ${esc(m.short)}`);
+	if (m.aliases?.length) lines.push(`aliases: ${escArr(m.aliases)}`);
+	if (m.en_term) lines.push(`en_term: ${esc(m.en_term)}`);
+	if (m.data_sources?.length) lines.push(`data_sources: ${escArr(m.data_sources)}`);
+	if (m.mitre_attack?.length) lines.push(`mitre_attack: ${escArr(m.mitre_attack)}`);
+	if (m.severity) lines.push(`severity: ${esc(m.severity)}`);
+	if (m.maturity) lines.push(`maturity: ${esc(m.maturity)}`);
+	if (m.false_positives?.length) lines.push(`false_positives: ${escArr(m.false_positives)}`);
+	if (m.format) lines.push(`format: ${esc(m.format)}`);
+	if (m.rule_file) lines.push(`rule_file: ${esc(m.rule_file)}`);
+	if (m.tested_with?.length) lines.push(`tested_with: ${escArr(m.tested_with)}`);
+	if (m.download) lines.push(`download: ${esc(m.download)}`);
+	if (m.audience) lines.push(`audience: ${esc(m.audience)}`);
+	if (m.steps?.length) lines.push(`steps: ${escArr(m.steps)}`);
+	if (m.estimated_time) lines.push(`estimated_time: ${esc(m.estimated_time)}`);
+
+	lines.push('---', '');
+	if (tpl.body_md.trim()) {
+		lines.push(tpl.body_md.trim(), '');
+	}
+	return lines.join('\n');
+}
+
 interface GitHubCommitLike {
 	message?: unknown;
 	added?: unknown;
@@ -510,7 +642,10 @@ export function extractPushChanges(
 		removedPaths: [],
 		upsertAssetPaths: [],
 		removedAssetPaths: [],
-		topicsChanged: false
+		upsertTemplatePaths: [],
+		removedTemplatePaths: [],
+		topicsChanged: false,
+		sectionsChanged: false
 	});
 
 	if (!payload || typeof payload !== 'object') {
@@ -541,17 +676,22 @@ export function extractPushChanges(
 	// Track the final state of each managed path across commits in chronological order
 	const pathState = new Map<string, 'upsert' | 'remove'>();
 	const assetState = new Map<string, 'upsert' | 'remove'>();
+	const templateState = new Map<string, 'upsert' | 'remove'>();
 	let topicsChanged = false;
+	let sectionsChanged = false;
 
 	for (const commit of externalCommits) {
 		for (const p of asStringArray(commit.removed)) {
 			if (isManagedGitMarkdownPath(p)) pathState.set(p, 'remove');
 			else if (isManagedGitAssetPath(p)) assetState.set(p, 'remove');
+			else if (isManagedGitTemplatePath(p)) templateState.set(p, 'remove');
 		}
 		for (const p of [...asStringArray(commit.added), ...asStringArray(commit.modified)]) {
 			if (p === TOPICS_CONFIG_GIT_PATH) topicsChanged = true;
+			else if (p === SECTIONS_CONFIG_GIT_PATH) sectionsChanged = true;
 			else if (isManagedGitMarkdownPath(p)) pathState.set(p, 'upsert');
 			else if (isManagedGitAssetPath(p)) assetState.set(p, 'upsert');
+			else if (isManagedGitTemplatePath(p)) templateState.set(p, 'upsert');
 		}
 	}
 
@@ -567,6 +707,13 @@ export function extractPushChanges(
 	for (const [filePath, state] of assetState.entries()) {
 		if (state === 'upsert') upsertAssetPaths.push(filePath);
 		else removedAssetPaths.push(filePath);
+	}
+
+	const upsertTemplatePaths: string[] = [];
+	const removedTemplatePaths: string[] = [];
+	for (const [filePath, state] of templateState.entries()) {
+		if (state === 'upsert') upsertTemplatePaths.push(filePath);
+		else removedTemplatePaths.push(filePath);
 	}
 
 	const lastExternal = externalCommits[externalCommits.length - 1];
@@ -597,7 +744,10 @@ export function extractPushChanges(
 		removedPaths,
 		upsertAssetPaths,
 		removedAssetPaths,
+		upsertTemplatePaths,
+		removedTemplatePaths,
 		topicsChanged,
+		sectionsChanged,
 		commitAuthorName,
 		commitAuthorHandle,
 		headCommitUrl

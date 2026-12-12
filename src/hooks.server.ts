@@ -1,6 +1,6 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { resolveSession } from '#lib/server/auth';
-import { getPostBySlug, listFolders, listPublishedPosts } from '#lib/server/db';
+import { getPostBySlug, getVisibleContentTypes, listFolders, listPublishedPosts } from '#lib/server/db';
 import { buildFolderBreadcrumb } from '#lib/folders';
 import { getDrawPublicStatus } from '#lib/server/draw';
 import {
@@ -93,19 +93,26 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// Content negotiation for AI agents and CLI readers sending `Accept: text/markdown`
 	if (event.request.method === 'GET' && prefersMarkdown(event.request.headers.get('accept'))) {
 		const path = event.url.pathname;
+		const visibleTypes = await getVisibleContentTypes();
+		const visibleSet = new Set(visibleTypes);
+
 		if (path === '/' || path === '/suche') {
 			const rawType = event.url.searchParams.get('type')?.trim();
 			const filterType = rawType && isContentType(rawType) ? rawType : undefined;
-			const posts = await listPublishedPosts({
-				type: filterType,
-				topic: event.url.searchParams.get('topic') || undefined,
-				folder: event.url.searchParams.get('folder') || undefined,
-				tag: event.url.searchParams.get('tag') || undefined,
-				mitre: event.url.searchParams.get('mitre') || undefined,
-				q: event.url.searchParams.get('q') || undefined
-			});
+			const rawPosts =
+				filterType && !visibleSet.has(filterType)
+					? []
+					: await listPublishedPosts({
+							type: filterType,
+							topic: event.url.searchParams.get('topic') || undefined,
+							folder: event.url.searchParams.get('folder') || undefined,
+							tag: event.url.searchParams.get('tag') || undefined,
+							mitre: event.url.searchParams.get('mitre') || undefined,
+							q: event.url.searchParams.get('q') || undefined
+						});
+			const posts = rawPosts.filter((p) => visibleSet.has(p.type));
 			return applySecurityHeaders(
-				markdownResponse(formatLlmsIndex(posts, undefined, { sectionType: filterType }), {
+				markdownResponse(formatLlmsIndex(posts, undefined, { sectionType: filterType, visibleTypes }), {
 					Vary: 'Accept'
 				}),
 				event.url,
@@ -116,7 +123,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		const overviewMatch = SECTION_OVERVIEW_RE.exec(path);
 		if (overviewMatch) {
 			const sectionType = typeFromSectionSegment(overviewMatch[1]);
-			if (sectionType) {
+			if (sectionType && (visibleSet.has(sectionType) || Boolean(event.locals.session))) {
 				const posts = await listPublishedPosts({
 					type: sectionType,
 					topic: event.url.searchParams.get('topic') || undefined,
@@ -126,8 +133,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 					q: event.url.searchParams.get('q') || undefined
 				});
 				return applySecurityHeaders(
-					markdownResponse(formatLlmsIndex(posts, undefined, { sectionType }), {
-						Vary: 'Accept'
+					markdownResponse(formatLlmsIndex(posts, undefined, { sectionType, visibleTypes }), {
+						Vary: 'Accept',
+						...(visibleSet.has(sectionType) ? {} : { 'Cache-Control': 'private, no-store' })
 					}),
 					event.url,
 					event.request
@@ -137,17 +145,18 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 		const detailMatch = SECTION_DETAIL_RE.exec(path);
 		if (detailMatch) {
+			const includeDrafts = Boolean(event.locals.session);
 			const [post, folders] = await Promise.all([
-				getPostBySlug(detailMatch[2], Boolean(event.locals.session)),
+				getPostBySlug(detailMatch[2], includeDrafts),
 				listFolders()
 			]);
-			if (post) {
+			if (post && (visibleSet.has(post.type) || includeDrafts)) {
 				const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
+				const isPublic = post.status === 'published' && visibleSet.has(post.type);
 				return applySecurityHeaders(
 					markdownResponse(formatPostAsMarkdown(post, undefined, { folderPath }), {
-						Vary: post.status === 'published' ? 'Accept' : 'Accept, Cookie',
-						'Cache-Control':
-							post.status === 'published' ? 'public, max-age=120' : 'private, no-store'
+						Vary: isPublic ? 'Accept' : 'Accept, Cookie',
+						'Cache-Control': isPublic ? 'public, max-age=120' : 'private, no-store'
 					}),
 					event.url,
 					event.request

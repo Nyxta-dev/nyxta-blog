@@ -1,4 +1,5 @@
 import type { PageServerLoad } from './$types';
 import { loadSectionOverview } from '#lib/server/contentPage';
 
-export const load: PageServerLoad = async ({ url }) => loadSectionOverview('beitrag', url);
+export const load: PageServerLoad = async ({ url, locals, setHeaders }) =>
+	loadSectionOverview('beitrag', url, { includeHidden: Boolean(locals.session), setHeaders });

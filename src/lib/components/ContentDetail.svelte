@@ -53,6 +53,7 @@
 
 	let {
 		section,
+		sectionHidden = false,
 		post,
 		licenseInfo,
 		complianceNotice,
@@ -67,6 +68,7 @@
 		session
 	}: {
 		section: SectionConfig;
+		sectionHidden?: boolean;
 		post: DetailPost;
 		licenseInfo: LicenseInfo;
 		complianceNotice: boolean;
@@ -256,6 +258,9 @@
 				</a>
 				{#if post.status !== 'published'}
 					<span class="status-dot status-dot--draft">{statusLabel(post.status)} (Vorschau)</span>
+				{/if}
+				{#if sectionHidden}
+					<span class="status-dot status-dot--draft">Bereich ausgeblendet</span>
 				{/if}
 			</div>
 

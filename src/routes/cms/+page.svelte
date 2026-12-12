@@ -4,25 +4,32 @@
 	import type { Folder, Post, PostComment, TopicRecord } from '#lib/server/db';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
 	import {
+		CONTENT_TYPES,
 		DEFAULT_TOPICS,
+		SECTION_CONFIGS,
+		SECTION_SHORT_CODES,
 		defaultLicenseForType,
 		type AiAssistLevel,
+		type CmsTemplateRecord,
 		type ContentMeta,
 		type ContentStatus,
-		type ContentType
+		type ContentType,
+		type SectionSettingRecord
 	} from '#lib/contentModel';
 	import {
 		buildFolderBreadcrumb,
 		buildFolderTree,
-		flattenFolderOptions,
-		getFolderDescendantIds
+		flattenFolderOptions
 	} from '#lib/folders';
 	import NyxtaLogo from '#lib/components/NyxtaLogo.svelte';
 	import NotionEditor from '#lib/components/NotionEditor.svelte';
-	import FolderTreeBranch from '#lib/components/FolderTreeBranch.svelte';
+	import CmsExplorerTree from '#lib/components/CmsExplorerTree.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
 	import CmsTopicsModal from '#lib/components/CmsTopicsModal.svelte';
+	import CmsSectionsModal from '#lib/components/CmsSectionsModal.svelte';
+	import CmsTemplatesModal from '#lib/components/CmsTemplatesModal.svelte';
+	import CmsNewPostModal from '#lib/components/CmsNewPostModal.svelte';
 	import CmsQuickSwitcher, { type QuickAction } from '#lib/components/CmsQuickSwitcher.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
 	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
@@ -43,7 +50,7 @@
 		type CollabSeedPost
 	} from '#lib/collabClient';
 	import { attachCodeCopy } from '#lib/copyCode';
-	import { formatGermanDate, formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
+	import { formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
 	import {
 		MAX_TAGS_PER_POST,
 		normalizeSingleTag,
@@ -104,6 +111,8 @@
 		posts: [...data.posts],
 		folders: [...data.folders],
 		topics: [...(data.topics ?? [])],
+		sectionSettings: [...(data.sectionSettings ?? [])],
+		templates: [...(data.templates ?? [])],
 		gitSync: { ...data.gitSync },
 		draw: { ...data.draw },
 		spellcheck: { ...data.spellcheck },
@@ -115,7 +124,16 @@
 	let posts = $state<Post[]>(initialData.posts);
 	let folders = $state<Folder[]>(initialData.folders);
 	let configuredTopics = $state<TopicRecord[]>(initialData.topics);
+	let sectionSettings = $state<SectionSettingRecord[]>(initialData.sectionSettings);
+	let templates = $state<CmsTemplateRecord[]>(initialData.templates);
 	let topicsModalOpen = $state(false);
+	let sectionsModalOpen = $state(false);
+	let templatesModalOpen = $state(false);
+	let newPostModalState = $state<{
+		open: boolean;
+		folderId: number | null;
+		type: ContentType;
+	}>({ open: false, folderId: null, type: 'beitrag' });
 	let gitSyncStatus = $state<GitSyncStatus>(initialData.gitSync);
 	const drawStatus = initialData.draw;
 	const spellcheckStatus = initialData.spellcheck;
@@ -194,7 +212,8 @@
 	let selectedId = $state<number | null>(initialData.selectedId);
 	let selectedFolderId = $state<number | 'all' | 'unfiled'>('all');
 	let filter = $state<'all' | 'draft' | 'published'>('all');
-	let postSort = $state<'updated' | 'issue' | 'title'>('updated');
+	let typeFilter = $state<ContentType | 'all'>('all');
+	let postSort = $state<'updated' | 'issue' | 'title'>('title');
 	let searchQuery = $state('');
 	let editorMode = $state<'editor' | 'markdown' | 'preview'>('editor');
 	let detailsOpen = $state(false);
@@ -448,23 +467,27 @@
 		} catch {}
 	});
 
-	const postsInSelectedFolder = $derived.by(() => {
-		if (selectedFolderId === 'all') return posts;
-		if (selectedFolderId === 'unfiled') return posts.filter((p) => p.folder_id === null);
-		const allowed = getFolderDescendantIds(selectedFolderId, folders);
-		return posts.filter((p) => p.folder_id !== null && allowed.has(p.folder_id));
-	});
+	const visibleSectionCount = $derived(
+		sectionSettings.length > 0
+			? sectionSettings.filter((s) => s.visible).length
+			: CONTENT_TYPES.length
+	);
 
 	const counts = $derived({
-		all: postsInSelectedFolder.length,
-		draft: postsInSelectedFolder.filter((p) => p.status === 'draft').length,
-		published: postsInSelectedFolder.filter((p) => p.status === 'published').length
+		all: posts.length,
+		draft: posts.filter((p) => p.status === 'draft').length,
+		published: posts.filter((p) => p.status === 'published').length
 	});
 
-	const filteredPosts = $derived.by(() => {
+	const hasActiveExplorerFilter = $derived(
+		Boolean(searchQuery.trim() || filter !== 'all' || typeFilter !== 'all')
+	);
+
+	const explorerPosts = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
-		const list = postsInSelectedFolder.filter((p) => {
+		const list = posts.filter((p) => {
 			if (filter !== 'all' && p.status !== filter) return false;
+			if (typeFilter !== 'all' && p.type !== typeFilter) return false;
 			if (!q) return true;
 			return (
 				p.title.toLowerCase().includes(q) ||
@@ -486,6 +509,19 @@
 			(a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
 		);
 	});
+
+	const postsByFolder = $derived.by(() => {
+		const map = new Map<number | null, Post[]>();
+		for (const p of explorerPosts) {
+			const key = p.folder_id ?? null;
+			const bucket = map.get(key) ?? [];
+			bucket.push(p);
+			map.set(key, bucket);
+		}
+		return map;
+	});
+
+	const unfiledExplorerPosts = $derived(postsByFolder.get(null) ?? []);
 
 	const effectiveSlug = $derived((slug || slugify(title)).trim());
 	const publishReadiness = $derived.by(() => {
@@ -509,10 +545,31 @@
 		const list: QuickAction[] = [
 			{
 				id: 'new-post',
-				label: 'Neuen Entwurf anlegen',
-				hint: selectedFolderId === 'all' || selectedFolderId === 'unfiled' ? 'Ohne Ordner' : `In „${activeFolderName}“`,
-				keywords: ['neu', 'entwurf', 'beitrag', 'create', 'post'],
+				label: 'Neuen Eintrag / Use Case / Regel anlegen',
+				hint: selectedFolderId === 'all' || selectedFolderId === 'unfiled' ? 'Mit Vorlage oder leer' : `In „${activeFolderName}“`,
+				keywords: ['neu', 'entwurf', 'beitrag', 'use case', 'regel', 'vorlage', 'create', 'post'],
 				run: () => void requestCreateNewPost()
+			},
+			{
+				id: 'manage-templates',
+				label: 'Vorlagen (Use Cases & Regeln) verwalten',
+				hint: `${templates.length} Vorlagen`,
+				keywords: ['vorlagen', 'templates', 'blueprint', 'use case', 'regel', 'geruest'],
+				run: () => (templatesModalOpen = true)
+			},
+			{
+				id: 'manage-sections',
+				label: 'Bereiche & Navbar-Sichtbarkeit',
+				hint: `${visibleSectionCount}/${CONTENT_TYPES.length} sichtbar`,
+				keywords: ['bereiche', 'navbar', 'sichtbarkeit', 'ausblenden', 'use cases', 'regeln'],
+				run: () => (sectionsModalOpen = true)
+			},
+			{
+				id: 'manage-topics',
+				label: 'Themen verwalten',
+				hint: `${configuredTopics.length} Themen`,
+				keywords: ['themen', 'topics', 'fachgebiet'],
+				run: () => (topicsModalOpen = true)
 			},
 			{
 				id: 'mode-editor',
@@ -613,6 +670,7 @@
 	function resetListFilters() {
 		searchQuery = '';
 		filter = 'all';
+		typeFilter = 'all';
 		selectedFolderId = 'all';
 	}
 
@@ -798,11 +856,20 @@
 		loadPostIntoEditor(post);
 	}
 
-	async function requestCreateNewPost() {
+	function requestCreateNewPost(
+		targetFolderId?: number | null,
+		initialType?: ContentType
+	) {
 		sidebarOpen = false;
-		const ok = await flushBeforeSwitch();
-		if (!ok) return;
-		await createNewPost();
+		const fallbackFolderId = typeof selectedFolderId === 'number' ? selectedFolderId : null;
+		const resolvedFolderId = targetFolderId !== undefined ? targetFolderId : fallbackFolderId;
+		const resolvedType =
+			initialType ?? (typeFilter !== 'all' ? typeFilter : 'beitrag');
+		newPostModalState = {
+			open: true,
+			folderId: resolvedFolderId,
+			type: resolvedType
+		};
 	}
 
 	if (initialData.selectedId) {
@@ -1267,27 +1334,48 @@
 		}, 220);
 	}
 
-	async function createNewPost() {
+	async function createNewPost(options?: {
+		title?: string;
+		type?: ContentType;
+		folder_id?: number | null;
+		templateId?: number | null;
+	}) {
+		const ok = await flushBeforeSwitch();
+		if (!ok) return;
 		saving = true;
 		errorNotice = '';
 		try {
-			const initialFolderId = typeof selectedFolderId === 'number' ? selectedFolderId : null;
+			const tpl =
+				options?.templateId !== null && options?.templateId !== undefined
+					? templates.find((t) => t.id === options.templateId) ?? null
+					: null;
+			const targetType = tpl?.type ?? options?.type ?? 'beitrag';
+			const targetFolderId =
+				options?.folder_id !== undefined
+					? options.folder_id
+					: typeof selectedFolderId === 'number'
+						? selectedFolderId
+						: null;
 			const res = await fetch('/api/posts', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					title: 'Neuer Entwurf',
-					type: 'beitrag',
+					title: options?.title?.trim() || 'Neuer Entwurf',
+					type: targetType,
 					excerpt: '',
-					topic: configuredTopics[0]?.name ?? DEFAULT_TOPICS[0],
-					folder_id: initialFolderId,
-					body_md: '',
+					topic: tpl?.topic ?? configuredTopics[0]?.name ?? DEFAULT_TOPICS[0],
+					tags: tpl?.tags ?? [],
+					folder_id: targetFolderId,
+					body_md: tpl?.body_md ?? '',
 					status: 'draft',
-					review_interval: '12m',
-					license: 'CC-BY-SA-4.0'
+					review_interval:
+						tpl?.review_interval ??
+						(targetType === 'use-case' || targetType === 'regel' ? '6m' : '12m'),
+					license: tpl?.license ?? defaultLicenseForType(targetType),
+					meta: tpl?.meta ?? {}
 				})
 			});
-			if (!res.ok) throw new Error('Beitrag konnte nicht angelegt werden.');
+			if (!res.ok) throw new Error('Eintrag konnte nicht angelegt werden.');
 			const out = (await res.json()) as {
 				post: Post;
 				gitSync?: GitSyncResult;
@@ -1295,12 +1383,23 @@
 			};
 			posts = [out.post, ...posts];
 			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
+			if (targetFolderId !== null) {
+				const nextExp = new Set(expandedFolderIds);
+				nextExp.add(targetFolderId);
+				expandedFolderIds = nextExp;
+			}
+			newPostModalState = { ...newPostModalState, open: false };
 			filter = 'all';
+			if (typeFilter !== 'all' && typeFilter !== out.post.type) {
+				typeFilter = 'all';
+			}
 			searchQuery = '';
 			editorMode = 'editor';
 			loadPostIntoEditor(out.post);
 			slugTouched = false;
-			statusNotice = `Neuer Entwurf angelegt${formatGitSyncHint(out.gitSync)}`;
+			statusNotice = tpl
+				? `Aus Vorlage „${tpl.name}“ angelegt${formatGitSyncHint(out.gitSync)}`
+				: `Neuer Entwurf angelegt${formatGitSyncHint(out.gitSync)}`;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Fehler beim Anlegen';
 		} finally {
@@ -1459,6 +1558,38 @@
 					? 'Ohne Ordner'
 					: buildFolderBreadcrumb(targetFolderId, folders) || 'Ordner';
 			statusNotice = `Verschoben nach ${targetLabel}${formatGitSyncHint(out.gitSync)}`;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Verschieben fehlgeschlagen';
+		}
+	}
+
+	async function moveFolderToParent(sourceFolderId: number, targetParentId: number | null) {
+		dragOverFolderId = null;
+		const existing = folders.find((f) => f.id === sourceFolderId);
+		if (!existing || existing.parent_id === targetParentId || sourceFolderId === targetParentId) return;
+
+		errorNotice = '';
+		try {
+			const res = await fetch(`/api/folders/${sourceFolderId}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ parent_id: targetParentId })
+			});
+			const out = (await res.json()) as {
+				folder?: Folder;
+				folders?: Folder[];
+				message?: string;
+			};
+			if (!res.ok || !out.folders) {
+				throw new Error(out.message || 'Ordner konnte nicht verschoben werden');
+			}
+			folders = out.folders;
+			if (targetParentId !== null) {
+				const next = new Set(expandedFolderIds);
+				next.add(targetParentId);
+				expandedFolderIds = next;
+			}
+			statusNotice = `Ordner „${existing.name}“ verschoben`;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Verschieben fehlgeschlagen';
 		}
@@ -1914,11 +2045,15 @@
 				posts: Post[];
 				folders: Folder[];
 				topics?: TopicRecord[];
+				sectionSettings?: SectionSettingRecord[];
+				templates?: CmsTemplateRecord[];
 			};
 			gitSyncStatus = out.status;
 			if (out.posts) posts = out.posts;
 			if (out.folders) folders = out.folders;
 			if (out.topics) configuredTopics = out.topics;
+			if (out.sectionSettings) sectionSettings = out.sectionSettings;
+			if (out.templates) templates = out.templates;
 
 			let keptDirty = false;
 			if (selectedId !== null) {
@@ -2131,9 +2266,9 @@
 					<button
 						type="button"
 						class="sb-new-btn"
-						onclick={requestCreateNewPost}
+						onclick={() => requestCreateNewPost()}
 						disabled={saving}
-						title="Neuen Beitrag anlegen"
+						title="Neuen Eintrag anlegen (mit Vorlage oder leer)"
 					>
 						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 							<path
@@ -2229,10 +2364,32 @@
 						Live <span class="tabular filter-count">{counts.published}</span>
 					</button>
 				</div>
+
+				<div class="sb-type-filter-row">
+					<label class="sr-only" for="sb-type-filter">Inhaltstyp filtern</label>
+					<select id="sb-type-filter" class="sb-type-select" bind:value={typeFilter}>
+						<option value="all">Alle Inhaltstypen ({posts.length})</option>
+						{#each CONTENT_TYPES as t (t)}
+							{@const tCount = posts.filter((p) => p.type === t).length}
+							<option value={t}>{SECTION_CONFIGS[t].label} ({tCount})</option>
+						{/each}
+					</select>
+					<label class="sr-only" for="sb-post-sort">Sortierung</label>
+					<select
+						id="sb-post-sort"
+						class="sb-sort-select"
+						bind:value={postSort}
+						title="Sortierung wählen"
+					>
+						<option value="title">A–Z</option>
+						<option value="updated">Bearbeitet</option>
+						<option value="issue">Ausgabe</option>
+					</select>
+				</div>
 			</div>
 
 			<div class="sb-scroll">
-				<section class="sb-group" aria-label="Ordner">
+				<section class="sb-group sb-group--explorer" aria-label="Dateiexplorer">
 					<div class="sb-group-head">
 						<button
 							type="button"
@@ -2257,24 +2414,41 @@
 									stroke-linejoin="round"
 								/>
 							</svg>
-							<span>Ordner</span>
+							<span>Dateiexplorer</span>
 						</button>
-						<button
-							type="button"
-							class="sb-group-action"
-							aria-label="Neuen Ordner anlegen"
-							title="Neuen Ordner anlegen"
-							onclick={() => {
-								foldersOpen = true;
-								creatingRootFolder = !creatingRootFolder;
-								creatingParentId = null;
-								newRootFolderName = '';
-							}}
-						>
-							<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-							</svg>
-						</button>
+						<div class="ex-head-actions">
+							<button
+								type="button"
+								class="sb-group-action"
+								aria-label="Alle Ordner ein- oder ausklappen"
+								title={expandedFolderIds.size > 0 ? 'Alle einklappen' : 'Alle ausklappen'}
+								onclick={() => {
+									if (expandedFolderIds.size > 0) expandedFolderIds = new Set();
+									else expandedFolderIds = new Set(folders.map((f) => f.id));
+								}}
+							>
+								<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+									<path d="M4 6l4-3 4 3M4 10l4 3 4-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+								</svg>
+							</button>
+							<button
+								type="button"
+								class="sb-group-action"
+								aria-label="Neuen Ordner anlegen"
+								title="Neuen Ordner anlegen"
+								onclick={() => {
+									foldersOpen = true;
+									creatingRootFolder = !creatingRootFolder;
+									creatingParentId = null;
+									newRootFolderName = '';
+								}}
+							>
+								<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+									<path d="M2 4.5a1 1 0 0 1 1-1h3l1.2 1.2H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+									<path d="M8 6.8v3.8M6.1 8.7h3.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+								</svg>
+							</button>
+						</div>
 					</div>
 
 					{#if foldersOpen}
@@ -2317,7 +2491,7 @@
 
 						{#if pendingDeleteFolder}
 							<div class="folder-delete-confirm" role="alert">
-								<p>Ordner „{pendingDeleteFolder.name}“ löschen? Beiträge bleiben erhalten.</p>
+								<p>Ordner „{pendingDeleteFolder.name}“ löschen? Einträge bleiben erhalten.</p>
 								<div class="folder-delete-btns">
 									<button type="button" class="mini-btn mini-btn--danger" onclick={confirmDeleteFolder}>
 										Löschen
@@ -2333,204 +2507,203 @@
 							</div>
 						{/if}
 
-						<ul class="folder-tree" aria-label="Ordnerstruktur">
-							<li>
-								<button
-									type="button"
-									class="ft-special"
-									class:ft-special--active={selectedFolderId === 'all'}
-									aria-pressed={selectedFolderId === 'all'}
-									onclick={() => (selectedFolderId = 'all')}
-								>
-									<span class="ft-special-left">
-										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-											<rect x="2.2" y="2.5" width="11.6" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35" />
-											<path d="M5 6h6M5 9h6M5 11.5h3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-										</svg>
-										<span>Alle Beiträge</span>
-									</span>
-									<span class="tabular ft-special-count">{posts.length}</span>
-								</button>
-							</li>
-							<li>
-								<button
-									type="button"
-									class="ft-special"
-									class:ft-special--active={selectedFolderId === 'unfiled'}
-									class:ft-special--drop={dragOverFolderId === 'unfiled'}
-									aria-pressed={selectedFolderId === 'unfiled'}
-									onclick={() => (selectedFolderId = 'unfiled')}
-									ondragover={(e) => {
-										if (e.dataTransfer?.types.includes('application/x-nyxta-post-id')) {
-											e.preventDefault();
-											dragOverFolderId = 'unfiled';
-										}
-									}}
-									ondragleave={() => (dragOverFolderId = null)}
-									ondrop={(e) => {
-										const raw = e.dataTransfer?.getData('application/x-nyxta-post-id');
-										if (raw) {
-											e.preventDefault();
-											const pid = Number.parseInt(raw, 10);
-											if (Number.isFinite(pid)) void movePostToFolder(pid, null);
-										}
-									}}
-								>
-									<span class="ft-special-left">
-										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-											<path d="M2.5 5.5h11v7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-											<path d="M2.5 5.5L4.3 3h7.4l1.8 2.5" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-										</svg>
-										<span>Ohne Ordner</span>
-									</span>
-									<span class="tabular ft-special-count">{unfiledCount}</span>
-								</button>
-							</li>
-							<FolderTreeBranch
-								nodes={folderTree}
-								{selectedFolderId}
-								expandedIds={expandedFolderIds}
-								{dragOverFolderId}
-								{editingFolderId}
-								{creatingParentId}
-								renameDraft={renameFolderDraft}
-								newChildName={newChildFolderName}
-								onSelect={(id) => (selectedFolderId = id)}
-								onToggleExpand={toggleFolderExpanded}
-								onStartCreateChild={(parentId) => {
-									creatingRootFolder = false;
-									editingFolderId = null;
-									creatingParentId = parentId;
-									newChildFolderName = '';
-									const next = new Set(expandedFolderIds);
-									next.add(parentId);
-									expandedFolderIds = next;
-								}}
-								onSubmitCreateChild={(parentId) => void submitNewFolder(parentId)}
-								onCancelCreateChild={() => {
-									creatingParentId = null;
-									newChildFolderName = '';
-								}}
-								onStartRename={(id, currentName) => {
-									creatingParentId = null;
-									creatingRootFolder = false;
-									editingFolderId = id;
-									renameFolderDraft = currentName;
-								}}
-								onSubmitRename={(id) => void submitRenameFolder(id)}
-								onCancelRename={() => {
-									editingFolderId = null;
-									renameFolderDraft = '';
-								}}
-								onDeleteFolder={(id, name) => {
-									pendingDeleteFolder = { id, name };
-								}}
-								onDropPost={(postId, targetId) => void movePostToFolder(postId, targetId)}
-								onDragOverFolder={(targetId) => (dragOverFolderId = targetId)}
-								onDragLeaveFolder={() => (dragOverFolderId = null)}
-								onRenameDraftChange={(v) => (renameFolderDraft = v)}
-								onNewChildNameChange={(v) => (newChildFolderName = v)}
-							/>
-						</ul>
-					{/if}
-				</section>
-
-				<section class="sb-group sb-group--posts" aria-label="Beitragsliste">
-					<div class="sb-group-head">
-						<span class="sb-posts-label" title={activeFolderName}>{activeFolderName}</span>
-						<div class="sb-posts-right">
-							<label class="sr-only" for="sb-post-sort">Beiträge sortieren</label>
-							<select
-								id="sb-post-sort"
-								class="sb-sort-select"
-								bind:value={postSort}
-								title="Sortierung wählen"
-							>
-								<option value="updated">Bearbeitet</option>
-								<option value="issue">Ausgabe</option>
-								<option value="title">Titel</option>
-							</select>
-							<span class="tabular sb-posts-count">{filteredPosts.length}</span>
-						</div>
-					</div>
-
-					<ul class="post-list">
-						{#if filteredPosts.length === 0}
-							<li class="post-list-empty">
-								<p class="post-list-empty-text">
-									{#if searchQuery.trim()}
-										Keine Treffer für „{searchQuery.trim()}“.
-									{:else}
-										Keine Beiträge in dieser Ansicht.
-									{/if}
-								</p>
+						{#if explorerPosts.length === 0 && hasActiveExplorerFilter}
+							<div class="post-list-empty">
+								<p class="post-list-empty-text">Keine Treffer für die aktive Filterung.</p>
 								<div class="post-list-empty-actions">
-									{#if searchQuery.trim() || filter !== 'all' || selectedFolderId !== 'all'}
-										<button type="button" class="mini-btn" onclick={resetListFilters}>
-											Filter zurücksetzen
-										</button>
-									{/if}
+									<button type="button" class="mini-btn" onclick={resetListFilters}>
+										Filter zurücksetzen
+									</button>
 									<button
 										type="button"
 										class="mini-btn mini-btn--primary"
-										onclick={requestCreateNewPost}
+										onclick={() => requestCreateNewPost()}
 										disabled={saving}
 									>
-										Neuer Entwurf
+										Neu anlegen
 									</button>
 								</div>
-							</li>
+							</div>
 						{:else}
-							{#each filteredPosts as post (post.id)}
-								{@const folderPath = buildFolderBreadcrumb(post.folder_id, folders)}
-								<li>
-									<button
-										type="button"
-										class="post-row"
-										class:post-row--active={post.id === selectedId}
-										aria-current={post.id === selectedId ? 'true' : undefined}
-										draggable="true"
-										ondragstart={(e) => {
-											e.dataTransfer?.setData('application/x-nyxta-post-id', String(post.id));
-											if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+							<ul class="folder-tree" aria-label="Dateiexplorer-Baum">
+								<CmsExplorerTree
+									nodes={folderTree}
+									{postsByFolder}
+									selectedPostId={selectedId}
+									{selectedFolderId}
+									expandedIds={expandedFolderIds}
+									forceExpand={hasActiveExplorerFilter}
+									{dragOverFolderId}
+									{editingFolderId}
+									{creatingParentId}
+									renameDraft={renameFolderDraft}
+									newChildName={newChildFolderName}
+									onSelectFolder={(id) => (selectedFolderId = id)}
+									onSelectPost={(post) => void requestSelectPost(post)}
+									onToggleExpand={toggleFolderExpanded}
+									onCreatePostInFolder={(fid) => requestCreateNewPost(fid)}
+									onStartCreateChild={(parentId) => {
+										creatingRootFolder = false;
+										editingFolderId = null;
+										creatingParentId = parentId;
+										newChildFolderName = '';
+										const next = new Set(expandedFolderIds);
+										next.add(parentId);
+										expandedFolderIds = next;
+									}}
+									onSubmitCreateChild={(parentId) => void submitNewFolder(parentId)}
+									onCancelCreateChild={() => {
+										creatingParentId = null;
+										newChildFolderName = '';
+									}}
+									onStartRename={(id, currentName) => {
+										creatingParentId = null;
+										creatingRootFolder = false;
+										editingFolderId = id;
+										renameFolderDraft = currentName;
+									}}
+									onSubmitRename={(id) => void submitRenameFolder(id)}
+									onCancelRename={() => {
+										editingFolderId = null;
+										renameFolderDraft = '';
+									}}
+									onDeleteFolder={(id, name) => {
+										pendingDeleteFolder = { id, name };
+									}}
+									onDropPost={(postId, targetId) => void movePostToFolder(postId, targetId)}
+									onDropFolder={(srcId, targetId) => void moveFolderToParent(srcId, targetId)}
+									onDragOverFolder={(targetId) => (dragOverFolderId = targetId)}
+									onDragLeaveFolder={() => (dragOverFolderId = null)}
+									onRenameDraftChange={(v) => (renameFolderDraft = v)}
+									onNewChildNameChange={(v) => (newChildFolderName = v)}
+								/>
+
+								<li class="ex-root-group">
+									<div
+										class="ft-special ex-unfiled-head"
+										class:ft-special--active={selectedFolderId === 'unfiled'}
+										class:ft-special--drop={dragOverFolderId === 'unfiled'}
+										role="button"
+										tabindex="0"
+										onclick={() => (selectedFolderId = 'unfiled')}
+										onkeydown={(e) => {
+											if (e.key === 'Enter' || e.key === ' ') {
+												e.preventDefault();
+												selectedFolderId = 'unfiled';
+											}
 										}}
-										ondragend={() => (dragOverFolderId = null)}
-										onclick={() => requestSelectPost(post)}
+										ondragover={(e) => {
+											const types = e.dataTransfer?.types;
+											if (
+												types?.includes('application/x-nyxta-post-id') ||
+												types?.includes('application/x-nyxta-folder-id')
+											) {
+												e.preventDefault();
+												dragOverFolderId = 'unfiled';
+											}
+										}}
+										ondragleave={() => (dragOverFolderId = null)}
+										ondrop={(e) => {
+											const postRaw = e.dataTransfer?.getData('application/x-nyxta-post-id');
+											if (postRaw) {
+												e.preventDefault();
+												const pid = Number.parseInt(postRaw, 10);
+												if (Number.isFinite(pid)) void movePostToFolder(pid, null);
+												return;
+											}
+											const folderRaw = e.dataTransfer?.getData('application/x-nyxta-folder-id');
+											if (folderRaw) {
+												e.preventDefault();
+												const fid = Number.parseInt(folderRaw, 10);
+												if (Number.isFinite(fid)) void moveFolderToParent(fid, null);
+											}
+										}}
 									>
-										<div class="post-row-top">
-											<span class="post-row-title">{post.title || 'Ohne Titel'}</span>
-											<span
-												class="row-dot"
-												class:row-dot--live={post.status === 'published'}
-												class:row-dot--draft={post.status === 'draft'}
-												title={post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
-												aria-hidden="true"
-											></span>
-											<span class="sr-only">
-												{post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
-											</span>
-										</div>
-										<div class="post-row-meta">
-											<span class="tabular row-num">
-												{post.issue_number ? formatIssueNumber(post.issue_number) : 'Entwurf'}
-											</span>
-											<span class="row-date">
-												{formatGermanDate(post.published_at || post.updated_at)}
-											</span>
-											<span class="row-author">{post.author_handle}</span>
-										</div>
-										{#if selectedFolderId === 'all' && folderPath}
-											<div class="post-row-folder">{folderPath}</div>
-										{/if}
-									</button>
+										<span class="ft-special-left">
+											<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+												<path d="M2.5 5.5h11v7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+												<path d="M2.5 5.5L4.3 3h7.4l1.8 2.5" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+											</svg>
+											<span>Ohne Ordner</span>
+										</span>
+										<span class="tabular ft-special-count">{unfiledExplorerPosts.length}</span>
+									</div>
+
+									{#if unfiledExplorerPosts.length > 0}
+										<ul class="ex-unfiled-list">
+											{#each unfiledExplorerPosts as post (post.id)}
+												<li>
+													<button
+														type="button"
+														class="ex-root-file"
+														class:ex-root-file--active={post.id === selectedId}
+														aria-current={post.id === selectedId ? 'true' : undefined}
+														draggable="true"
+														ondragstart={(e) => {
+															e.dataTransfer?.setData('application/x-nyxta-post-id', String(post.id));
+															if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+														}}
+														ondragend={() => (dragOverFolderId = null)}
+														onclick={() => void requestSelectPost(post)}
+													>
+														<span
+															class="ex-root-badge ex-root-badge--{post.type} mono"
+															title={SECTION_CONFIGS[post.type].singular}
+														>
+															{SECTION_SHORT_CODES[post.type]}
+														</span>
+														<span class="ex-root-title" title={post.title || 'Ohne Titel'}>
+															{post.title || 'Ohne Titel'}
+														</span>
+														<span
+															class="row-dot"
+															class:row-dot--live={post.status === 'published'}
+															class:row-dot--draft={post.status === 'draft'}
+															title={post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
+															aria-hidden="true"
+														></span>
+													</button>
+												</li>
+											{/each}
+										</ul>
+									{/if}
 								</li>
-							{/each}
+							</ul>
 						{/if}
-					</ul>
+					{/if}
 				</section>
 			</div>
 
 			<div class="sb-bottom">
+				<div class="sb-config-strip" aria-label="Redaktions-Einstellungen">
+					<button
+						type="button"
+						class="sb-cfg-btn"
+						onclick={() => (sectionsModalOpen = true)}
+						title="Sichtbarkeit der Bereiche in Navbar & Blog steuern"
+					>
+						<span>Bereiche</span>
+						<span class="tabular sb-cfg-badge">{visibleSectionCount}/{CONTENT_TYPES.length}</span>
+					</button>
+					<button
+						type="button"
+						class="sb-cfg-btn"
+						onclick={() => (templatesModalOpen = true)}
+						title="Vorlagen für Use Cases, Regeln & Beiträge verwalten"
+					>
+						<span>Vorlagen</span>
+						<span class="tabular sb-cfg-badge">{templates.length}</span>
+					</button>
+					<button
+						type="button"
+						class="sb-cfg-btn"
+						onclick={() => (topicsModalOpen = true)}
+						title="Fachgebiete (Themen) verwalten"
+					>
+						<span>Themen</span>
+						<span class="tabular sb-cfg-badge">{configuredTopics.length}</span>
+					</button>
+				</div>
 				<div class="git-strip" aria-label="Git-Synchronisation">
 					<button
 						type="button"
@@ -3482,9 +3655,9 @@
 						<path d="M14 3v5h5M9 13h6M9 17h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
 					</svg>
 					<h2>Kein Beitrag ausgewählt</h2>
-					<p>Wähle links einen Entwurf oder starte einen neuen Beitrag.</p>
-					<button type="button" class="btn btn--primary" onclick={requestCreateNewPost}>
-						Neuen Beitrag anlegen
+					<p>Wähle links einen Entwurf oder starte einen neuen Eintrag.</p>
+					<button type="button" class="btn btn--primary" onclick={() => requestCreateNewPost()}>
+						Neuen Eintrag anlegen
 					</button>
 				</div>
 			{/if}
@@ -3557,6 +3730,44 @@
 			}
 			statusNotice = 'Themen aktualisiert';
 		}}
+	/>
+{/if}
+
+{#if sectionsModalOpen}
+	<CmsSectionsModal
+		sections={sectionSettings}
+		{posts}
+		onClose={() => (sectionsModalOpen = false)}
+		onSectionsUpdated={(nextSections) => {
+			sectionSettings = nextSections;
+			statusNotice = 'Bereichs-Sichtbarkeit aktualisiert';
+		}}
+	/>
+{/if}
+
+{#if templatesModalOpen}
+	<CmsTemplatesModal
+		{templates}
+		topics={configuredTopics}
+		currentPost={selectedPost}
+		onClose={() => (templatesModalOpen = false)}
+		onTemplatesUpdated={(nextTemplates) => {
+			templates = nextTemplates;
+			statusNotice = 'Vorlagen aktualisiert';
+		}}
+	/>
+{/if}
+
+{#if newPostModalState.open}
+	<CmsNewPostModal
+		{templates}
+		{folderOptions}
+		initialFolderId={newPostModalState.folderId}
+		initialType={newPostModalState.type}
+		busy={saving}
+		onCreate={(payload) => void createNewPost(payload)}
+		onOpenTemplatesManager={() => (templatesModalOpen = true)}
+		onClose={() => (newPostModalState = { ...newPostModalState, open: false })}
 	/>
 {/if}
 
@@ -4260,6 +4471,146 @@
 		flex: none;
 		border-top: 1px solid var(--line-hairline);
 		background-color: var(--bg-subtle);
+	}
+
+	.sb-type-filter-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.sb-type-select {
+		flex: 1;
+		min-width: 0;
+		height: 28px;
+		padding: 0 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		font-size: 12px;
+		color: var(--ink-secondary);
+	}
+
+	.ex-head-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+	}
+
+	.ex-root-group {
+		margin-top: 6px;
+		padding-top: 6px;
+		border-top: 1px solid var(--line-hairline);
+		list-style: none;
+	}
+
+	.ex-unfiled-head {
+		width: 100%;
+	}
+
+	.ex-unfiled-list {
+		list-style: none;
+		padding: 2px 0 0 0;
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+
+	.ex-root-file {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 28px;
+		padding: 3px 8px 3px 10px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		font-size: 12.5px;
+		color: var(--ink-secondary);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.ex-root-file:hover {
+		background-color: var(--bg-raised);
+		color: var(--ink-primary);
+	}
+
+	.ex-root-file--active {
+		background-color: var(--accent-soft);
+		color: var(--ink-primary);
+		font-weight: 500;
+		box-shadow: inset 2px 0 0 var(--accent);
+	}
+
+	.ex-root-badge {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 28px;
+		height: 17px;
+		padding: 0 4px;
+		border: 1px solid var(--line-hairline);
+		border-radius: 3px;
+		background-color: var(--bg-page);
+		font-size: 9.5px;
+		font-weight: 600;
+		color: var(--ink-muted);
+	}
+
+	.ex-root-badge--use-case {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.ex-root-badge--regel {
+		border-color: var(--line-control);
+		color: var(--ink-primary);
+	}
+
+	.ex-root-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.sb-config-strip {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 4px;
+		padding: 6px 8px;
+		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.sb-cfg-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		height: 26px;
+		padding: 0 7px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-page);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		cursor: pointer;
+	}
+
+	.sb-cfg-btn:hover {
+		border-color: var(--line-control);
+		color: var(--ink-primary);
+	}
+
+	.sb-cfg-badge {
+		font-size: 10.5px;
+		color: var(--ink-muted);
 	}
 
 	.git-strip {

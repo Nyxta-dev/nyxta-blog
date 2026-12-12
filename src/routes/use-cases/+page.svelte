@@ -5,6 +5,7 @@
 
 <SectionOverview
 	section={data.section}
+	sectionHidden={data.sectionHidden}
 	items={data.items}
 	totalInSection={data.totalInSection}
 	activeTopic={data.activeTopic}
