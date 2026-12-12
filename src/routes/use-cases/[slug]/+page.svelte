@@ -5,6 +5,7 @@
 
 <ContentDetail
 	section={data.section}
+	sectionHidden={data.sectionHidden}
 	post={data.post}
 	licenseInfo={data.licenseInfo}
 	complianceNotice={data.complianceNotice}

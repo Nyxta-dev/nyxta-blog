@@ -1,5 +1,5 @@
 import type { Post } from './db';
-import { CONTENT_TYPES, SECTION_CONFIGS, contentUrlForItem } from '#lib/contentModel';
+import { CONTENT_TYPES, SECTION_CONFIGS, contentUrlForItem, type ContentType } from '#lib/contentModel';
 
 function escapeXml(value: string): string {
 	return value
@@ -21,9 +21,14 @@ export function normalizeSiteUrl(raw?: string): string {
 	return (raw || 'https://nyxta.dev').trim().replace(/\/+$/, '');
 }
 
-export function buildSitemapXml(siteUrl: string, posts: Post[]): string {
+export function buildSitemapXml(
+	siteUrl: string,
+	posts: Post[],
+	visibleTypes: readonly ContentType[] = CONTENT_TYPES
+): string {
 	const base = normalizeSiteUrl(siteUrl);
-	const published = posts.filter((p) => p.status === 'published');
+	const visibleSet = new Set<ContentType>(visibleTypes);
+	const published = posts.filter((p) => p.status === 'published' && visibleSet.has(p.type));
 
 	let latestIso: string | null = null;
 	let latestMs = -Infinity;
@@ -40,7 +45,7 @@ export function buildSitemapXml(siteUrl: string, posts: Post[]): string {
 
 	const entries: Array<{ loc: string; lastmod?: string | null; changefreq: string; priority: string }> = [
 		{ loc: `${base}/`, lastmod: latestIso, changefreq: 'weekly', priority: '1.0' },
-		...CONTENT_TYPES.map((t) => ({
+		...visibleTypes.map((t) => ({
 			loc: `${base}${SECTION_CONFIGS[t].path}`,
 			lastmod: latestIso,
 			changefreq: 'weekly',

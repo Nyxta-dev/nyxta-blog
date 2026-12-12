@@ -19,6 +19,7 @@
 
 	let {
 		section,
+		sectionHidden = false,
 		items,
 		totalInSection,
 		activeTopic,
@@ -33,6 +34,7 @@
 		session
 	}: {
 		section: SectionConfig;
+		sectionHidden?: boolean;
 		items: EnrichedItem[];
 		totalInSection: number;
 		activeTopic: string;
@@ -66,6 +68,15 @@
 </svelte:head>
 
 <div class="wrap section-shell">
+	{#if sectionHidden}
+		<div class="section-hidden-banner" role="status">
+			<span>
+				<strong>Redaktionsvorschau:</strong> Der Bereich „{section.label}“ ist aktuell für Besucher
+				ausgeblendet und kann im <a href="/cms">CMS unter Bereiche</a> aktiviert werden.
+			</span>
+		</div>
+	{/if}
+
 	<header class="section-head">
 		<div class="section-head-main">
 			<h1 class="section-title">{section.label}</h1>
@@ -325,6 +336,22 @@
 	.section-shell {
 		padding-top: var(--space-8);
 		padding-bottom: 80px;
+	}
+
+	.section-hidden-banner {
+		margin-bottom: var(--space-5);
+		padding: 10px 14px;
+		border: 1px solid var(--line-control);
+		border-left: 3px solid var(--accent);
+		border-radius: var(--radius-xs);
+		background-color: var(--accent-soft);
+		font-size: 13px;
+		color: var(--ink-primary);
+	}
+
+	.section-hidden-banner a {
+		color: var(--accent);
+		text-decoration: underline;
 	}
 
 	.section-head {

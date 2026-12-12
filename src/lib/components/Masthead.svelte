@@ -1,9 +1,18 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import type { PublicSession } from '#lib/server/auth';
+	import { CONTENT_TYPES, type ContentType } from '#lib/contentModel';
 	import NyxtaLogo from './NyxtaLogo.svelte';
 
-	let { session }: { session: PublicSession | null } = $props();
+	let {
+		session,
+		visibleSections = [...CONTENT_TYPES]
+	}: {
+		session: PublicSession | null;
+		visibleSections?: ContentType[];
+	} = $props();
+
+	const visibleSet = $derived(new Set<ContentType>(visibleSections));
 
 	let menuOpen = $state(false);
 	let dark = $state(false);
@@ -52,54 +61,66 @@
 		</a>
 
 		<nav class="nav-desktop" aria-label="Hauptnavigation">
-			<a
-				href="/posts"
-				class="nav-link"
-				class:nav-link--active={isPosts}
-				aria-current={isPosts ? 'page' : undefined}
-			>
-				Beiträge
-			</a>
-			<a
-				href="/use-cases"
-				class="nav-link"
-				class:nav-link--active={isUseCases}
-				aria-current={isUseCases ? 'page' : undefined}
-			>
-				Use Cases
-			</a>
-			<a
-				href="/regeln"
-				class="nav-link"
-				class:nav-link--active={isRegeln}
-				aria-current={isRegeln ? 'page' : undefined}
-			>
-				Regeln
-			</a>
-			<a
-				href="/vorlagen"
-				class="nav-link"
-				class:nav-link--active={isVorlagen}
-				aria-current={isVorlagen ? 'page' : undefined}
-			>
-				Vorlagen
-			</a>
-			<a
-				href="/leitfaden"
-				class="nav-link"
-				class:nav-link--active={isLeitfaden}
-				aria-current={isLeitfaden ? 'page' : undefined}
-			>
-				Leitfäden
-			</a>
-			<a
-				href="/glossar"
-				class="nav-link"
-				class:nav-link--active={isGlossar}
-				aria-current={isGlossar ? 'page' : undefined}
-			>
-				Glossar
-			</a>
+			{#if visibleSet.has('beitrag')}
+				<a
+					href="/posts"
+					class="nav-link"
+					class:nav-link--active={isPosts}
+					aria-current={isPosts ? 'page' : undefined}
+				>
+					Beiträge
+				</a>
+			{/if}
+			{#if visibleSet.has('use-case')}
+				<a
+					href="/use-cases"
+					class="nav-link"
+					class:nav-link--active={isUseCases}
+					aria-current={isUseCases ? 'page' : undefined}
+				>
+					Use Cases
+				</a>
+			{/if}
+			{#if visibleSet.has('regel')}
+				<a
+					href="/regeln"
+					class="nav-link"
+					class:nav-link--active={isRegeln}
+					aria-current={isRegeln ? 'page' : undefined}
+				>
+					Regeln
+				</a>
+			{/if}
+			{#if visibleSet.has('vorlage')}
+				<a
+					href="/vorlagen"
+					class="nav-link"
+					class:nav-link--active={isVorlagen}
+					aria-current={isVorlagen ? 'page' : undefined}
+				>
+					Vorlagen
+				</a>
+			{/if}
+			{#if visibleSet.has('leitfaden')}
+				<a
+					href="/leitfaden"
+					class="nav-link"
+					class:nav-link--active={isLeitfaden}
+					aria-current={isLeitfaden ? 'page' : undefined}
+				>
+					Leitfäden
+				</a>
+			{/if}
+			{#if visibleSet.has('glossar')}
+				<a
+					href="/glossar"
+					class="nav-link"
+					class:nav-link--active={isGlossar}
+					aria-current={isGlossar ? 'page' : undefined}
+				>
+					Glossar
+				</a>
+			{/if}
 			<a
 				href="/suche"
 				class="nav-link"
@@ -191,24 +212,36 @@
 	{#if menuOpen}
 		<nav id="nav-mobile" class="nav-mobile" aria-label="Mobile Navigation">
 			<div class="wrap nav-mobile-inner">
-				<a href="/posts" class:nav-mobile-active={isPosts} onclick={() => (menuOpen = false)}>
-					Beiträge
-				</a>
-				<a href="/use-cases" class:nav-mobile-active={isUseCases} onclick={() => (menuOpen = false)}>
-					Use Cases
-				</a>
-				<a href="/regeln" class:nav-mobile-active={isRegeln} onclick={() => (menuOpen = false)}>
-					Regeln
-				</a>
-				<a href="/vorlagen" class:nav-mobile-active={isVorlagen} onclick={() => (menuOpen = false)}>
-					Vorlagen
-				</a>
-				<a href="/leitfaden" class:nav-mobile-active={isLeitfaden} onclick={() => (menuOpen = false)}>
-					Leitfäden
-				</a>
-				<a href="/glossar" class:nav-mobile-active={isGlossar} onclick={() => (menuOpen = false)}>
-					Glossar
-				</a>
+				{#if visibleSet.has('beitrag')}
+					<a href="/posts" class:nav-mobile-active={isPosts} onclick={() => (menuOpen = false)}>
+						Beiträge
+					</a>
+				{/if}
+				{#if visibleSet.has('use-case')}
+					<a href="/use-cases" class:nav-mobile-active={isUseCases} onclick={() => (menuOpen = false)}>
+						Use Cases
+					</a>
+				{/if}
+				{#if visibleSet.has('regel')}
+					<a href="/regeln" class:nav-mobile-active={isRegeln} onclick={() => (menuOpen = false)}>
+						Regeln
+					</a>
+				{/if}
+				{#if visibleSet.has('vorlage')}
+					<a href="/vorlagen" class:nav-mobile-active={isVorlagen} onclick={() => (menuOpen = false)}>
+						Vorlagen
+					</a>
+				{/if}
+				{#if visibleSet.has('leitfaden')}
+					<a href="/leitfaden" class:nav-mobile-active={isLeitfaden} onclick={() => (menuOpen = false)}>
+						Leitfäden
+					</a>
+				{/if}
+				{#if visibleSet.has('glossar')}
+					<a href="/glossar" class:nav-mobile-active={isGlossar} onclick={() => (menuOpen = false)}>
+						Glossar
+					</a>
+				{/if}
 				<a href="/suche" class:nav-mobile-active={isSearch} onclick={() => (menuOpen = false)}>
 					Suche
 				</a>

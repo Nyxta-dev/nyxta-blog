@@ -127,6 +127,7 @@ export function formatPostAsMarkdown(
 
 export interface LlmsIndexOptions {
 	sectionType?: ContentType;
+	visibleTypes?: ContentType[];
 }
 
 export function formatLlmsIndex(
@@ -158,9 +159,16 @@ export function formatLlmsIndex(
 		''
 	];
 
+	const activeTypes: ContentType[] =
+		options.visibleTypes && options.visibleTypes.length > 0
+			? options.visibleTypes
+			: options.visibleTypes
+				? []
+				: [...CONTENT_TYPES];
+
 	if (!options.sectionType) {
 		lines.push('## Bereiche', '');
-		for (const t of CONTENT_TYPES) {
+		for (const t of activeTypes) {
 			const cfg = SECTION_CONFIGS[t];
 			const count = filtered.filter((p) => normalizeContentType(p.type) === t).length;
 			lines.push(`- [${cfg.label}](${siteUrl}${cfg.path}) (${count}) — ${cfg.description}`);
@@ -168,7 +176,7 @@ export function formatLlmsIndex(
 		lines.push('');
 	}
 
-	const typesToRender: ContentType[] = options.sectionType ? [options.sectionType] : [...CONTENT_TYPES];
+	const typesToRender: ContentType[] = options.sectionType ? [options.sectionType] : activeTypes;
 	for (const t of typesToRender) {
 		const cfg = SECTION_CONFIGS[t];
 		const group = filtered.filter((p) => normalizeContentType(p.type) === t);
