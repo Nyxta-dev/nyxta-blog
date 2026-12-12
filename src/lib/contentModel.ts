@@ -1,4 +1,5 @@
 import { slugify } from './slug';
+import { normalizeTags, tagsEqual } from './tags';
 
 export const CONTENT_TYPES = [
 	'beitrag',
@@ -720,4 +721,216 @@ export function validateContentRecord(
 		errors,
 		warnings
 	};
+}
+
+export interface EditablePostFields {
+	slug: string;
+	title: string;
+	type: ContentType;
+	excerpt: string;
+	body_md: string;
+	topic: string;
+	tags: string[];
+	folder_id: number | null;
+	cover_image: string | null;
+	cover_caption: string | null;
+	reviewed_at: string | null;
+	review_interval: string | null;
+	license: string;
+	related: string[];
+	sources: string[];
+	ai_assist: AiAssistLevel | null;
+	meta: ContentMeta;
+}
+
+export interface PostDraftRevision extends EditablePostFields {
+	updated_at: string;
+	updated_by?: string | null;
+}
+
+export interface PostWithOptionalDraft extends EditablePostFields {
+	status: ContentStatus;
+	draft_revision?: PostDraftRevision | null;
+}
+
+export function hasUpdateDraft(post: {
+	status: ContentStatus;
+	draft_revision?: PostDraftRevision | null;
+}): post is { status: 'published'; draft_revision: PostDraftRevision } {
+	return post.status === 'published' && Boolean(post.draft_revision);
+}
+
+export function normalizeDraftRevision(
+	raw: unknown,
+	fallback?: Partial<EditablePostFields>
+): PostDraftRevision | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const obj = raw as Record<string, unknown>;
+	const type = normalizeContentType(obj.type ?? fallback?.type);
+	const rawSlug = typeof obj.slug === 'string' ? obj.slug.trim() : '';
+	const slug = rawSlug || fallback?.slug || '';
+	const title =
+		typeof obj.title === 'string'
+			? obj.title.trim() || 'Ohne Titel'
+			: fallback?.title || 'Ohne Titel';
+	const excerpt =
+		typeof obj.excerpt === 'string' ? obj.excerpt.trim() : (fallback?.excerpt ?? '');
+	const bodyMd =
+		typeof obj.body_md === 'string' ? obj.body_md : (fallback?.body_md ?? '');
+	const topic =
+		typeof obj.topic === 'string'
+			? obj.topic.trim() || fallback?.topic || DEFAULT_TOPICS[0]
+			: (fallback?.topic ?? DEFAULT_TOPICS[0]);
+	const tags = obj.tags !== undefined ? normalizeTags(obj.tags) : normalizeTags(fallback?.tags);
+	const folderId =
+		obj.folder_id === null
+			? null
+			: typeof obj.folder_id === 'number' && Number.isInteger(obj.folder_id) && obj.folder_id > 0
+				? obj.folder_id
+				: obj.folder_id === undefined
+					? (fallback?.folder_id ?? null)
+					: null;
+	const coverImage =
+		obj.cover_image === null
+			? null
+			: typeof obj.cover_image === 'string'
+				? obj.cover_image.trim() || null
+				: obj.cover_image === undefined
+					? (fallback?.cover_image ?? null)
+					: null;
+	const coverCaption =
+		obj.cover_caption === null
+			? null
+			: typeof obj.cover_caption === 'string'
+				? obj.cover_caption.trim() || null
+				: obj.cover_caption === undefined
+					? (fallback?.cover_caption ?? null)
+					: null;
+	const reviewedAt =
+		obj.reviewed_at !== undefined
+			? normalizeReviewedAt(obj.reviewed_at)
+			: (fallback?.reviewed_at ?? null);
+	const reviewInterval =
+		obj.review_interval !== undefined
+			? parseReviewInterval(obj.review_interval)?.normalized ?? null
+			: (fallback?.review_interval ?? null);
+	const license =
+		typeof obj.license === 'string' && obj.license.trim()
+			? obj.license.trim()
+			: fallback?.license || defaultLicenseForType(type);
+	const related =
+		obj.related !== undefined
+			? normalizeSlugList(obj.related)
+			: normalizeSlugList(fallback?.related);
+	const sources =
+		obj.sources !== undefined
+			? normalizeStringList(obj.sources, 40)
+			: normalizeStringList(fallback?.sources, 40);
+	const aiAssist =
+		obj.ai_assist !== undefined
+			? normalizeAiAssist(obj.ai_assist)
+			: (fallback?.ai_assist ?? null);
+	const meta =
+		obj.meta !== undefined
+			? normalizeContentMeta(obj.meta)
+			: normalizeContentMeta(fallback?.meta);
+	const updatedAt =
+		typeof obj.updated_at === 'string' && obj.updated_at.trim()
+			? obj.updated_at
+			: new Date().toISOString();
+	const updatedBy =
+		typeof obj.updated_by === 'string' && obj.updated_by.trim() ? obj.updated_by.trim() : null;
+
+	return {
+		slug,
+		title,
+		type,
+		excerpt,
+		body_md: bodyMd,
+		topic,
+		tags,
+		folder_id: folderId,
+		cover_image: coverImage,
+		cover_caption: coverCaption,
+		reviewed_at: reviewedAt,
+		review_interval: reviewInterval,
+		license,
+		related,
+		sources,
+		ai_assist: aiAssist,
+		meta,
+		updated_at: updatedAt,
+		updated_by: updatedBy
+	};
+}
+
+export function getEditablePostFields<T extends PostWithOptionalDraft>(
+	post: T
+): EditablePostFields {
+	const src = hasUpdateDraft(post) ? post.draft_revision : post;
+	return {
+		slug: src.slug,
+		title: src.title,
+		type: src.type,
+		excerpt: src.excerpt,
+		body_md: src.body_md,
+		topic: src.topic,
+		tags: [...(src.tags ?? [])],
+		folder_id: src.folder_id ?? null,
+		cover_image: src.cover_image ?? null,
+		cover_caption: src.cover_caption ?? null,
+		reviewed_at: src.reviewed_at ?? null,
+		review_interval: src.review_interval ?? null,
+		license: src.license || defaultLicenseForType(src.type),
+		related: [...(src.related ?? [])],
+		sources: [...(src.sources ?? [])],
+		ai_assist: src.ai_assist ?? null,
+		meta: { ...(src.meta ?? {}) }
+	};
+}
+
+export function applyDraftRevisionToPost<T extends PostWithOptionalDraft>(post: T): T {
+	if (!hasUpdateDraft(post)) return post;
+	const fields = getEditablePostFields(post);
+	return {
+		...post,
+		...fields
+	};
+}
+
+function stringArraysEqual(a: string[] | undefined, b: string[] | undefined): boolean {
+	const left = a ?? [];
+	const right = b ?? [];
+	if (left.length !== right.length) return false;
+	for (let i = 0; i < left.length; i++) {
+		if (left[i] !== right[i]) return false;
+	}
+	return true;
+}
+
+export function draftRevisionMatchesLive(
+	live: EditablePostFields,
+	draft: EditablePostFields
+): boolean {
+	return (
+		live.slug.trim() === draft.slug.trim() &&
+		live.title.trim() === draft.title.trim() &&
+		live.type === draft.type &&
+		live.excerpt.trim() === draft.excerpt.trim() &&
+		live.body_md.replace(/\r\n/g, '\n') === draft.body_md.replace(/\r\n/g, '\n') &&
+		live.topic.trim() === draft.topic.trim() &&
+		tagsEqual(live.tags, draft.tags) &&
+		(live.folder_id ?? null) === (draft.folder_id ?? null) &&
+		(live.cover_image || null) === (draft.cover_image || null) &&
+		(live.cover_caption || null) === (draft.cover_caption || null) &&
+		(live.reviewed_at || null) === (draft.reviewed_at || null) &&
+		(live.review_interval || null) === (draft.review_interval || null) &&
+		(live.license || defaultLicenseForType(live.type)) ===
+			(draft.license || defaultLicenseForType(draft.type)) &&
+		stringArraysEqual(live.related, draft.related) &&
+		stringArraysEqual(live.sources, draft.sources) &&
+		(live.ai_assist || null) === (draft.ai_assist || null) &&
+		JSON.stringify(normalizeContentMeta(live.meta)) ===
+			JSON.stringify(normalizeContentMeta(draft.meta))
+	);
 }

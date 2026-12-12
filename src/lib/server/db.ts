@@ -19,10 +19,12 @@ import { normalizeTags } from '#lib/tags';
 import {
 	DEFAULT_TOPICS,
 	defaultLicenseForType,
+	draftRevisionMatchesLive,
 	normalizeAiAssist,
 	normalizeContentMeta,
 	normalizeContentStatus,
 	normalizeContentType,
+	normalizeDraftRevision,
 	normalizeReviewedAt,
 	normalizeSlugList,
 	normalizeStringList,
@@ -30,10 +32,11 @@ import {
 	type AiAssistLevel,
 	type ContentMeta,
 	type ContentStatus,
-	type ContentType
+	type ContentType,
+	type PostDraftRevision
 } from '#lib/contentModel';
 
-export type { Folder };
+export type { Folder, PostDraftRevision };
 
 const { Pool } = pg;
 
@@ -69,6 +72,7 @@ export interface Post {
 	sources: string[];
 	ai_assist: AiAssistLevel | null;
 	meta: ContentMeta;
+	draft_revision?: PostDraftRevision | null;
 	published_at: string | null;
 	created_at: string;
 	updated_at: string;
@@ -95,6 +99,7 @@ export interface PostInput {
 	sources?: string[];
 	ai_assist?: AiAssistLevel | null;
 	meta?: ContentMeta;
+	draft_revision?: PostDraftRevision | null;
 }
 
 export interface PublishedFilter {
@@ -286,7 +291,7 @@ function normalizePostRecord(raw: Partial<Post>): Post {
 	const status = normalizeContentStatus(raw.status);
 	const reviewInterval = parseReviewInterval(raw.review_interval)?.normalized ?? null;
 	const license = (raw.license || '').trim() || defaultLicenseForType(type);
-	return {
+	const basePost: Post = {
 		id: Number(raw.id ?? 0),
 		issue_number: raw.issue_number === null || raw.issue_number === undefined ? null : Number(raw.issue_number),
 		slug: String(raw.slug ?? ''),
@@ -309,10 +314,15 @@ function normalizePostRecord(raw: Partial<Post>): Post {
 		sources: normalizeStringList(raw.sources, 40),
 		ai_assist: normalizeAiAssist(raw.ai_assist),
 		meta: normalizeContentMeta(raw.meta),
+		draft_revision: null,
 		published_at: raw.published_at ? String(raw.published_at) : null,
 		created_at: String(raw.created_at ?? new Date().toISOString()),
 		updated_at: String(raw.updated_at ?? new Date().toISOString())
 	};
+	if (status === 'published' && raw.draft_revision) {
+		basePost.draft_revision = normalizeDraftRevision(raw.draft_revision, basePost);
+	}
+	return basePost;
 }
 
 function seedDefaultTopics(now: string, existingPosts: Post[] = []): TopicRecord[] {
@@ -512,6 +522,7 @@ async function ensureInitialized(): Promise<void> {
 				sources TEXT[] NOT NULL DEFAULT '{}',
 				ai_assist TEXT,
 				meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+				draft_revision JSONB,
 				published_at TIMESTAMPTZ,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -527,6 +538,7 @@ async function ensureInitialized(): Promise<void> {
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS sources TEXT[] NOT NULL DEFAULT '{}';
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS ai_assist TEXT;
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::jsonb;
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS draft_revision JSONB;
 
 			ALTER TABLE posts DROP CONSTRAINT IF EXISTS posts_status_check;
 			ALTER TABLE posts ADD CONSTRAINT posts_status_check CHECK (status IN ('draft', 'review', 'published'));
@@ -696,7 +708,8 @@ function mapPgFolder(row: Record<string, unknown>): Folder {
 
 function mapPgPost(row: Record<string, unknown>): Post {
 	const type = normalizeContentType(row.type);
-	return {
+	const status = normalizeContentStatus(row.status);
+	const post: Post = {
 		id: Number(row.id),
 		issue_number: row.issue_number === null || row.issue_number === undefined ? null : Number(row.issue_number),
 		slug: String(row.slug),
@@ -711,7 +724,7 @@ function mapPgPost(row: Record<string, unknown>): Post {
 		cover_caption: row.cover_caption ? String(row.cover_caption) : null,
 		author_name: String(row.author_name),
 		author_handle: String(row.author_handle),
-		status: normalizeContentStatus(row.status),
+		status,
 		reviewed_at: normalizeReviewedAt(row.reviewed_at),
 		review_interval: parseReviewInterval(row.review_interval)?.normalized ?? null,
 		license: (row.license ? String(row.license).trim() : '') || defaultLicenseForType(type),
@@ -719,10 +732,15 @@ function mapPgPost(row: Record<string, unknown>): Post {
 		sources: normalizeStringList(row.sources, 40),
 		ai_assist: normalizeAiAssist(row.ai_assist),
 		meta: normalizeContentMeta(row.meta),
+		draft_revision: null,
 		published_at: row.published_at ? new Date(String(row.published_at)).toISOString() : null,
 		created_at: new Date(String(row.created_at)).toISOString(),
 		updated_at: new Date(String(row.updated_at)).toISOString()
 	};
+	if (status === 'published' && row.draft_revision) {
+		post.draft_revision = normalizeDraftRevision(row.draft_revision, post);
+	}
+	return post;
 }
 
 export async function checkDatabaseHealth(): Promise<boolean> {
@@ -832,6 +850,9 @@ export async function updateTopic(
 				if (p.topic.toLowerCase() === current.name.toLowerCase()) {
 					p.topic = nextName;
 					p.updated_at = now;
+				}
+				if (p.draft_revision && p.draft_revision.topic.toLowerCase() === current.name.toLowerCase()) {
+					p.draft_revision = { ...p.draft_revision, topic: nextName };
 				}
 			}
 		}
@@ -1165,6 +1186,9 @@ export async function deleteFolder(id: number): Promise<boolean> {
 		}
 		for (const p of store.posts) {
 			if (p.folder_id === id) p.folder_id = fallbackParent;
+			if (p.draft_revision && p.draft_revision.folder_id === id) {
+				p.draft_revision = { ...p.draft_revision, folder_id: fallbackParent };
+			}
 		}
 		store.folders = store.folders.filter((f) => f.id !== id);
 		writeLocalStore(store);
@@ -1454,6 +1478,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 			sources,
 			ai_assist: aiAssist,
 			meta,
+			draft_revision: null,
 			published_at: isPub ? now : null,
 			created_at: now,
 			updated_at: now
@@ -1535,6 +1560,14 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 		input.ai_assist !== undefined ? normalizeAiAssist(input.ai_assist) : current.ai_assist;
 	const nextMeta =
 		input.meta !== undefined ? normalizeContentMeta(input.meta) : current.meta;
+	const nextDraftRevision: PostDraftRevision | null =
+		nextStatus !== 'published'
+			? null
+			: input.draft_revision !== undefined
+				? input.draft_revision
+					? normalizeDraftRevision(input.draft_revision, current)
+					: null
+				: (current.draft_revision ?? null);
 	const now = new Date().toISOString();
 
 	if (getDbMode() === 'local') {
@@ -1568,6 +1601,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			sources: nextSources,
 			ai_assist: nextAiAssist,
 			meta: nextMeta,
+			draft_revision: nextDraftRevision,
 			issue_number: issueNumber,
 			published_at:
 				nextStatus === 'published' ? current.published_at || now : current.published_at,
@@ -1613,10 +1647,11 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			sources = $18,
 			ai_assist = $19,
 			meta = $20::jsonb,
-			issue_number = $21,
-			published_at = $22,
+			draft_revision = $21::jsonb,
+			issue_number = $22,
+			published_at = $23,
 			updated_at = NOW()
-		 WHERE id = $23
+		 WHERE id = $24
 		 RETURNING *`,
 		[
 			nextSlug,
@@ -1639,10 +1674,233 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			nextSources,
 			nextAiAssist,
 			JSON.stringify(nextMeta),
+			nextDraftRevision ? JSON.stringify(nextDraftRevision) : null,
 			issueNumber,
 			nextStatus === 'published' ? current.published_at || now : current.published_at,
 			id
 		]
+	);
+	return res.rows[0] ? mapPgPost(res.rows[0]) : null;
+}
+
+/**
+ * Saves an unpublished revision draft (`draft_revision`) onto a published post
+ * without modifying any of the live published fields.
+ * If the post is not published, updates the post directly.
+ * If the resulting draft matches the live published version exactly, clears `draft_revision`.
+ */
+export async function savePostDraftRevision(
+	id: number,
+	input: Partial<PostInput>,
+	updatedBy?: string | null
+): Promise<Post | null> {
+	await ensureInitialized();
+	const current = await getPostById(id);
+	if (!current) return null;
+	if (current.status !== 'published') {
+		return updatePost(id, input);
+	}
+
+	const base = current.draft_revision ?? current;
+	const nextType = input.type !== undefined ? normalizeContentType(input.type) : base.type;
+	const nextFolderId =
+		input.folder_id !== undefined ? await normalizeFolderId(input.folder_id) : base.folder_id;
+	const nextTags = input.tags !== undefined ? normalizeTags(input.tags) : base.tags;
+	const nextReviewedAt =
+		input.reviewed_at !== undefined ? normalizeReviewedAt(input.reviewed_at) : base.reviewed_at;
+	const nextReviewInterval =
+		input.review_interval !== undefined
+			? parseReviewInterval(input.review_interval)?.normalized ?? null
+			: base.review_interval;
+	const nextLicense =
+		input.license !== undefined
+			? input.license.trim() || defaultLicenseForType(nextType)
+			: base.license;
+	const nextRelated =
+		input.related !== undefined ? normalizeSlugList(input.related) : base.related;
+	const nextSources =
+		input.sources !== undefined ? normalizeStringList(input.sources, 40) : base.sources;
+	const nextAiAssist =
+		input.ai_assist !== undefined ? normalizeAiAssist(input.ai_assist) : base.ai_assist;
+	const nextMeta =
+		input.meta !== undefined ? normalizeContentMeta(input.meta) : base.meta;
+	const now = new Date().toISOString();
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const idx = store.posts.findIndex((p) => p.id === id);
+		if (idx === -1) return null;
+		const existingSlugs = new Set(store.posts.filter((p) => p.id !== id).map((p) => p.slug));
+		const nextSlug = input.slug ? resolveUniqueSlug(slugify(input.slug), existingSlugs) : base.slug;
+
+		const candidate: PostDraftRevision = {
+			slug: nextSlug,
+			title: input.title !== undefined ? input.title.trim() || 'Ohne Titel' : base.title,
+			type: nextType,
+			excerpt: input.excerpt !== undefined ? input.excerpt.trim() : base.excerpt,
+			body_md: input.body_md !== undefined ? input.body_md : base.body_md,
+			topic: input.topic !== undefined ? input.topic.trim() || DEFAULT_TOPICS[0] : base.topic,
+			tags: nextTags,
+			folder_id: nextFolderId,
+			cover_image:
+				input.cover_image !== undefined ? input.cover_image?.trim() || null : base.cover_image,
+			cover_caption:
+				input.cover_caption !== undefined
+					? input.cover_caption?.trim() || null
+					: base.cover_caption,
+			reviewed_at: nextReviewedAt,
+			review_interval: nextReviewInterval,
+			license: nextLicense,
+			related: nextRelated,
+			sources: nextSources,
+			ai_assist: nextAiAssist,
+			meta: nextMeta,
+			updated_at: now,
+			updated_by: updatedBy?.trim() || current.draft_revision?.updated_by || null
+		};
+
+		const nextDraft = draftRevisionMatchesLive(current, candidate) ? null : candidate;
+		const updated: Post = {
+			...current,
+			draft_revision: nextDraft
+		};
+		store.posts[idx] = updated;
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const db = getPool();
+	let nextSlug = base.slug;
+	if (input.slug && slugify(input.slug) !== base.slug) {
+		const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM posts WHERE id <> $1', [id]);
+		nextSlug = resolveUniqueSlug(slugify(input.slug), new Set(slugsRes.rows.map((r) => r.slug)));
+	}
+
+	const candidate: PostDraftRevision = {
+		slug: nextSlug,
+		title: input.title !== undefined ? input.title.trim() || 'Ohne Titel' : base.title,
+		type: nextType,
+		excerpt: input.excerpt !== undefined ? input.excerpt.trim() : base.excerpt,
+		body_md: input.body_md !== undefined ? input.body_md : base.body_md,
+		topic: input.topic !== undefined ? input.topic.trim() || DEFAULT_TOPICS[0] : base.topic,
+		tags: nextTags,
+		folder_id: nextFolderId,
+		cover_image:
+			input.cover_image !== undefined ? input.cover_image?.trim() || null : base.cover_image,
+		cover_caption:
+			input.cover_caption !== undefined
+				? input.cover_caption?.trim() || null
+				: base.cover_caption,
+		reviewed_at: nextReviewedAt,
+		review_interval: nextReviewInterval,
+		license: nextLicense,
+		related: nextRelated,
+		sources: nextSources,
+		ai_assist: nextAiAssist,
+		meta: nextMeta,
+		updated_at: now,
+		updated_by: updatedBy?.trim() || current.draft_revision?.updated_by || null
+	};
+
+	const nextDraft = draftRevisionMatchesLive(current, candidate) ? null : candidate;
+	const res = await db.query(
+		`UPDATE posts SET draft_revision = $1::jsonb WHERE id = $2 RETURNING *`,
+		[nextDraft ? JSON.stringify(nextDraft) : null, id]
+	);
+	return res.rows[0] ? mapPgPost(res.rows[0]) : null;
+}
+
+/**
+ * Publishes the pending update draft (optionally overlaid with latest editor fields)
+ * onto the live published post and clears `draft_revision`.
+ */
+export async function publishPostDraftRevision(
+	id: number,
+	input?: Partial<PostInput>
+): Promise<Post | null> {
+	await ensureInitialized();
+	const current = await getPostById(id);
+	if (!current) return null;
+
+	const draft = current.draft_revision;
+	return updatePost(id, {
+		slug: input?.slug ?? draft?.slug ?? current.slug,
+		title: input?.title ?? draft?.title ?? current.title,
+		type: input?.type ?? draft?.type ?? current.type,
+		excerpt: input?.excerpt ?? draft?.excerpt ?? current.excerpt,
+		body_md: input?.body_md ?? draft?.body_md ?? current.body_md,
+		topic: input?.topic ?? draft?.topic ?? current.topic,
+		tags: input?.tags ?? draft?.tags ?? current.tags,
+		folder_id:
+			input?.folder_id !== undefined
+				? input.folder_id
+				: draft
+					? draft.folder_id
+					: current.folder_id,
+		cover_image:
+			input?.cover_image !== undefined
+				? input.cover_image
+				: draft
+					? draft.cover_image
+					: current.cover_image,
+		cover_caption:
+			input?.cover_caption !== undefined
+				? input.cover_caption
+				: draft
+					? draft.cover_caption
+					: current.cover_caption,
+		reviewed_at:
+			input?.reviewed_at !== undefined
+				? input.reviewed_at
+				: draft
+					? draft.reviewed_at
+					: current.reviewed_at,
+		review_interval:
+			input?.review_interval !== undefined
+				? input.review_interval
+				: draft
+					? draft.review_interval
+					: current.review_interval,
+		license: input?.license ?? draft?.license ?? current.license,
+		related: input?.related ?? draft?.related ?? current.related,
+		sources: input?.sources ?? draft?.sources ?? current.sources,
+		ai_assist:
+			input?.ai_assist !== undefined
+				? input.ai_assist
+				: draft
+					? draft.ai_assist
+					: current.ai_assist,
+		meta: input?.meta ?? draft?.meta ?? current.meta,
+		status: 'published',
+		draft_revision: null
+	});
+}
+
+/**
+ * Discards the pending update draft on a published post without touching the live version.
+ */
+export async function discardPostDraftRevision(id: number): Promise<Post | null> {
+	await ensureInitialized();
+	const current = await getPostById(id);
+	if (!current) return null;
+	if (!current.draft_revision) return current;
+
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const idx = store.posts.findIndex((p) => p.id === id);
+		if (idx === -1) return null;
+		const updated: Post = {
+			...store.posts[idx],
+			draft_revision: null
+		};
+		store.posts[idx] = updated;
+		writeLocalStore(store);
+		return updated;
+	}
+
+	const res = await getPool().query(
+		`UPDATE posts SET draft_revision = NULL WHERE id = $1 RETURNING *`,
+		[id]
 	);
 	return res.rows[0] ? mapPgPost(res.rows[0]) : null;
 }

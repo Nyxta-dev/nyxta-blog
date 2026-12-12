@@ -20,8 +20,10 @@ import { formatPostAsMarkdown, markdownResponse } from './agentMarkdown';
 import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
 import {
 	SECTION_CONFIGS,
+	applyDraftRevisionToPost,
 	contentUrlForItem,
 	getLicenseInfo,
+	hasUpdateDraft,
 	isComplianceTopic,
 	isReviewOverdue,
 	markdownUrlForItem,
@@ -104,19 +106,28 @@ export async function loadContentDetail(options: {
 	url: URL;
 	setHeaders?: (headers: Record<string, string>) => void;
 }) {
-	const post = await getPostBySlug(options.slug, options.includeDrafts);
-	if (!post) {
+	const rawPost = await getPostBySlug(options.slug, options.includeDrafts);
+	if (!rawPost) {
 		error(404, 'Inhalt nicht gefunden');
 	}
 
-	if (post.status !== 'published') {
+	const wantsDraftPreview =
+		options.includeDrafts &&
+		options.url.searchParams.get('preview') === 'draft' &&
+		hasUpdateDraft(rawPost);
+	const post = wantsDraftPreview ? applyDraftRevisionToPost(rawPost) : rawPost;
+
+	if (post.status !== 'published' || wantsDraftPreview) {
 		options.setHeaders?.({ 'Cache-Control': 'private, no-store' });
 	}
 
 	// Preserve existing /posts/<slug> links by redirecting non-beitrag items to their canonical section URL
 	if (post.type !== options.expectedType) {
 		const target = contentUrlForItem(post);
-		redirect(post.status === 'published' ? 301 : 302, `${target}${options.url.search}`);
+		redirect(
+			post.status === 'published' && !wantsDraftPreview ? 301 : 302,
+			`${target}${options.url.search}`
+		);
 	}
 
 	const [allPublished, drawingUploads, folders] = await Promise.all([
@@ -216,7 +227,8 @@ export async function loadContentDetail(options: {
 			coverIsDrawing: Boolean(post.cover_image && drawingUploadUrls.has(post.cover_image)),
 			readingMinutes: estimateReadingMinutes(post.body_md),
 			bodyHtml,
-			headings: rendered.headings
+			headings: rendered.headings,
+			isUpdateDraftPreview: wantsDraftPreview
 		},
 		licenseInfo,
 		complianceNotice,

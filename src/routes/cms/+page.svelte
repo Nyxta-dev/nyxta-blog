@@ -5,7 +5,12 @@
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
 	import {
 		DEFAULT_TOPICS,
+		SECTION_CONFIGS,
+		contentUrlForItem,
 		defaultLicenseForType,
+		getEditablePostFields,
+		hasUpdateDraft,
+		statusLabel,
 		type AiAssistLevel,
 		type ContentMeta,
 		type ContentStatus,
@@ -261,6 +266,7 @@
 	let rawCopyTimer: ReturnType<typeof setTimeout> | null = null;
 	let confirmDelete = $state(false);
 	let confirmUnpublish = $state(false);
+	let confirmDiscardDraft = $state(false);
 	let sidebarOpen = $state(false);
 	let dark = $state(false);
 	let previewLoading = $state(false);
@@ -388,6 +394,8 @@
 	});
 
 	const selectedPost = $derived(posts.find((p) => p.id === selectedId) ?? null);
+	const hasPendingUpdateDraft = $derived(selectedPost ? hasUpdateDraft(selectedPost) : false);
+	const selectedLiveUrl = $derived(selectedPost ? contentUrlForItem(selectedPost) : '/');
 
 	const folderTree = $derived(
 		buildFolderTree(
@@ -457,20 +465,23 @@
 
 	const counts = $derived({
 		all: postsInSelectedFolder.length,
-		draft: postsInSelectedFolder.filter((p) => p.status === 'draft').length,
+		draft: postsInSelectedFolder.filter((p) => p.status !== 'published' || hasUpdateDraft(p)).length,
 		published: postsInSelectedFolder.filter((p) => p.status === 'published').length
 	});
 
 	const filteredPosts = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
 		const list = postsInSelectedFolder.filter((p) => {
-			if (filter !== 'all' && p.status !== filter) return false;
+			if (filter === 'draft' && p.status === 'published' && !hasUpdateDraft(p)) return false;
+			if (filter === 'published' && p.status !== 'published') return false;
 			if (!q) return true;
 			return (
 				p.title.toLowerCase().includes(q) ||
+				(p.draft_revision?.title?.toLowerCase().includes(q) ?? false) ||
 				p.slug.toLowerCase().includes(q) ||
 				p.topic.toLowerCase().includes(q) ||
 				p.excerpt.toLowerCase().includes(q) ||
+				(p.draft_revision?.excerpt?.toLowerCase().includes(q) ?? false) ||
 				(p.tags ?? []).some((t) => t.toLowerCase().includes(q))
 			);
 		});
@@ -482,9 +493,17 @@
 		if (postSort === 'issue') {
 			return [...list].sort((a, b) => (b.issue_number ?? -1) - (a.issue_number ?? -1));
 		}
-		return [...list].sort(
-			(a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-		);
+		return [...list].sort((a, b) => {
+			const aTime = Math.max(
+				new Date(a.updated_at).getTime(),
+				a.draft_revision ? new Date(a.draft_revision.updated_at).getTime() : 0
+			);
+			const bTime = Math.max(
+				new Date(b.updated_at).getTime(),
+				b.draft_revision ? new Date(b.draft_revision.updated_at).getTime() : 0
+			);
+			return bTime - aTime;
+		});
 	});
 
 	const effectiveSlug = $derived((slug || slugify(title)).trim());
@@ -662,6 +681,7 @@
 		cancelAutosaveTimer();
 		confirmDelete = false;
 		confirmUnpublish = false;
+		confirmDiscardDraft = false;
 		publishMenuOpen = false;
 		errorNotice = '';
 		statusNotice = '';
@@ -698,27 +718,28 @@
 			if (updateUrl) syncUrlPostId(null);
 			return;
 		}
+		const editable = getEditablePostFields(post);
 		selectedId = post.id;
-		title = post.title;
-		slug = post.slug;
+		title = editable.title;
+		slug = editable.slug;
 		slugTouched = true;
-		excerpt = post.excerpt;
-		topic = post.topic;
-		contentType = post.type ?? 'beitrag';
+		excerpt = editable.excerpt;
+		topic = editable.topic;
+		contentType = editable.type ?? 'beitrag';
 		contentStatus = post.status ?? 'draft';
-		reviewedAt = post.reviewed_at ?? '';
-		reviewInterval = post.review_interval ?? '12m';
-		license = post.license || defaultLicenseForType(post.type ?? 'beitrag');
-		related = [...(post.related ?? [])];
-		sources = [...(post.sources ?? [])];
-		aiAssist = post.ai_assist ?? '';
-		contentMeta = { ...(post.meta ?? {}) };
-		tags = normalizeTags(post.tags);
-		folderId = post.folder_id;
-		coverImage = post.cover_image || '';
-		coverCaption = post.cover_caption || '';
-		bodyMd = post.body_md;
-		lastSavedAt = post.updated_at;
+		reviewedAt = editable.reviewed_at ?? '';
+		reviewInterval = editable.review_interval ?? '12m';
+		license = editable.license || defaultLicenseForType(editable.type ?? 'beitrag');
+		related = [...(editable.related ?? [])];
+		sources = [...(editable.sources ?? [])];
+		aiAssist = editable.ai_assist ?? '';
+		contentMeta = { ...(editable.meta ?? {}) };
+		tags = normalizeTags(editable.tags);
+		folderId = editable.folder_id;
+		coverImage = editable.cover_image || '';
+		coverCaption = editable.cover_caption || '';
+		bodyMd = editable.body_md;
+		lastSavedAt = hasUpdateDraft(post) ? post.draft_revision.updated_at : post.updated_at;
 		dirty = false;
 		localDirty = false;
 		sidebarOpen = false;
@@ -727,10 +748,10 @@
 		const savedLocal = readLocalDraft(post.id);
 		if (
 			savedLocal &&
-			(savedLocal.bodyMd !== post.body_md ||
-				savedLocal.title !== post.title ||
-				savedLocal.excerpt !== post.excerpt ||
-				!tagsEqual(normalizeTags(savedLocal.tags), normalizeTags(post.tags)))
+			(savedLocal.bodyMd !== editable.body_md ||
+				savedLocal.title !== editable.title ||
+				savedLocal.excerpt !== editable.excerpt ||
+				!tagsEqual(normalizeTags(savedLocal.tags), normalizeTags(editable.tags)))
 		) {
 			restorableDraft = savedLocal;
 		}
@@ -738,7 +759,7 @@
 		if (!keepPreview) {
 			previewHtml = '';
 			if (editorMode === 'preview') {
-				void refreshPreview(post.body_md);
+				void refreshPreview(editable.body_md);
 			}
 		}
 	}
@@ -925,14 +946,17 @@
 			onSaved: ({ post: savedPost, savedBy }) => {
 				posts = posts.map((p) => (p.id === savedPost.id ? savedPost : p));
 				if (selectedId === savedPost.id) {
-					slug = savedPost.slug;
-					folderId = savedPost.folder_id;
-					lastSavedAt = savedPost.updated_at;
+					const editable = getEditablePostFields(savedPost);
+					slug = editable.slug;
+					folderId = editable.folder_id;
+					lastSavedAt = hasUpdateDraft(savedPost)
+						? savedPost.draft_revision.updated_at
+						: savedPost.updated_at;
 					if (
-						bodyMd === savedPost.body_md &&
-						title === savedPost.title &&
-						excerpt === savedPost.excerpt &&
-						tagsEqual(tags, normalizeTags(savedPost.tags))
+						bodyMd === editable.body_md &&
+						title === editable.title &&
+						excerpt === editable.excerpt &&
+						tagsEqual(tags, normalizeTags(editable.tags))
 					) {
 						dirty = false;
 						localDirty = false;
@@ -941,7 +965,9 @@
 						restorableDraft = null;
 					}
 					if (savedBy !== data.session.author_name) {
-						statusNotice = `Gespeichert von ${savedBy}`;
+						statusNotice = hasUpdateDraft(savedPost)
+							? `Änderungsentwurf gespeichert von ${savedBy}`
+							: `Gespeichert von ${savedBy}`;
 					}
 				}
 			},
@@ -1310,7 +1336,7 @@
 
 	async function savePost(
 		targetStatus?: ContentStatus,
-		options: { autosave?: boolean } = {}
+		options: { autosave?: boolean; publishDraft?: boolean } = {}
 	): Promise<boolean> {
 		if (!selectedPost || saving) return false;
 		if (slug.trim() && !isValidSlug(slug.trim())) {
@@ -1324,6 +1350,7 @@
 		saving = true;
 		errorNotice = '';
 		const targetPostId = selectedPost.id;
+		const wasPublished = selectedPost.status === 'published';
 		const editorSynced = !collabSession || collabSynced || collabFallbackReady;
 		const liveBodyMd =
 			editorMode === 'editor' && notionEditorRef && editorSynced
@@ -1339,6 +1366,22 @@
 		const sentCoverCaption = coverCaption;
 		const sentSlug = slug || slugify(title);
 		const sentStatus = targetStatus ?? contentStatus;
+
+		let draftAction: 'save' | 'publish' | undefined;
+		if (wasPublished) {
+			if (options.publishDraft) {
+				draftAction = 'publish';
+			} else if (
+				targetStatus === 'draft' ||
+				targetStatus === 'review' ||
+				(!options.autosave && sentStatus !== 'published')
+			) {
+				draftAction = undefined;
+			} else {
+				draftAction = 'save';
+			}
+		}
+
 		try {
 			const res = await fetch(`/api/posts/${targetPostId}`, {
 				method: 'PATCH',
@@ -1354,7 +1397,7 @@
 					cover_image: sentCoverImage || null,
 					cover_caption: sentCoverCaption || null,
 					body_md: liveBodyMd,
-					status: sentStatus,
+					status: draftAction === 'save' ? 'published' : sentStatus,
 					reviewed_at: reviewedAt || null,
 					review_interval: reviewInterval || null,
 					license: license || defaultLicenseForType(contentType),
@@ -1362,7 +1405,8 @@
 					sources,
 					ai_assist: aiAssist || null,
 					meta: contentMeta,
-					autosave: Boolean(options.autosave)
+					autosave: Boolean(options.autosave),
+					...(draftAction ? { draft_action: draftAction } : {})
 				})
 			});
 			if (!res.ok) {
@@ -1380,11 +1424,14 @@
 			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
 
 			if (selectedId === targetPostId) {
-				slug = out.post.slug;
-				folderId = out.post.folder_id;
-				contentType = out.post.type;
+				const editable = getEditablePostFields(out.post);
+				slug = editable.slug;
+				folderId = editable.folder_id;
+				contentType = editable.type;
 				contentStatus = out.post.status;
-				lastSavedAt = out.post.updated_at;
+				lastSavedAt = hasUpdateDraft(out.post)
+					? out.post.draft_revision.updated_at
+					: out.post.updated_at;
 				publishMenuOpen = false;
 				const currentBody =
 					editorMode === 'editor' && notionEditorRef ? notionEditorRef.getCurrentMarkdown() : bodyMd;
@@ -1409,14 +1456,23 @@
 					restorableDraft = null;
 				}
 				confirmUnpublish = false;
+				confirmDiscardDraft = false;
 				const baseLabel =
-					targetStatus === 'published'
-						? 'Veröffentlicht'
-						: targetStatus === 'draft'
-							? 'Auf Entwurf gesetzt'
-							: options.autosave
-								? 'Automatisch gespeichert'
-								: 'Gespeichert';
+					draftAction === 'publish'
+						? 'Änderungen veröffentlicht'
+						: draftAction === 'save'
+							? options.autosave
+								? 'Änderungsentwurf automatisch gespeichert'
+								: hasUpdateDraft(out.post)
+									? 'Änderungsentwurf gespeichert'
+									: 'Entspricht Live-Version'
+							: targetStatus === 'published'
+								? 'Veröffentlicht'
+								: targetStatus === 'draft'
+									? 'Auf Entwurf gesetzt'
+									: options.autosave
+										? 'Automatisch gespeichert'
+										: 'Gespeichert';
 				statusNotice = `${baseLabel}${formatGitSyncHint(out.gitSync)}`;
 				if (out.gitSync?.error) {
 					errorNotice = `Beitrag gespeichert, aber Git-Sync meldet: ${out.gitSync.error}`;
@@ -1431,6 +1487,43 @@
 		}
 	}
 
+	async function discardUpdateDraft(): Promise<void> {
+		if (!selectedPost || saving) return;
+		cancelAutosaveTimer();
+		saving = true;
+		errorNotice = '';
+		const targetPostId = selectedPost.id;
+		try {
+			const res = await fetch(`/api/posts/${targetPostId}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ draft_action: 'discard' })
+			});
+			if (!res.ok) {
+				const errJson = (await res.json().catch(() => null)) as { message?: string } | null;
+				throw new Error(errJson?.message || 'Änderungsentwurf konnte nicht verworfen werden.');
+			}
+			const out = (await res.json()) as {
+				post: Post;
+				gitSync?: GitSyncResult;
+				gitSyncStatus?: GitSyncStatus;
+			};
+			posts = posts.map((p) => (p.id === out.post.id ? out.post : p));
+			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
+			clearLocalDraft(targetPostId);
+			if (selectedId === targetPostId) {
+				loadPostIntoEditor(out.post, false, false);
+				collabResetNonce++;
+				statusNotice = `Änderungsentwurf verworfen${formatGitSyncHint(out.gitSync)}`;
+			}
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Verwerfen fehlgeschlagen';
+		} finally {
+			saving = false;
+			confirmDiscardDraft = false;
+		}
+	}
+
 	async function movePostToFolder(postId: number, targetFolderId: number | null) {
 		dragOverFolderId = null;
 		const existing = posts.find((p) => p.id === postId);
@@ -1441,7 +1534,7 @@
 			const res = await fetch(`/api/posts/${postId}`, {
 				method: 'PATCH',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ folder_id: targetFolderId })
+				body: JSON.stringify({ folder_id: targetFolderId, direct: true })
 			});
 			if (!res.ok) throw new Error('Beitrag konnte nicht verschoben werden');
 			const out = (await res.json()) as {
@@ -2483,6 +2576,7 @@
 						{:else}
 							{#each filteredPosts as post (post.id)}
 								{@const folderPath = buildFolderBreadcrumb(post.folder_id, folders)}
+								{@const postHasDraft = hasUpdateDraft(post)}
 								<li>
 									<button
 										type="button"
@@ -2498,24 +2592,40 @@
 										onclick={() => requestSelectPost(post)}
 									>
 										<div class="post-row-top">
-											<span class="post-row-title">{post.title || 'Ohne Titel'}</span>
+											<span class="post-row-title">
+												{(postHasDraft ? post.draft_revision.title : post.title) || 'Ohne Titel'}
+											</span>
+											{#if postHasDraft}
+												<span class="row-update-badge" title="Unveröffentlichter Änderungsentwurf">
+													Entwurf
+												</span>
+											{/if}
 											<span
 												class="row-dot"
-												class:row-dot--live={post.status === 'published'}
-												class:row-dot--draft={post.status === 'draft'}
-												title={post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
+												class:row-dot--live={post.status === 'published' && !postHasDraft}
+												class:row-dot--update={postHasDraft}
+												class:row-dot--draft={post.status !== 'published'}
+												title={postHasDraft
+													? 'Veröffentlicht (mit Änderungsentwurf)'
+													: statusLabel(post.status)}
 												aria-hidden="true"
 											></span>
 											<span class="sr-only">
-												{post.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
+												{postHasDraft
+													? 'Veröffentlicht mit Änderungsentwurf'
+													: statusLabel(post.status)}
 											</span>
 										</div>
 										<div class="post-row-meta">
 											<span class="tabular row-num">
-												{post.issue_number ? formatIssueNumber(post.issue_number) : 'Entwurf'}
+												{post.issue_number ? formatIssueNumber(post.issue_number) : statusLabel(post.status)}
 											</span>
 											<span class="row-date">
-												{formatGermanDate(post.published_at || post.updated_at)}
+												{formatGermanDate(
+													postHasDraft
+														? post.draft_revision.updated_at
+														: post.published_at || post.updated_at
+												)}
 											</span>
 											<span class="row-author">{post.author_handle}</span>
 										</div>
@@ -2693,11 +2803,16 @@
 
 						<span
 							class="status-pill"
-							class:status-pill--live={selectedPost.status === 'published'}
-							class:status-pill--draft={selectedPost.status === 'draft'}
+							class:status-pill--live={selectedPost.status === 'published' && !hasPendingUpdateDraft && !dirty}
+							class:status-pill--update={selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
+							class:status-pill--draft={selectedPost.status !== 'published'}
 						>
 							<span class="status-pill-dot" aria-hidden="true"></span>
-							{selectedPost.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}
+							{#if selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
+								Live · Entwurf
+							{:else}
+								{statusLabel(selectedPost.status)}
+							{/if}
 						</span>
 
 						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
@@ -2850,11 +2965,11 @@
 
 						{#if selectedPost.status === 'published'}
 							<a
-								href="/posts/{selectedPost.slug}"
+								href={selectedLiveUrl}
 								target="_blank"
 								rel="noopener noreferrer"
 								class="tb-btn"
-								title="Veröffentlichten Beitrag in neuem Tab öffnen"
+								title="Aktuell veröffentlichte Version in neuem Tab öffnen"
 							>
 								<span class="tb-btn-label">Ansehen</span>
 								<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -2863,13 +2978,92 @@
 							</a>
 							<button
 								type="button"
-								class="tb-btn tb-btn--primary"
+								class="tb-btn"
 								onclick={() => savePost()}
 								disabled={saving || !dirty}
-								title="Änderungen speichern (Strg+S)"
+								title="Änderungsentwurf speichern ohne zu veröffentlichen (Strg+S)"
 							>
-								{saving ? 'Speichert …' : 'Speichern'}
+								{saving ? 'Speichert …' : 'Entwurf speichern'}
 							</button>
+							{#if hasPendingUpdateDraft || dirty}
+								<div class="publish-anchor">
+									<button
+										type="button"
+										class="tb-btn tb-btn--primary"
+										aria-expanded={publishMenuOpen}
+										aria-haspopup="dialog"
+										onclick={() => (publishMenuOpen = !publishMenuOpen)}
+										disabled={saving}
+									>
+										Änderungen veröffentlichen
+									</button>
+
+									{#if publishMenuOpen}
+										<div
+											class="publish-popover"
+											role="dialog"
+											aria-label="Änderungen vor Veröffentlichung prüfen"
+										>
+											<div class="pub-head">
+												<span class="pub-title">Änderungen veröffentlichen</span>
+												<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
+											</div>
+											<ul class="pub-checks">
+												<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
+													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle ? '✓' : '!'}</span>
+													<span>{publishReadiness.hasTitle ? 'Titel gesetzt' : 'Titel fehlt oder ist noch „Neuer Entwurf“'}</span>
+												</li>
+												<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt} class:pub-check--warn={!publishReadiness.hasExcerpt}>
+													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt ? '✓' : '!'}</span>
+													<span>{publishReadiness.hasExcerpt ? 'Kurzbeschreibung vorhanden' : 'Kurzbeschreibung für Startseite & RSS fehlt'}</span>
+												</li>
+												<li class="pub-check" class:pub-check--ok={publishReadiness.hasBody} class:pub-check--err={!publishReadiness.hasBody}>
+													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
+													<span>{publishReadiness.hasBody ? `Artikeltext (${wordCount} Wörter)` : 'Artikeltext ist leer'}</span>
+												</li>
+												<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk} class:pub-check--err={!publishReadiness.slugOk}>
+													<span class="pub-mark" aria-hidden="true">{publishReadiness.slugOk ? '✓' : '×'}</span>
+													<span>{publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
+												</li>
+												{#if !publishReadiness.noOpenComments}
+													<li class="pub-check pub-check--warn">
+														<span class="pub-mark" aria-hidden="true">!</span>
+														<span>{openCommentCount} {openCommentCount === 1 ? 'offener Kommentar' : 'offene Kommentare'}</span>
+														<button
+															type="button"
+															class="pub-fix-btn"
+															onclick={() => {
+																publishMenuOpen = false;
+																commentsOpen = true;
+																detailsOpen = false;
+															}}
+														>
+															Prüfen
+														</button>
+													</li>
+												{/if}
+											</ul>
+											<div class="pub-actions">
+												<button
+													type="button"
+													class="mini-btn mini-btn--primary"
+													disabled={!publishReadiness.canPublish || saving}
+													onclick={() => void savePost('published', { publishDraft: true })}
+												>
+													{saving ? 'Veröffentlicht …' : 'Jetzt live schalten'}
+												</button>
+												<button
+													type="button"
+													class="mini-btn"
+													onclick={() => (publishMenuOpen = false)}
+												>
+													Abbrechen
+												</button>
+											</div>
+										</div>
+									{/if}
+								</div>
+							{/if}
 						{:else}
 							<button
 								type="button"
@@ -2900,7 +3094,7 @@
 									>
 										<div class="pub-head">
 											<span class="pub-title">Vor Veröffentlichung prüfen</span>
-											<span class="pub-url">/posts/{effectiveSlug || '…'}</span>
+											<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
 										</div>
 										<ul class="pub-checks">
 											<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
@@ -2985,6 +3179,54 @@
 							>
 								Schließen
 							</button>
+						</div>
+					</div>
+				{/if}
+
+				{#if selectedPost.status === 'published' && hasPendingUpdateDraft}
+					<div class="guard-banner guard-banner--info" role="status">
+						<span>
+							Änderungsentwurf aktiv — die veröffentlichte Version bleibt unverändert, bis Änderungen veröffentlicht werden.
+						</span>
+						<div class="guard-actions">
+							<a
+								href="{selectedLiveUrl}?preview=draft"
+								target="_blank"
+								rel="noopener noreferrer"
+								class="mini-btn"
+							>
+								Entwurf-Vorschau
+							</a>
+							{#if confirmDiscardDraft}
+								<button
+									type="button"
+									class="mini-btn mini-btn--danger"
+									disabled={saving}
+									onclick={() => void discardUpdateDraft()}
+								>
+									Verwerfen bestätigen
+								</button>
+								<button
+									type="button"
+									class="mini-btn"
+									onclick={() => (confirmDiscardDraft = false)}
+								>
+									Abbrechen
+								</button>
+							{:else}
+								<button
+									type="button"
+									class="mini-btn"
+									disabled={saving}
+									onclick={() => {
+										confirmDiscardDraft = true;
+										confirmUnpublish = false;
+										confirmDelete = false;
+									}}
+								>
+									Änderungen verwerfen
+								</button>
+							{/if}
 						</div>
 					</div>
 				{/if}
@@ -3338,6 +3580,7 @@
 							{saving}
 							{confirmDelete}
 							{confirmUnpublish}
+							{confirmDiscardDraft}
 							onClose={() => (detailsOpen = false)}
 							onOpenTopicsManager={() => (topicsModalOpen = true)}
 							onSlugChange={(v) => {
@@ -3423,13 +3666,22 @@
 							onUnlinkCoverDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
 							onRequestUnpublish={() => {
 								confirmUnpublish = true;
+								confirmDiscardDraft = false;
 								confirmDelete = false;
 							}}
 							onCancelUnpublish={() => (confirmUnpublish = false)}
 							onConfirmUnpublish={() => void savePost('draft')}
+							onRequestDiscardDraft={() => {
+								confirmDiscardDraft = true;
+								confirmUnpublish = false;
+								confirmDelete = false;
+							}}
+							onCancelDiscardDraft={() => (confirmDiscardDraft = false)}
+							onConfirmDiscardDraft={() => void discardUpdateDraft()}
 							onRequestDelete={() => {
 								confirmDelete = true;
 								confirmUnpublish = false;
+								confirmDiscardDraft = false;
 							}}
 							onCancelDelete={() => (confirmDelete = false)}
 							onConfirmDelete={() => void removeCurrentPost()}
@@ -4034,6 +4286,9 @@
 	}
 
 	.mini-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		height: 28px;
 		padding: 0 10px;
 		border: 1px solid var(--line-control);
@@ -4042,6 +4297,7 @@
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-primary);
+		text-decoration: none;
 		cursor: pointer;
 	}
 
@@ -4215,8 +4471,24 @@
 		background-color: var(--status-live);
 	}
 
+	.row-dot--update {
+		background-color: var(--accent);
+	}
+
 	.row-dot--draft {
 		background-color: var(--status-draft);
+	}
+
+	.row-update-badge {
+		flex: none;
+		padding: 1px 5px;
+		border-radius: var(--radius-xs);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		line-height: 1.4;
 	}
 
 	.post-row-meta {
@@ -4520,6 +4792,11 @@
 
 	.status-pill--live {
 		color: var(--status-live);
+	}
+
+	.status-pill--update {
+		color: var(--accent);
+		background-color: var(--accent-soft);
 	}
 
 	.status-pill--draft {
