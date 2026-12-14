@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { FolderTreeNode } from '#lib/folders';
 	import type { Post } from '#lib/server/db';
+	import type { ArticleStatsSummary } from '#lib/analyticsTypes';
 	import { SECTION_CONFIGS, SECTION_SHORT_CODES, hasUpdateDraft, statusLabel } from '#lib/contentModel';
 	import CmsExplorerTree from './CmsExplorerTree.svelte';
 
@@ -32,7 +33,8 @@
 		onDragOverFolder,
 		onDragLeaveFolder,
 		onRenameDraftChange,
-		onNewChildNameChange
+		onNewChildNameChange,
+		articleStatsById = {}
 	}: {
 		nodes: FolderTreeNode[];
 		postsByFolder: Map<number | null, Post[]>;
@@ -62,7 +64,16 @@
 		onDragLeaveFolder: () => void;
 		onRenameDraftChange: (v: string) => void;
 		onNewChildNameChange: (v: string) => void;
+		articleStatsById?: Record<number, ArticleStatsSummary>;
 	} = $props();
+
+	const numberFmt = new Intl.NumberFormat('de-DE');
+
+	function formatCompactViews(count: number): string {
+		if (count >= 10000) return `${Math.round(count / 1000)}k`;
+		if (count >= 1000) return `${(count / 1000).toFixed(1).replace('.', ',')}k`;
+		return String(count);
+	}
 
 	function autofocus(node: HTMLInputElement) {
 		node.focus();
@@ -378,12 +389,14 @@
 							{onDragLeaveFolder}
 							{onRenameDraftChange}
 							{onNewChildNameChange}
+							{articleStatsById}
 						/>
 					{/if}
 
 					{#each directPosts as post (post.id)}
 						{@const postHasDraft = hasUpdateDraft(post)}
 						{@const displayTitle = (postHasDraft ? post.draft_revision.title : post.title) || 'Ohne Titel'}
+						{@const stat = articleStatsById[post.id]}
 						<li class="ex-file-node">
 							<button
 								type="button"
@@ -409,6 +422,15 @@
 								<span class="ex-file-title" title={displayTitle}>
 									{displayTitle}
 								</span>
+								{#if stat && (post.status === 'published' || stat.totalViews > 0)}
+									<span
+										class="ex-file-views tabular"
+										class:ex-file-views--active={stat.last7dViews > 0}
+										title="{numberFmt.format(stat.totalViews)} Aufrufe gesamt · {numberFmt.format(stat.last7dViews)} in den letzten 7 Tagen (Vorwoche: {numberFmt.format(stat.prev7dViews)})"
+									>
+										{formatCompactViews(stat.totalViews)}
+									</span>
+								{/if}
 								<span
 									class="ex-status-dot"
 									class:ex-status-dot--live={post.status === 'published' && !postHasDraft}
@@ -676,6 +698,17 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.ex-file-views {
+		flex: none;
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-muted);
+	}
+
+	.ex-file-views--active {
+		color: var(--ink-secondary);
 	}
 
 	.ex-status-dot {

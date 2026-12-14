@@ -1,6 +1,6 @@
 import type { ContentStatus, ContentType } from '#lib/contentModel';
 
-export const ANALYTICS_RANGES = ['24h', '7d', '30d', '90d', '12m'] as const;
+export const ANALYTICS_RANGES = ['24h', '7d', '30d', '90d', '12m', 'all'] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
 
 export interface AnalyticsRangeSpec {
@@ -52,6 +52,14 @@ export const ANALYTICS_RANGE_SPECS: Record<AnalyticsRange, AnalyticsRangeSpec> =
 		unit: 'month',
 		bucketCount: 12,
 		durationMs: 365 * 24 * 60 * 60 * 1000
+	},
+	all: {
+		id: 'all',
+		label: 'Gesamtzeitraum',
+		shortLabel: 'Gesamt',
+		unit: 'month',
+		bucketCount: 12,
+		durationMs: 0
 	}
 };
 
@@ -122,6 +130,51 @@ export interface TopicAggregateRow {
 	pages: number;
 }
 
+export interface ArticlePerformanceRow {
+	postId: number;
+	slug: string;
+	issueNumber: number | null;
+	title: string;
+	sectionKey: ContentType;
+	sectionLabel: string;
+	topic: string | null;
+	status: ContentStatus;
+	publishedAt: string | null;
+	publicUrl: string;
+	editUrl: string;
+	totalViews: number;
+	last7dViews: number;
+	prev7dViews: number;
+	weekTrendPct: number | null;
+	rangeViews: number;
+	sharePct: number;
+}
+
+export interface ArticleTotalsSummary {
+	publishedCount: number;
+	withViewsAllTime: number;
+	withViewsLast7d: number;
+	totalViewsAllTime: number;
+	totalViewsLast7d: number;
+	totalViewsPrev7d: number;
+	weekTrendPct: number | null;
+}
+
+export interface ArticleStatsSummary {
+	postId: number;
+	totalViews: number;
+	last7dViews: number;
+	prev7dViews: number;
+	weekTrendPct: number | null;
+}
+
+export interface CmsArticleStatsPayload {
+	status: 'ready' | 'not_configured' | 'missing_credentials' | 'error';
+	fetchedAt: string;
+	errorMessage: string | null;
+	stats: Record<number, ArticleStatsSummary>;
+}
+
 export interface AnalyticsDashboardPayload {
 	status: 'ready' | 'not_configured' | 'missing_credentials' | 'error';
 	demo: boolean;
@@ -135,6 +188,8 @@ export interface AnalyticsDashboardPayload {
 	errorMessage: string | null;
 	summary: AnalyticsSummary | null;
 	series: TimeSeriesPoint[];
+	articles: ArticlePerformanceRow[];
+	articleTotals: ArticleTotalsSummary;
 	pages: EnrichedPageRow[];
 	sections: SectionAggregateRow[];
 	topics: TopicAggregateRow[];

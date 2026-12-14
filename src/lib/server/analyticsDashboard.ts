@@ -12,6 +12,10 @@ import {
 	type AnalyticsRange,
 	type AnalyticsRangeSpec,
 	type AnalyticsSummary,
+	type ArticlePerformanceRow,
+	type ArticleStatsSummary,
+	type ArticleTotalsSummary,
+	type CmsArticleStatsPayload,
 	type EnrichedPageRow,
 	type MetricDelta,
 	type MetricRow,
@@ -30,6 +34,10 @@ export {
 	type AnalyticsRange,
 	type AnalyticsRangeSpec,
 	type AnalyticsSummary,
+	type ArticlePerformanceRow,
+	type ArticleStatsSummary,
+	type ArticleTotalsSummary,
+	type CmsArticleStatsPayload,
 	type EnrichedPageRow,
 	type MetricDelta,
 	type MetricRow,
@@ -70,11 +78,32 @@ interface CachedJwt {
 const JWT_TTL_MS = 12 * 60 * 60 * 1000;
 const API_TIMEOUT_MS = 6000;
 const SAFE_API_PREFIX_RE = /^\/[a-zA-Z0-9._/-]*$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEK_MS = 7 * DAY_MS;
+const PAGE_METRICS_BATCH = 500;
+const PAGE_METRICS_MAX_BATCHES = 4;
+const ARTICLE_STATS_CACHE_TTL_MS = 60 * 1000;
+export const ALL_TIME_METRICS_START_MS = Date.UTC(2020, 0, 1);
 
 let jwtCache: CachedJwt | null = null;
 
+interface CachedArticleMetrics {
+	cacheKey: string;
+	fetchedAt: string;
+	expiresAt: number;
+	allTimeMetrics: MetricRow[];
+	last7dMetrics: MetricRow[];
+	prev7dMetrics: MetricRow[];
+}
+
+let articleMetricsCache: CachedArticleMetrics | null = null;
+
 export function clearUmamiAuthCache(): void {
 	jwtCache = null;
+}
+
+export function clearArticleStatsCache(): void {
+	articleMetricsCache = null;
 }
 
 function normalizeHttpUrl(raw: string | undefined): string | null {
@@ -147,14 +176,78 @@ export function toPublicDashboardSetup(config: UmamiDashboardConfig): PublicDash
 	};
 }
 
+export function pickAllTimeUnit(spanMs: number): 'hour' | 'day' | 'month' {
+	if (spanMs <= 2 * DAY_MS) return 'hour';
+	if (spanMs <= 120 * DAY_MS) return 'day';
+	return 'month';
+}
+
+export function parseUmamiDateRangeStart(raw: unknown): number | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const rec = raw as Record<string, unknown>;
+	const candidate = rec.mindate ?? rec.startDate ?? rec.minDate;
+	if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+		return candidate;
+	}
+	if (typeof candidate === 'string' && candidate.trim()) {
+		const parsed = Date.parse(candidate.trim());
+		if (Number.isFinite(parsed) && parsed > 0) {
+			return parsed;
+		}
+	}
+	return null;
+}
+
+function earliestPostTimestamp(posts: Post[]): number | null {
+	let earliest: number | null = null;
+	for (const post of posts) {
+		const raw = post.published_at || post.created_at;
+		if (!raw) continue;
+		const parsed = Date.parse(raw);
+		if (!Number.isFinite(parsed) || parsed <= 0) continue;
+		if (earliest === null || parsed < earliest) {
+			earliest = parsed;
+		}
+	}
+	return earliest;
+}
+
 export function computeRangeWindow(
 	range: AnalyticsRange,
-	nowMs = Date.now()
+	nowMs = Date.now(),
+	options?: { allTimeStartAt?: number | null }
 ): { startAt: number; endAt: number; spec: AnalyticsRangeSpec } {
-	const spec = ANALYTICS_RANGE_SPECS[range];
+	const baseSpec = ANALYTICS_RANGE_SPECS[range];
 	const endAt = nowMs;
-	const startAt = endAt - spec.durationMs;
-	return { startAt, endAt, spec };
+	if (range === 'all') {
+		const fallbackStart = Math.max(ALL_TIME_METRICS_START_MS, endAt - 365 * DAY_MS);
+		const rawStart =
+			typeof options?.allTimeStartAt === 'number' && Number.isFinite(options.allTimeStartAt)
+				? options.allTimeStartAt
+				: fallbackStart;
+		const startAt = Math.min(Math.max(ALL_TIME_METRICS_START_MS, rawStart), endAt - DAY_MS);
+		const spanMs = Math.max(DAY_MS, endAt - startAt);
+		const unit = pickAllTimeUnit(spanMs);
+		const bucketCount =
+			unit === 'hour'
+				? Math.max(2, Math.min(48, Math.ceil(spanMs / (60 * 60 * 1000))))
+				: unit === 'day'
+					? Math.max(2, Math.min(120, Math.ceil(spanMs / DAY_MS)))
+					: Math.max(2, Math.min(36, Math.ceil(spanMs / (30 * DAY_MS))));
+		return {
+			startAt,
+			endAt,
+			spec: {
+				...baseSpec,
+				unit,
+				bucketCount,
+				durationMs: spanMs
+			}
+		};
+	}
+
+	const startAt = endAt - baseSpec.durationMs;
+	return { startAt, endAt, spec: baseSpec };
 }
 
 function asFiniteNumber(value: unknown): number | null {
@@ -391,20 +484,33 @@ const SECTION_PATH_TO_TYPE: Record<string, ContentType> = {
 
 function normalizeTrackedPath(rawPath: string): string {
 	const stripped = rawPath.split('?')[0]?.split('#')[0]?.trim() || '/';
-	const withSlash = stripped.startsWith('/') ? stripped : `/${stripped}`;
+	let decoded = stripped;
+	if (stripped.includes('%')) {
+		try {
+			decoded = decodeURIComponent(stripped);
+		} catch {
+			decoded = stripped;
+		}
+	}
+	const withSlash = decoded.startsWith('/') ? decoded : `/${decoded}`;
 	if (withSlash.length > 1 && withSlash.endsWith('/')) {
 		return withSlash.slice(0, -1);
 	}
 	return withSlash;
 }
 
-export function enrichPagesWithPosts(
-	rawPageMetrics: MetricRow[],
-	posts: Post[]
-): {
-	pages: EnrichedPageRow[];
-	sections: SectionAggregateRow[];
-	topics: TopicAggregateRow[];
+function isExcludedTrackedPath(cleanPath: string): boolean {
+	return (
+		cleanPath === '/cms' ||
+		cleanPath.startsWith('/cms/') ||
+		cleanPath.startsWith('/api/') ||
+		cleanPath.startsWith('/stats/')
+	);
+}
+
+function buildPostPathLookups(posts: Post[]): {
+	byCanonicalUrl: Map<string, Post>;
+	bySlug: Map<string, Post>;
 } {
 	const byCanonicalUrl = new Map<string, Post>();
 	const bySlug = new Map<string, Post>();
@@ -415,11 +521,181 @@ export function enrichPagesWithPosts(
 		bySlug.set(post.slug, post);
 	}
 
+	return { byCanonicalUrl, bySlug };
+}
+
+function matchPostForTrackedPath(
+	cleanPath: string,
+	lookups: { byCanonicalUrl: Map<string, Post>; bySlug: Map<string, Post> }
+): Post | null {
+	const exact = lookups.byCanonicalUrl.get(cleanPath);
+	if (exact) return exact;
+
+	// Support legacy `/posts/<slug>` links for non-beitrag types
+	if (cleanPath.startsWith('/posts/')) {
+		const slug = cleanPath.slice('/posts/'.length);
+		if (slug && !slug.includes('/')) {
+			return lookups.bySlug.get(slug) ?? null;
+		}
+	}
+
+	return null;
+}
+
+export function aggregateViewsByPostId(
+	rawPageMetrics: MetricRow[],
+	posts: Post[]
+): Map<number, number> {
+	const lookups = buildPostPathLookups(posts);
+	const viewsByPostId = new Map<number, number>();
+
+	for (const row of rawPageMetrics) {
+		const clean = normalizeTrackedPath(row.label);
+		if (isExcludedTrackedPath(clean)) continue;
+		const matched = matchPostForTrackedPath(clean, lookups);
+		if (!matched) continue;
+		viewsByPostId.set(matched.id, (viewsByPostId.get(matched.id) ?? 0) + row.value);
+	}
+
+	return viewsByPostId;
+}
+
+export function buildArticlePerformanceRows(options: {
+	posts: Post[];
+	allTimeMetrics: MetricRow[];
+	last7dMetrics: MetricRow[];
+	prev7dMetrics: MetricRow[];
+	rangeMetrics: MetricRow[];
+	range: AnalyticsRange;
+}): {
+	articles: ArticlePerformanceRow[];
+	articleTotals: ArticleTotalsSummary;
+} {
+	const allTimeByPost = aggregateViewsByPostId(options.allTimeMetrics, options.posts);
+	const last7dByPost = aggregateViewsByPostId(options.last7dMetrics, options.posts);
+	const prev7dByPost = aggregateViewsByPostId(options.prev7dMetrics, options.posts);
+	const rangeByPost =
+		options.range === 'all'
+			? allTimeByPost
+			: options.range === '7d'
+				? last7dByPost
+				: aggregateViewsByPostId(options.rangeMetrics, options.posts);
+
+	const publishedPosts = options.posts.filter((p) => p.status === 'published');
+
+	const prelim = publishedPosts.map((post) => {
+		const type = normalizeContentType(post.type);
+		const last7dViews = last7dByPost.get(post.id) ?? 0;
+		const prev7dViews = prev7dByPost.get(post.id) ?? 0;
+		const rawRangeViews = rangeByPost.get(post.id) ?? 0;
+		const rawTotalViews = allTimeByPost.get(post.id) ?? 0;
+		const totalViews = Math.max(rawTotalViews, last7dViews, rawRangeViews);
+		const rangeViews = options.range === 'all' ? totalViews : rawRangeViews;
+
+		return {
+			postId: post.id,
+			slug: post.slug,
+			issueNumber: post.issue_number ?? null,
+			title: post.title,
+			sectionKey: type,
+			sectionLabel: SECTION_CONFIGS[type].singular,
+			topic: post.topic || null,
+			status: post.status,
+			publishedAt: post.published_at ?? null,
+			publicUrl: contentUrlForItem(post),
+			editUrl: `/cms?id=${post.id}`,
+			totalViews,
+			last7dViews,
+			prev7dViews,
+			weekTrendPct: computeChangePct(last7dViews, prev7dViews),
+			rangeViews
+		};
+	});
+
+	const shareDenominator = prelim.reduce(
+		(sum, row) => sum + (options.range === 'all' ? row.totalViews : row.rangeViews),
+		0
+	);
+
+	const articles: ArticlePerformanceRow[] = prelim
+		.map((row) => {
+			const numerator = options.range === 'all' ? row.totalViews : row.rangeViews;
+			return {
+				...row,
+				sharePct:
+					shareDenominator > 0 ? Math.round((numerator / shareDenominator) * 1000) / 10 : 0
+			};
+		})
+		.sort((a, b) => {
+			if (b.totalViews !== a.totalViews) return b.totalViews - a.totalViews;
+			if (b.last7dViews !== a.last7dViews) return b.last7dViews - a.last7dViews;
+			const dateA = a.publishedAt ?? '';
+			const dateB = b.publishedAt ?? '';
+			if (dateB !== dateA) return dateB.localeCompare(dateA);
+			return a.title.localeCompare(b.title, 'de');
+		});
+
+	const totalViewsAllTime = articles.reduce((sum, r) => sum + r.totalViews, 0);
+	const totalViewsLast7d = articles.reduce((sum, r) => sum + r.last7dViews, 0);
+	const totalViewsPrev7d = articles.reduce((sum, r) => sum + r.prev7dViews, 0);
+
+	return {
+		articles,
+		articleTotals: {
+			publishedCount: articles.length,
+			withViewsAllTime: articles.filter((r) => r.totalViews > 0).length,
+			withViewsLast7d: articles.filter((r) => r.last7dViews > 0).length,
+			totalViewsAllTime,
+			totalViewsLast7d,
+			totalViewsPrev7d,
+			weekTrendPct: computeChangePct(totalViewsLast7d, totalViewsPrev7d)
+		}
+	};
+}
+
+export function buildCmsArticleStatsMap(options: {
+	posts: Post[];
+	allTimeMetrics: MetricRow[];
+	last7dMetrics: MetricRow[];
+	prev7dMetrics: MetricRow[];
+}): Record<number, ArticleStatsSummary> {
+	const allTimeByPost = aggregateViewsByPostId(options.allTimeMetrics, options.posts);
+	const last7dByPost = aggregateViewsByPostId(options.last7dMetrics, options.posts);
+	const prev7dByPost = aggregateViewsByPostId(options.prev7dMetrics, options.posts);
+
+	const out: Record<number, ArticleStatsSummary> = {};
+	for (const post of options.posts) {
+		const last7dViews = last7dByPost.get(post.id) ?? 0;
+		const prev7dViews = prev7dByPost.get(post.id) ?? 0;
+		const totalViews = Math.max(allTimeByPost.get(post.id) ?? 0, last7dViews);
+		if (post.status === 'published' || totalViews > 0) {
+			out[post.id] = {
+				postId: post.id,
+				totalViews,
+				last7dViews,
+				prev7dViews,
+				weekTrendPct: computeChangePct(last7dViews, prev7dViews)
+			};
+		}
+	}
+	return out;
+}
+
+export function enrichPagesWithPosts(
+	rawPageMetrics: MetricRow[],
+	posts: Post[]
+): {
+	pages: EnrichedPageRow[];
+	sections: SectionAggregateRow[];
+	topics: TopicAggregateRow[];
+} {
+	const lookups = buildPostPathLookups(posts);
+
 	// Merge duplicate paths that only differed by trailing slash or query string
 	const mergedViews = new Map<string, number>();
 	for (const row of rawPageMetrics) {
 		const clean = normalizeTrackedPath(row.label);
-		if (clean === '/cms' || clean.startsWith('/cms/') || clean.startsWith('/api/') || clean.startsWith('/stats/')) {
+		if (isExcludedTrackedPath(clean)) {
 			continue;
 		}
 		mergedViews.set(clean, (mergedViews.get(clean) ?? 0) + row.value);
@@ -432,15 +708,7 @@ export function enrichPagesWithPosts(
 	const topicTotals = new Map<string, { views: number; pages: number }>();
 
 	const pages: EnrichedPageRow[] = sortedEntries.map(([cleanPath, views]) => {
-		let matchedPost = byCanonicalUrl.get(cleanPath) ?? null;
-
-		// Support legacy `/posts/<slug>` links for non-beitrag types
-		if (!matchedPost && cleanPath.startsWith('/posts/')) {
-			const slug = cleanPath.slice('/posts/'.length);
-			if (slug && !slug.includes('/')) {
-				matchedPost = bySlug.get(slug) ?? null;
-			}
-		}
+		const matchedPost = matchPostForTrackedPath(cleanPath, lookups);
 
 		let sectionKey: ContentType | 'site' = 'site';
 		let sectionLabel = 'Startseite & Meta';
@@ -622,13 +890,94 @@ async function umamiGetJson(
 	}
 }
 
+function emptyArticleTotals(posts: Post[]): ArticleTotalsSummary {
+	const publishedCount = posts.filter((p) => p.status === 'published').length;
+	return {
+		publishedCount,
+		withViewsAllTime: 0,
+		withViewsLast7d: 0,
+		totalViewsAllTime: 0,
+		totalViewsLast7d: 0,
+		totalViewsPrev7d: 0,
+		weekTrendPct: null
+	};
+}
+
+async function fetchUmamiPageMetrics(
+	config: UmamiDashboardConfig,
+	token: string,
+	websiteId: string,
+	windowParams: { startAt: number; endAt: number; timezone: string },
+	fetchImpl: typeof fetch
+): Promise<{ ok: true; rows: MetricRow[] } | { ok: false; status: number }> {
+	const loadForType = async (
+		metricType: 'path' | 'url'
+	): Promise<{ ok: true; raw: unknown[] } | { ok: false; status: number }> => {
+		const collected: unknown[] = [];
+		for (let batch = 0; batch < PAGE_METRICS_MAX_BATCHES; batch++) {
+			const res = await umamiGetJson(
+				config,
+				token,
+				`/websites/${websiteId}/metrics`,
+				{
+					...windowParams,
+					type: metricType,
+					limit: PAGE_METRICS_BATCH,
+					...(batch > 0 ? { offset: batch * PAGE_METRICS_BATCH } : {})
+				},
+				fetchImpl
+			);
+			if (!res.ok) {
+				if (batch === 0) return { ok: false, status: res.status };
+				break;
+			}
+			const rows = Array.isArray(res.data) ? res.data : [];
+			collected.push(...rows);
+			if (rows.length < PAGE_METRICS_BATCH) break;
+		}
+		return { ok: true, raw: collected };
+	};
+
+	const pathRes = await loadForType('path');
+	if (pathRes.ok && pathRes.raw.length > 0) {
+		return {
+			ok: true,
+			rows: normalizeUmamiMetricsResponse(pathRes.raw, {
+				emptyLabel: '/',
+				limit: PAGE_METRICS_BATCH * PAGE_METRICS_MAX_BATCHES
+			})
+		};
+	}
+
+	// Older Umami v2 uses `type=url` instead of `type=path`
+	const urlRes = await loadForType('url');
+	if (urlRes.ok) {
+		return {
+			ok: true,
+			rows: normalizeUmamiMetricsResponse(urlRes.raw, {
+				emptyLabel: '/',
+				limit: PAGE_METRICS_BATCH * PAGE_METRICS_MAX_BATCHES
+			})
+		};
+	}
+
+	if (pathRes.ok) {
+		return { ok: true, rows: [] };
+	}
+
+	return { ok: false, status: pathRes.status };
+}
+
 export function buildDemoAnalyticsDashboard(
 	range: AnalyticsRange,
 	posts: Post[],
 	setup: PublicDashboardSetupStatus,
 	nowMs = Date.now()
 ): AnalyticsDashboardPayload {
-	const { startAt, endAt, spec } = computeRangeWindow(range, nowMs);
+	const earliest = earliestPostTimestamp(posts);
+	const { startAt, endAt, spec } = computeRangeWindow(range, nowMs, {
+		allTimeStartAt: earliest ? Math.min(earliest, nowMs - 180 * DAY_MS) : nowMs - 365 * DAY_MS
+	});
 	const count = spec.bucketCount;
 	const scale =
 		range === '24h'
@@ -639,7 +988,9 @@ export function buildDemoAnalyticsDashboard(
 					? 1
 					: range === '90d'
 						? 2.6
-						: 9.4;
+						: range === '12m'
+							? 9.4
+							: 14.2;
 
 	const series: TimeSeriesPoint[] = [];
 	const stepMs = spec.durationMs / count;
@@ -649,7 +1000,7 @@ export function buildDemoAnalyticsDashboard(
 	for (let i = 0; i < count; i++) {
 		const ts = new Date(startAt + stepMs * (i + 1));
 		const wave = Math.sin((i + 1) * 0.65) * 0.28 + Math.cos((i + 2) * 0.27) * 0.18 + 1;
-		const basePv = range === '24h' ? 28 : range === '12m' ? 2150 : 145;
+		const basePv = range === '24h' ? 28 : spec.unit === 'month' ? 2150 : 145;
 		const pv = Math.max(4, Math.round(basePv * wave * (1 + i / (count * 3))));
 		const sess = Math.max(2, Math.round(pv * 0.62));
 		totalPv += pv;
@@ -662,25 +1013,56 @@ export function buildDemoAnalyticsDashboard(
 	}
 
 	const visitorsVal = Math.round(totalSessions * 0.84);
-	const prevPv = Math.round(totalPv * 0.88);
-	const prevVisitors = Math.round(visitorsVal * 0.91);
-	const prevVisits = Math.round(totalSessions * 0.9);
+	const prevPv = range === 'all' ? null : Math.round(totalPv * 0.88);
+	const prevVisitors = range === 'all' ? null : Math.round(visitorsVal * 0.91);
+	const prevVisits = range === 'all' ? null : Math.round(totalSessions * 0.9);
 
 	const published = posts.filter((p) => p.status === 'published');
 	const candidatePosts = published.length > 0 ? published : posts;
 	const rawPages: MetricRow[] = [];
+	const demoAllTimeMetrics: MetricRow[] = [];
+	const demoLast7dMetrics: MetricRow[] = [];
+	const demoPrev7dMetrics: MetricRow[] = [];
 
-	const baseWeights = [0.24, 0.17, 0.13, 0.1, 0.08, 0.06, 0.05, 0.04];
+	const baseWeights = [0.24, 0.17, 0.13, 0.1, 0.08, 0.06, 0.05, 0.04, 0.03, 0.025];
 	const homeViews = Math.max(12, Math.round(totalPv * 0.13));
 	rawPages.push({ label: '/', value: homeViews, sharePct: 0 });
 
-	candidatePosts.slice(0, baseWeights.length).forEach((post, idx) => {
-		const views = Math.max(5, Math.round(totalPv * baseWeights[idx]));
-		rawPages.push({
-			label: contentUrlForItem(post),
-			value: views,
-			sharePct: 0
-		});
+	candidatePosts.forEach((post, idx) => {
+		// Keep the very last item at 0 views when there are >= 5 posts so the UI exercises 0-view rows
+		const isZeroDemo = candidatePosts.length >= 5 && idx === candidatePosts.length - 1;
+		const weight = baseWeights[idx] ?? Math.max(0.008, 0.02 / Math.max(1, idx - baseWeights.length + 2));
+		const allTimeViews = isZeroDemo ? 0 : Math.max(18, Math.round(4800 * weight));
+		const weekFactor = idx % 4 === 0 ? 1.28 : idx % 4 === 1 ? 0.84 : idx % 4 === 2 ? 1.05 : 0;
+		const last7dViews = isZeroDemo
+			? 0
+			: Math.min(allTimeViews, Math.max(0, Math.round(allTimeViews * 0.16 * (idx % 5 === 4 ? 0 : 1))));
+		const prev7dViews = isZeroDemo
+			? 0
+			: weekFactor === 0
+				? 0
+				: Math.max(0, Math.round(last7dViews / weekFactor));
+		const rangeViews = isZeroDemo
+			? 0
+			: range === 'all'
+				? allTimeViews
+				: range === '7d'
+					? last7dViews
+					: Math.max(2, Math.round(totalPv * weight));
+
+		const path = contentUrlForItem(post);
+		if (rangeViews > 0) {
+			rawPages.push({ label: path, value: rangeViews, sharePct: 0 });
+		}
+		if (allTimeViews > 0) {
+			demoAllTimeMetrics.push({ label: path, value: allTimeViews, sharePct: 0 });
+		}
+		if (last7dViews > 0) {
+			demoLast7dMetrics.push({ label: path, value: last7dViews, sharePct: 0 });
+		}
+		if (prev7dViews > 0) {
+			demoPrev7dMetrics.push({ label: path, value: prev7dViews, sharePct: 0 });
+		}
 	});
 
 	if (rawPages.length < 4) {
@@ -692,6 +1074,14 @@ export function buildDemoAnalyticsDashboard(
 	}
 
 	const { pages, sections, topics } = enrichPagesWithPosts(rawPages, posts);
+	const { articles, articleTotals } = buildArticlePerformanceRows({
+		posts,
+		allTimeMetrics: demoAllTimeMetrics,
+		last7dMetrics: demoLast7dMetrics,
+		prev7dMetrics: demoPrev7dMetrics,
+		rangeMetrics: rawPages,
+		range
+	});
 
 	const mkRows = (items: Array<[string, number]>): MetricRow[] => {
 		const scaled = items.map(([label, base]) => ({
@@ -735,16 +1125,18 @@ export function buildDemoAnalyticsDashboard(
 			},
 			bounceRate: {
 				value: 38.4,
-				prev: 41.2,
-				changePct: -2.8
+				prev: range === 'all' ? null : 41.2,
+				changePct: range === 'all' ? null : -2.8
 			},
 			avgDurationSec: {
 				value: 214,
-				prev: 196,
-				changePct: computeChangePct(214, 196)
+				prev: range === 'all' ? null : 196,
+				changePct: range === 'all' ? null : computeChangePct(214, 196)
 			}
 		},
 		series,
+		articles,
+		articleTotals,
 		pages,
 		sections,
 		topics,
@@ -796,7 +1188,9 @@ export async function fetchAnalyticsDashboard(options: {
 	const config = getUmamiDashboardConfig();
 	const setup = toPublicDashboardSetup(config);
 	const nowMs = options.nowMs ?? Date.now();
-	const { startAt, endAt, spec } = computeRangeWindow(options.range, nowMs);
+	let { startAt, endAt, spec } = computeRangeWindow(options.range, nowMs, {
+		allTimeStartAt: earliestPostTimestamp(options.posts)
+	});
 
 	if (options.demo) {
 		return buildDemoAnalyticsDashboard(options.range, options.posts, setup, nowMs);
@@ -818,6 +1212,8 @@ export async function fetchAnalyticsDashboard(options: {
 		errorMessage,
 		summary: null,
 		series: [],
+		articles: [],
+		articleTotals: emptyArticleTotals(options.posts),
 		pages: [],
 		sections: [],
 		topics: [],
@@ -843,17 +1239,53 @@ export async function fetchAnalyticsDashboard(options: {
 	}
 
 	const websiteId = config.umami.websiteId;
+
+	// For all-time range, resolve the actual earliest recorded timestamp from Umami
+	if (options.range === 'all') {
+		let dateRangeRes = await umamiGetJson(
+			config,
+			auth.token,
+			`/websites/${websiteId}/daterange`,
+			{},
+			fetchImpl
+		);
+		if (!dateRangeRes.ok && dateRangeRes.status === 401 && config.authMode === 'login') {
+			clearUmamiAuthCache();
+			auth = await resolveUmamiBearerToken(config, fetchImpl, true);
+			if (!auth.ok) {
+				return emptyShell('error', auth.message);
+			}
+			dateRangeRes = await umamiGetJson(
+				config,
+				auth.token,
+				`/websites/${websiteId}/daterange`,
+				{},
+				fetchImpl
+			);
+		}
+		const umamiStart = dateRangeRes.ok ? parseUmamiDateRangeStart(dateRangeRes.data) : null;
+		const resolved = computeRangeWindow('all', nowMs, {
+			allTimeStartAt: umamiStart ?? earliestPostTimestamp(options.posts)
+		});
+		startAt = resolved.startAt;
+		endAt = resolved.endAt;
+		spec = resolved.spec;
+	}
+
 	const baseParams = {
 		startAt,
 		endAt,
 		timezone: config.timezone
 	};
 
+	const statsParams: Record<string, string | number> =
+		options.range === 'all' ? baseParams : { ...baseParams, compare: 'prev' };
+
 	let statsRes = await umamiGetJson(
 		config,
 		auth.token,
 		`/websites/${websiteId}/stats`,
-		{ ...baseParams, compare: 'prev' },
+		statsParams,
 		fetchImpl
 	);
 
@@ -868,7 +1300,7 @@ export async function fetchAnalyticsDashboard(options: {
 			config,
 			auth.token,
 			`/websites/${websiteId}/stats`,
-			{ ...baseParams, compare: 'prev' },
+			statsParams,
 			fetchImpl
 		);
 	}
@@ -883,10 +1315,17 @@ export async function fetchAnalyticsDashboard(options: {
 		return emptyShell('error', message);
 	}
 
+	const last7dStartAt = nowMs - WEEK_MS;
+	const prev7dStartAt = last7dStartAt - WEEK_MS;
+	const needsSeparateRangePages = options.range !== 'all' && options.range !== '7d';
+
 	const [
 		activeRes,
 		seriesRes,
-		pagesPathRes,
+		allTimePagesRes,
+		last7dPagesRes,
+		prev7dPagesRes,
+		rangePagesRes,
 		referrersRes,
 		browsersRes,
 		osRes,
@@ -901,13 +1340,30 @@ export async function fetchAnalyticsDashboard(options: {
 			{ ...baseParams, unit: spec.unit },
 			fetchImpl
 		),
-		umamiGetJson(
+		fetchUmamiPageMetrics(
 			config,
 			auth.token,
-			`/websites/${websiteId}/metrics`,
-			{ ...baseParams, type: 'path', limit: 30 },
+			websiteId,
+			{ startAt: ALL_TIME_METRICS_START_MS, endAt: nowMs, timezone: config.timezone },
 			fetchImpl
 		),
+		fetchUmamiPageMetrics(
+			config,
+			auth.token,
+			websiteId,
+			{ startAt: last7dStartAt, endAt: nowMs, timezone: config.timezone },
+			fetchImpl
+		),
+		fetchUmamiPageMetrics(
+			config,
+			auth.token,
+			websiteId,
+			{ startAt: prev7dStartAt, endAt: last7dStartAt, timezone: config.timezone },
+			fetchImpl
+		),
+		needsSeparateRangePages
+			? fetchUmamiPageMetrics(config, auth.token, websiteId, baseParams, fetchImpl)
+			: Promise.resolve(null),
 		umamiGetJson(
 			config,
 			auth.token,
@@ -945,19 +1401,30 @@ export async function fetchAnalyticsDashboard(options: {
 		)
 	]);
 
-	// Older Umami v2 uses `type=url` instead of `type=path`
-	let effectivePagesRaw: unknown = pagesPathRes.ok ? pagesPathRes.data : [];
-	if (!pagesPathRes.ok || (Array.isArray(pagesPathRes.data) && pagesPathRes.data.length === 0)) {
-		const fallbackUrlRes = await umamiGetJson(
-			config,
-			auth.token,
-			`/websites/${websiteId}/metrics`,
-			{ ...baseParams, type: 'url', limit: 30 },
-			fetchImpl
-		);
-		if (fallbackUrlRes.ok && Array.isArray(fallbackUrlRes.data) && fallbackUrlRes.data.length > 0) {
-			effectivePagesRaw = fallbackUrlRes.data;
-		}
+	const allTimeMetrics = allTimePagesRes.ok ? allTimePagesRes.rows : [];
+	const last7dMetrics = last7dPagesRes.ok ? last7dPagesRes.rows : [];
+	const prev7dMetrics = prev7dPagesRes.ok ? prev7dPagesRes.rows : [];
+	const rawPages =
+		options.range === 'all'
+			? allTimeMetrics
+			: options.range === '7d'
+				? last7dMetrics
+				: rangePagesRes?.ok
+					? rangePagesRes.rows
+					: [];
+
+	const fetchedAt = new Date(nowMs).toISOString();
+
+	// Warm the short-lived CMS article-stats cache when real fetches succeeded
+	if (!options.fetchImpl && allTimePagesRes.ok && last7dPagesRes.ok && prev7dPagesRes.ok) {
+		articleMetricsCache = {
+			cacheKey: `${config.umami.internalUrl}|${config.apiPrefix}|${websiteId}`,
+			fetchedAt,
+			expiresAt: nowMs + ARTICLE_STATS_CACHE_TTL_MS,
+			allTimeMetrics,
+			last7dMetrics,
+			prev7dMetrics
+		};
 	}
 
 	const summary = normalizeUmamiStatsResponse(
@@ -965,11 +1432,15 @@ export async function fetchAnalyticsDashboard(options: {
 		activeRes.ok ? activeRes.data : null
 	);
 	const series = seriesRes.ok ? normalizeUmamiSeriesResponse(seriesRes.data) : [];
-	const rawPages = normalizeUmamiMetricsResponse(effectivePagesRaw, {
-		emptyLabel: '/',
-		limit: 30
-	});
 	const { pages, sections, topics } = enrichPagesWithPosts(rawPages, options.posts);
+	const { articles, articleTotals } = buildArticlePerformanceRows({
+		posts: options.posts,
+		allTimeMetrics,
+		last7dMetrics,
+		prev7dMetrics,
+		rangeMetrics: rawPages,
+		range: options.range
+	});
 
 	return {
 		status: 'ready',
@@ -979,11 +1450,13 @@ export async function fetchAnalyticsDashboard(options: {
 		unit: spec.unit,
 		startAt,
 		endAt,
-		fetchedAt: new Date(nowMs).toISOString(),
+		fetchedAt,
 		setup,
 		errorMessage: null,
 		summary,
 		series,
+		articles,
+		articleTotals,
 		pages,
 		sections,
 		topics,
@@ -1017,5 +1490,132 @@ export async function fetchAnalyticsDashboard(options: {
 					limit: 10
 				})
 			: []
+	};
+}
+
+export async function fetchCmsArticleStats(options: {
+	posts: Post[];
+	forceRefresh?: boolean;
+	nowMs?: number;
+	fetchImpl?: typeof fetch;
+}): Promise<CmsArticleStatsPayload> {
+	const config = getUmamiDashboardConfig();
+	const nowMs = options.nowMs ?? Date.now();
+	const fetchedAt = new Date(nowMs).toISOString();
+
+	if (!config.trackingConfigured || !config.umami) {
+		return { status: 'not_configured', fetchedAt, errorMessage: null, stats: {} };
+	}
+
+	if (!config.apiConfigured) {
+		return { status: 'missing_credentials', fetchedAt, errorMessage: null, stats: {} };
+	}
+
+	const websiteId = config.umami.websiteId;
+	const cacheKey = `${config.umami.internalUrl}|${config.apiPrefix}|${websiteId}`;
+
+	if (
+		!options.forceRefresh &&
+		!options.fetchImpl &&
+		articleMetricsCache &&
+		articleMetricsCache.cacheKey === cacheKey &&
+		articleMetricsCache.expiresAt > nowMs
+	) {
+		return {
+			status: 'ready',
+			fetchedAt: articleMetricsCache.fetchedAt,
+			errorMessage: null,
+			stats: buildCmsArticleStatsMap({
+				posts: options.posts,
+				allTimeMetrics: articleMetricsCache.allTimeMetrics,
+				last7dMetrics: articleMetricsCache.last7dMetrics,
+				prev7dMetrics: articleMetricsCache.prev7dMetrics
+			})
+		};
+	}
+
+	const fetchImpl = options.fetchImpl ?? fetch;
+	let auth = await resolveUmamiBearerToken(config, fetchImpl, false);
+	if (!auth.ok) {
+		return { status: 'error', fetchedAt, errorMessage: auth.message, stats: {} };
+	}
+
+	const last7dStartAt = nowMs - WEEK_MS;
+	const prev7dStartAt = last7dStartAt - WEEK_MS;
+
+	const fetchAllThree = (token: string) =>
+		Promise.all([
+			fetchUmamiPageMetrics(
+				config,
+				token,
+				websiteId,
+				{ startAt: ALL_TIME_METRICS_START_MS, endAt: nowMs, timezone: config.timezone },
+				fetchImpl
+			),
+			fetchUmamiPageMetrics(
+				config,
+				token,
+				websiteId,
+				{ startAt: last7dStartAt, endAt: nowMs, timezone: config.timezone },
+				fetchImpl
+			),
+			fetchUmamiPageMetrics(
+				config,
+				token,
+				websiteId,
+				{ startAt: prev7dStartAt, endAt: last7dStartAt, timezone: config.timezone },
+				fetchImpl
+			)
+		]);
+
+	let [allTimeRes, last7dRes, prev7dRes] = await fetchAllThree(auth.token);
+
+	if (
+		!allTimeRes.ok &&
+		allTimeRes.status === 401 &&
+		config.authMode === 'login'
+	) {
+		clearUmamiAuthCache();
+		auth = await resolveUmamiBearerToken(config, fetchImpl, true);
+		if (!auth.ok) {
+			return { status: 'error', fetchedAt, errorMessage: auth.message, stats: {} };
+		}
+		[allTimeRes, last7dRes, prev7dRes] = await fetchAllThree(auth.token);
+	}
+
+	if (!allTimeRes.ok || !last7dRes.ok) {
+		const failedStatus = !allTimeRes.ok ? allTimeRes.status : !last7dRes.ok ? last7dRes.status : 502;
+		const message =
+			failedStatus === 401 || failedStatus === 403
+				? `Umami-API hat den Zugriff abgelehnt (HTTP ${failedStatus}).`
+				: `Umami-Statistik konnte nicht geladen werden (HTTP ${failedStatus}).`;
+		return { status: 'error', fetchedAt, errorMessage: message, stats: {} };
+	}
+
+	const allTimeMetrics = allTimeRes.rows;
+	const last7dMetrics = last7dRes.rows;
+	const prev7dMetrics = prev7dRes.ok ? prev7dRes.rows : [];
+
+	if (!options.fetchImpl) {
+		articleMetricsCache = {
+			cacheKey,
+			fetchedAt,
+			expiresAt: nowMs + ARTICLE_STATS_CACHE_TTL_MS,
+			allTimeMetrics,
+			last7dMetrics,
+			prev7dMetrics
+		};
+	}
+
+	return {
+		status: 'ready',
+		fetchedAt,
+		errorMessage: null,
+		stats: buildCmsArticleStatsMap({
+			posts: options.posts,
+			allTimeMetrics,
+			last7dMetrics,
+			prev7dMetrics
+		})
 	};
 }

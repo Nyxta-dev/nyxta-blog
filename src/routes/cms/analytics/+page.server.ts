@@ -14,6 +14,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const range = normalizeAnalyticsRange(url.searchParams.get('range'));
 	const demo = url.searchParams.get('demo') === '1';
+	const initialQuery = (url.searchParams.get('q') || '').trim();
 	const posts = await listAllPosts();
 
 	const analytics = await fetchAnalyticsDashboard({
@@ -29,6 +30,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	return {
 		session: toPublicSession(locals.session)!,
 		analytics,
+		initialQuery,
 		libraryCounts: {
 			total: posts.length,
 			published: publishedCount,

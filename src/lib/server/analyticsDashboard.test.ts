@@ -1,14 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Post } from './db';
 import {
+	ALL_TIME_METRICS_START_MS,
+	buildArticlePerformanceRows,
+	clearArticleStatsCache,
 	clearUmamiAuthCache,
+	computeRangeWindow,
 	enrichPagesWithPosts,
 	fetchAnalyticsDashboard,
+	fetchCmsArticleStats,
 	getUmamiDashboardConfig,
 	normalizeAnalyticsRange,
 	normalizeUmamiMetricsResponse,
 	normalizeUmamiSeriesResponse,
-	normalizeUmamiStatsResponse
+	normalizeUmamiStatsResponse,
+	parseUmamiDateRangeStart,
+	pickAllTimeUnit
 } from './analyticsDashboard';
 
 const ENV_KEYS = [
@@ -58,11 +65,13 @@ function makePost(overrides: Partial<Post> & Pick<Post, 'id' | 'slug' | 'title'>
 
 beforeEach(() => {
 	clearUmamiAuthCache();
+	clearArticleStatsCache();
 	for (const key of ENV_KEYS) delete process.env[key];
 });
 
 afterEach(() => {
 	clearUmamiAuthCache();
+	clearArticleStatsCache();
 	for (const key of ENV_KEYS) {
 		if (savedEnv[key] === undefined) delete process.env[key];
 		else process.env[key] = savedEnv[key];
@@ -70,13 +79,25 @@ afterEach(() => {
 });
 
 describe('getUmamiDashboardConfig & range helpers', () => {
-	it('normalizes valid and invalid ranges', () => {
+	it('normalizes valid and invalid ranges including all-time', () => {
 		expect(normalizeAnalyticsRange('24h')).toBe('24h');
 		expect(normalizeAnalyticsRange('7D')).toBe('7d');
 		expect(normalizeAnalyticsRange('90d')).toBe('90d');
 		expect(normalizeAnalyticsRange('12m')).toBe('12m');
+		expect(normalizeAnalyticsRange('ALL')).toBe('all');
 		expect(normalizeAnalyticsRange('invalid')).toBe('30d');
 		expect(normalizeAnalyticsRange(null)).toBe('30d');
+
+		const now = Date.UTC(2026, 11, 14, 12, 0, 0);
+		expect(pickAllTimeUnit(36 * 3600 * 1000)).toBe('hour');
+		expect(pickAllTimeUnit(45 * 24 * 3600 * 1000)).toBe('day');
+		expect(pickAllTimeUnit(240 * 24 * 3600 * 1000)).toBe('month');
+		expect(parseUmamiDateRangeStart({ mindate: '2026-11-01T00:00:00.000Z' })).toBe(
+			Date.UTC(2026, 10, 1)
+		);
+		const allWin = computeRangeWindow('all', now, { allTimeStartAt: Date.UTC(2026, 10, 1) });
+		expect(allWin.startAt).toBe(Date.UTC(2026, 10, 1));
+		expect(allWin.spec.unit).toBe('day');
 	});
 
 	it('detects tracking vs API credentials and sanitizes overrides', () => {
@@ -381,5 +402,218 @@ describe('fetchAnalyticsDashboard', () => {
 		expect(payload.referrers).toEqual([
 			{ label: 'duckduckgo.com', value: 180, sharePct: 100 }
 		]);
+		expect(payload.articles).toHaveLength(1);
+		expect(payload.articles[0]).toMatchObject({
+			postId: 7,
+			totalViews: 300,
+			last7dViews: 300,
+			prev7dViews: 300,
+			weekTrendPct: 0
+		});
+	});
+
+	it('builds complete per-article rows merging canonical + legacy paths and keeping 0-view articles', () => {
+		const posts: Post[] = [
+			makePost({
+				id: 1,
+				issue_number: 1,
+				type: 'beitrag',
+				slug: 'zero-trust-netz',
+				title: 'Zero Trust im Heimnetz',
+				published_at: '2026-11-01T10:00:00Z'
+			}),
+			makePost({
+				id: 2,
+				issue_number: null,
+				type: 'use-case',
+				slug: 'kerberoasting',
+				title: 'Kerberoasting erkennen',
+				published_at: '2026-11-15T10:00:00Z'
+			}),
+			makePost({
+				id: 3,
+				issue_number: 2,
+				type: 'beitrag',
+				slug: 'stiller-artikel',
+				title: 'Stiller Artikel ohne Aufrufe',
+				published_at: '2026-12-01T10:00:00Z'
+			}),
+			makePost({
+				id: 4,
+				issue_number: null,
+				type: 'beitrag',
+				slug: 'unveroeffentlicht',
+				title: 'Nur ein Entwurf',
+				status: 'draft'
+			})
+		];
+
+		const { articles, articleTotals } = buildArticlePerformanceRows({
+			posts,
+			allTimeMetrics: [
+				{ label: '/posts/zero-trust-netz', value: 200, sharePct: 0 },
+				{ label: '/use-cases/kerberoasting/', value: 90, sharePct: 0 },
+				{ label: '/posts/kerberoasting?utm=x', value: 30, sharePct: 0 }
+			],
+			last7dMetrics: [
+				{ label: '/posts/zero-trust-netz', value: 50, sharePct: 0 },
+				{ label: '/use-cases/kerberoasting', value: 15, sharePct: 0 }
+			],
+			prev7dMetrics: [{ label: '/posts/zero-trust-netz', value: 40, sharePct: 0 }],
+			rangeMetrics: [
+				{ label: '/posts/zero-trust-netz', value: 100, sharePct: 0 },
+				{ label: '/use-cases/kerberoasting', value: 50, sharePct: 0 }
+			],
+			range: '30d'
+		});
+
+		// Drafts are excluded, 0-view published articles are included
+		expect(articles.map((a) => a.postId)).toEqual([1, 2, 3]);
+		expect(articles[0]).toMatchObject({
+			postId: 1,
+			totalViews: 200,
+			last7dViews: 50,
+			prev7dViews: 40,
+			weekTrendPct: 25,
+			rangeViews: 100
+		});
+		// Canonical + legacy path merged for use-case; prev=0 & last7d=15 -> weekTrendPct=null ("Neu")
+		expect(articles[1]).toMatchObject({
+			postId: 2,
+			totalViews: 120,
+			last7dViews: 15,
+			prev7dViews: 0,
+			weekTrendPct: null,
+			rangeViews: 50
+		});
+		// 0-view published article kept
+		expect(articles[2]).toMatchObject({
+			postId: 3,
+			totalViews: 0,
+			last7dViews: 0,
+			prev7dViews: 0,
+			weekTrendPct: 0,
+			rangeViews: 0
+		});
+		expect(articleTotals).toEqual({
+			publishedCount: 3,
+			withViewsAllTime: 2,
+			withViewsLast7d: 2,
+			totalViewsAllTime: 320,
+			totalViewsLast7d: 65,
+			totalViewsPrev7d: 40,
+			weekTrendPct: 62.5
+		});
+	});
+
+	it('supports range=all via Umami daterange and separates all-time, last 7d, and previous 7d metrics', async () => {
+		process.env.UMAMI_INTERNAL_URL = 'http://umami.internal:3000';
+		process.env.UMAMI_WEBSITE_ID = VALID_UUID;
+		process.env.UMAMI_API_TOKEN = 'umami_token_123';
+
+		const nowMs = Date.UTC(2026, 11, 14, 12, 0, 0);
+		const weekMs = 7 * 24 * 60 * 60 * 1000;
+		const last7dStart = nowMs - weekMs;
+		const prev7dStart = last7dStart - weekMs;
+
+		const posts: Post[] = [
+			makePost({ id: 10, slug: 'alpha', title: 'Alpha Artikel' }),
+			makePost({ id: 11, slug: 'beta', title: 'Beta ohne Klicks' })
+		];
+
+		let sawCompareOnAllStats = false;
+		const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = new URL(String(input));
+			if (url.pathname.endsWith('/daterange')) {
+				return new Response(
+					JSON.stringify({ mindate: '2026-11-20T00:00:00.000Z', maxdate: '2026-12-14T12:00:00.000Z' }),
+					{ status: 200 }
+				);
+			}
+			if (url.pathname.endsWith('/stats')) {
+				if (url.searchParams.has('compare')) sawCompareOnAllStats = true;
+				return new Response(
+					JSON.stringify({ pageviews: 500, visitors: 220, visits: 280, bounces: 70, totaltime: 28000 }),
+					{ status: 200 }
+				);
+			}
+			if (url.pathname.endsWith('/active')) {
+				return new Response(JSON.stringify({ visitors: 1 }), { status: 200 });
+			}
+			if (url.pathname.endsWith('/pageviews')) {
+				return new Response(
+					JSON.stringify({
+						pageviews: [{ x: '2026-12-10', y: 500 }],
+						sessions: [{ x: '2026-12-10', y: 280 }]
+					}),
+					{ status: 200 }
+				);
+			}
+			if (url.pathname.endsWith('/metrics')) {
+				const type = url.searchParams.get('type');
+				const start = Number(url.searchParams.get('startAt'));
+				if (type === 'path') {
+					if (start === ALL_TIME_METRICS_START_MS) {
+						return new Response(JSON.stringify([{ x: '/posts/alpha', y: 410 }]), { status: 200 });
+					}
+					if (start === last7dStart) {
+						return new Response(JSON.stringify([{ x: '/posts/alpha', y: 90 }]), { status: 200 });
+					}
+					if (start === prev7dStart) {
+						return new Response(JSON.stringify([{ x: '/posts/alpha', y: 60 }]), { status: 200 });
+					}
+				}
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			return new Response('Not Found', { status: 404 });
+		}) as unknown as typeof fetch;
+
+		const payload = await fetchAnalyticsDashboard({
+			range: 'all',
+			posts,
+			nowMs,
+			fetchImpl: mockFetch
+		});
+
+		expect(sawCompareOnAllStats).toBe(false);
+		expect(payload.status).toBe('ready');
+		expect(payload.range).toBe('all');
+		expect(payload.unit).toBe('day');
+		expect(payload.articles).toHaveLength(2);
+		expect(payload.articles[0]).toMatchObject({
+			postId: 10,
+			totalViews: 410,
+			last7dViews: 90,
+			prev7dViews: 60,
+			weekTrendPct: 50,
+			rangeViews: 410
+		});
+		expect(payload.articles[1]).toMatchObject({
+			postId: 11,
+			totalViews: 0,
+			last7dViews: 0
+		});
+
+		// Verify lightweight CMS article stats endpoint helper
+		const cmsStats = await fetchCmsArticleStats({
+			posts,
+			nowMs,
+			fetchImpl: mockFetch
+		});
+		expect(cmsStats.status).toBe('ready');
+		expect(cmsStats.stats[10]).toEqual({
+			postId: 10,
+			totalViews: 410,
+			last7dViews: 90,
+			prev7dViews: 60,
+			weekTrendPct: 50
+		});
+		expect(cmsStats.stats[11]).toEqual({
+			postId: 11,
+			totalViews: 0,
+			last7dViews: 0,
+			prev7dViews: 0,
+			weekTrendPct: 0
+		});
 	});
 });

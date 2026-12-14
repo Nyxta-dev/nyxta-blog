@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import type { Folder, Post, PostComment, TopicRecord } from '#lib/server/db';
+	import type { ArticleStatsSummary, CmsArticleStatsPayload } from '#lib/analyticsTypes';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
 	import {
 		CONTENT_TYPES,
@@ -236,6 +237,46 @@
 	let foldersOpen = $state(true);
 	let gitInfoOpen = $state(false);
 
+	// Per-article Umami analytics (loaded asynchronously after mount so CMS never blocks)
+	let articleStatsById = $state<Record<number, ArticleStatsSummary>>({});
+	let articleStatsStatus = $state<
+		'loading' | 'ready' | 'not_configured' | 'missing_credentials' | 'error'
+	>('loading');
+	const statsNumberFmt = new Intl.NumberFormat('de-DE');
+
+	function formatCompactViews(count: number): string {
+		if (count >= 10000) return `${Math.round(count / 1000)}k`;
+		if (count >= 1000) return `${(count / 1000).toFixed(1).replace('.', ',')}k`;
+		return String(count);
+	}
+
+	async function loadArticleStats(forceRefresh = false) {
+		if (forceRefresh) {
+			articleStatsStatus = 'loading';
+		}
+		try {
+			const res = await fetch(
+				forceRefresh ? '/api/analytics/articles?refresh=1' : '/api/analytics/articles',
+				{ headers: { Accept: 'application/json' } }
+			);
+			if (!res.ok) {
+				articleStatsStatus = 'error';
+				return;
+			}
+			const payload = (await res.json()) as CmsArticleStatsPayload;
+			articleStatsStatus = payload.status;
+			if (payload.status === 'ready') {
+				articleStatsById = payload.stats ?? {};
+			}
+		} catch {
+			articleStatsStatus = 'error';
+		}
+	}
+
+	onMount(() => {
+		void loadArticleStats(false);
+	});
+
 	// Folder tree UI state
 	let expandedFolderIds = $state<Set<number>>(new Set(initialData.folders.map((f) => f.id)));
 	let creatingRootFolder = $state(false);
@@ -414,6 +455,35 @@
 	const selectedPost = $derived(posts.find((p) => p.id === selectedId) ?? null);
 	const hasPendingUpdateDraft = $derived(selectedPost ? hasUpdateDraft(selectedPost) : false);
 	const selectedLiveUrl = $derived(selectedPost ? contentUrlForItem(selectedPost) : '/');
+	const selectedArticleStats = $derived(
+		selectedPost ? (articleStatsById[selectedPost.id] ?? null) : null
+	);
+	const selectedArticleTrend = $derived.by(() => {
+		if (!selectedArticleStats) return null;
+		const { last7dViews, prev7dViews, weekTrendPct } = selectedArticleStats;
+		if (prev7dViews === 0 && last7dViews > 0) {
+			return { text: 'Neu', tone: 'new' as const };
+		}
+		if (weekTrendPct === null || (last7dViews === 0 && prev7dViews === 0)) {
+			return null;
+		}
+		if (weekTrendPct === 0) {
+			return { text: '0 %', tone: 'flat' as const };
+		}
+		const sign = weekTrendPct > 0 ? '+' : '';
+		return {
+			text: `${sign}${weekTrendPct.toFixed(1).replace('.', ',')} %`,
+			tone: weekTrendPct > 0 ? ('up' as const) : ('down' as const)
+		};
+	});
+	const totalLast7dViews = $derived.by(() => {
+		let sum = 0;
+		for (const post of posts) {
+			if (post.status !== 'published') continue;
+			sum += articleStatsById[post.id]?.last7dViews ?? 0;
+		}
+		return sum;
+	});
 
 	const folderTree = $derived(
 		buildFolderTree(
@@ -2340,21 +2410,6 @@
 					<NyxtaLogo size="xs" decorative />
 				</a>
 				<div class="sb-header-actions">
-					<a
-						href="/cms/analytics"
-						class="icon-btn"
-						title="Statistik (Umami)"
-						aria-label="Statistik (Umami) öffnen"
-					>
-						<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-							<path
-								d="M2.5 13.5h11M4.25 11V8M8 11V4.5M11.75 11V6.5"
-								stroke="currentColor"
-								stroke-width="1.5"
-								stroke-linecap="round"
-							/>
-						</svg>
-					</a>
 					<button
 						type="button"
 						class="sb-new-btn"
@@ -2389,6 +2444,28 @@
 					</button>
 				</div>
 			</div>
+
+			<nav class="sb-workspace-nav" aria-label="Redaktionsbereiche">
+				<a href="/cms" class="sb-ws-link sb-ws-link--active" aria-current="page">
+					<span>Redaktion</span>
+				</a>
+				<a href="/cms/analytics" class="sb-ws-link" title="Blog-Statistiken und Aufrufe pro Artikel öffnen">
+					<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path
+							d="M2.5 13.5h11M4.25 11V8M8 11V4.5M11.75 11V6.5"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+						/>
+					</svg>
+					<span>Statistik</span>
+					{#if articleStatsStatus === 'ready'}
+						<span class="sb-ws-badge tabular" title="Artikel-Aufrufe in den letzten 7 Tagen">
+							{formatCompactViews(totalLast7dViews)} / 7T
+						</span>
+					{/if}
+				</a>
+			</nav>
 
 			<div class="sb-controls">
 				<div class="sb-search-box">
@@ -2668,6 +2745,7 @@
 									onDragLeaveFolder={() => (dragOverFolderId = null)}
 									onRenameDraftChange={(v) => (renameFolderDraft = v)}
 									onNewChildNameChange={(v) => (newChildFolderName = v)}
+									{articleStatsById}
 								/>
 
 								<li class="ex-root-group">
@@ -2726,6 +2804,7 @@
 											{#each unfiledExplorerPosts as post (post.id)}
 												{@const postHasDraft = hasUpdateDraft(post)}
 												{@const displayTitle = (postHasDraft ? post.draft_revision.title : post.title) || 'Ohne Titel'}
+												{@const stat = articleStatsById[post.id]}
 												<li>
 													<button
 														type="button"
@@ -2749,6 +2828,15 @@
 														<span class="ex-root-title" title={displayTitle}>
 															{displayTitle}
 														</span>
+														{#if stat && (post.status === 'published' || stat.totalViews > 0)}
+															<span
+																class="ex-root-views tabular"
+																class:ex-root-views--active={stat.last7dViews > 0}
+																title="{statsNumberFmt.format(stat.totalViews)} Aufrufe gesamt · {statsNumberFmt.format(stat.last7dViews)} in den letzten 7 Tagen (Vorwoche: {statsNumberFmt.format(stat.prev7dViews)})"
+															>
+																{formatCompactViews(stat.totalViews)}
+															</span>
+														{/if}
 														<span
 															class="row-dot"
 															class:row-dot--live={post.status === 'published' && !postHasDraft}
@@ -3494,7 +3582,36 @@
 									</div>
 
 									<div class="doc-stats tabular">
-										{wordCount} Wörter, {readingMinutes} Min.
+										{#if selectedPost.status === 'published' && articleStatsStatus === 'ready' && selectedArticleStats}
+											<a
+												href="/cms/analytics?q={encodeURIComponent(selectedPost.slug)}"
+												class="doc-views-pill"
+												title="Aufrufe gesamt / letzte 7 Tage (Vorwoche: {statsNumberFmt.format(selectedArticleStats.prev7dViews)}) — in der Statistik öffnen"
+											>
+												<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+													<path
+														d="M2.5 13.5h11M4.25 11V8M8 11V4.5M11.75 11V6.5"
+														stroke="currentColor"
+														stroke-width="1.5"
+														stroke-linecap="round"
+													/>
+												</svg>
+												<span>
+													<strong>{statsNumberFmt.format(selectedArticleStats.totalViews)}</strong> gesamt
+												</span>
+												<span class="doc-views-sep" aria-hidden="true">·</span>
+												<span>
+													<strong>{statsNumberFmt.format(selectedArticleStats.last7dViews)}</strong> / 7T
+												</span>
+												{#if selectedArticleTrend}
+													<span class="doc-views-trend doc-views-trend--{selectedArticleTrend.tone}">
+														{selectedArticleTrend.text}
+													</span>
+												{/if}
+											</a>
+											<span class="doc-stats-dot" aria-hidden="true">·</span>
+										{/if}
+										<span>{wordCount} Wörter, {readingMinutes} Min.</span>
 									</div>
 								</div>
 
@@ -3741,6 +3858,9 @@
 							{confirmDelete}
 							{confirmUnpublish}
 							{confirmDiscardDraft}
+							articleStats={selectedArticleStats}
+							{articleStatsStatus}
+							onRefreshArticleStats={() => void loadArticleStats(true)}
 							onClose={() => (detailsOpen = false)}
 							onOpenTopicsManager={() => (topicsModalOpen = true)}
 							onSlugChange={(v) => {
@@ -4139,6 +4259,60 @@
 		justify-content: space-between;
 		gap: 8px;
 		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.sb-workspace-nav {
+		flex: none;
+		display: grid;
+		grid-template-columns: auto 1fr;
+		align-items: stretch;
+		gap: 2px;
+		padding: 0 10px;
+		height: 36px;
+		border-bottom: 1px solid var(--line-hairline);
+		background-color: var(--bg-page);
+	}
+
+	.sb-ws-link {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 0 8px;
+		font-size: 12.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+		transition: color 140ms var(--ease);
+	}
+
+	.sb-ws-link:hover {
+		color: var(--ink-primary);
+	}
+
+	.sb-ws-link--active {
+		color: var(--ink-primary);
+		font-weight: 600;
+	}
+
+	.sb-ws-link--active::after {
+		content: '';
+		position: absolute;
+		left: 8px;
+		right: 8px;
+		bottom: 0;
+		height: 2px;
+		background-color: var(--accent);
+	}
+
+	.sb-ws-badge {
+		margin-left: auto;
+		font-size: 11px;
+		font-weight: 600;
+		color: var(--accent);
+		padding: 1px 6px;
+		border-radius: var(--radius-xs);
+		background-color: var(--accent-soft);
 	}
 
 	.sb-brand {
@@ -4740,6 +4914,17 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.ex-root-views {
+		flex: none;
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-muted);
+	}
+
+	.ex-root-views--active {
+		color: var(--ink-secondary);
 	}
 
 	.sb-config-strip {
@@ -5445,8 +5630,68 @@
 	}
 
 	.doc-stats {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
 		font-size: 12px;
 		color: var(--ink-muted);
+	}
+
+	.doc-stats-dot {
+		color: var(--line-control);
+	}
+
+	.doc-views-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 24px;
+		padding: 0 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-subtle);
+		font-size: 11.5px;
+		color: var(--ink-secondary);
+		transition:
+			border-color 140ms var(--ease),
+			color 140ms var(--ease),
+			background-color 140ms var(--ease);
+	}
+
+	.doc-views-pill:hover {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--ink-primary);
+	}
+
+	.doc-views-pill strong {
+		color: var(--ink-primary);
+		font-weight: 600;
+	}
+
+	.doc-views-sep {
+		color: var(--line-control);
+	}
+
+	.doc-views-trend {
+		font-weight: 600;
+	}
+
+	.doc-views-trend--up {
+		color: var(--status-live);
+	}
+
+	.doc-views-trend--down {
+		color: var(--status-danger);
+	}
+
+	.doc-views-trend--flat {
+		color: var(--ink-muted);
+	}
+
+	.doc-views-trend--new {
+		color: var(--accent);
 	}
 
 	.title-input {

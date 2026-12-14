@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Post, TopicRecord } from '#lib/server/db';
+	import type { ArticleStatsSummary } from '#lib/analyticsTypes';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
 	import { formatGermanDate, formatIssueNumber, slugify } from '#lib/slug';
 	import { MAX_TAGS_PER_POST, normalizeSingleTag, normalizeTags } from '#lib/tags';
@@ -53,6 +54,9 @@
 		confirmDelete,
 		confirmUnpublish,
 		confirmDiscardDraft = false,
+		articleStats = null,
+		articleStatsStatus = 'loading',
+		onRefreshArticleStats,
 		onClose,
 		onOpenTopicsManager,
 		onSlugChange,
@@ -118,6 +122,9 @@
 		confirmDelete: boolean;
 		confirmUnpublish: boolean;
 		confirmDiscardDraft?: boolean;
+		articleStats?: ArticleStatsSummary | null;
+		articleStatsStatus?: 'loading' | 'ready' | 'not_configured' | 'missing_credentials' | 'error';
+		onRefreshArticleStats?: () => void;
 		onClose: () => void;
 		onOpenTopicsManager: () => void;
 		onSlugChange: (val: string) => void;
@@ -161,6 +168,35 @@
 	let coverDragOver = $state(false);
 	let copiedUrl = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const numberFmt = new Intl.NumberFormat('de-DE');
+
+	const showStatsSection = $derived(
+		post.status === 'published' || (articleStats !== null && articleStats.totalViews > 0)
+	);
+
+	const statsTrend = $derived.by(() => {
+		if (!articleStats) return null;
+		const { last7dViews, prev7dViews, weekTrendPct } = articleStats;
+		if (prev7dViews === 0 && last7dViews > 0) {
+			return { text: 'Neu', tone: 'new' as const };
+		}
+		if (weekTrendPct === null || (last7dViews === 0 && prev7dViews === 0)) {
+			return null;
+		}
+		if (weekTrendPct === 0) {
+			return { text: '0 %', tone: 'flat' as const };
+		}
+		const sign = weekTrendPct > 0 ? '+' : '';
+		return {
+			text: `${sign}${weekTrendPct.toFixed(1).replace('.', ',')} %`,
+			tone: weekTrendPct > 0 ? ('up' as const) : ('down' as const)
+		};
+	});
+
+	const statsDashboardHref = $derived(
+		`/cms/analytics?q=${encodeURIComponent(post.slug)}`
+	);
 
 	const overdue = $derived(isReviewOverdue(reviewedAt, reviewInterval));
 	const postHasUpdateDraft = $derived(hasUpdateDraft(post));
@@ -287,6 +323,79 @@
 				</div>
 			</dl>
 		</section>
+
+		{#if showStatsSection}
+			<section class="ins-section ins-section--stats" aria-label="Artikelstatistik">
+				<div class="ins-section-head">
+					<h3 class="ins-section-title">Aufrufe</h3>
+					<div class="ins-stats-actions">
+						{#if onRefreshArticleStats && (articleStatsStatus === 'ready' || articleStatsStatus === 'error')}
+							<button
+								type="button"
+								class="ins-stats-refresh"
+								title="Aufrufzahlen aktualisieren"
+								aria-label="Aufrufzahlen aktualisieren"
+								onclick={onRefreshArticleStats}
+							>
+								<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+									<path
+										d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.75h-2.75"
+										stroke="currentColor"
+										stroke-width="1.5"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/>
+								</svg>
+							</button>
+						{/if}
+						<a href={statsDashboardHref} class="ins-stats-link">Statistik öffnen</a>
+					</div>
+				</div>
+
+				{#if articleStatsStatus === 'loading'}
+					<p class="ins-stats-note">Aufrufzahlen werden geladen …</p>
+				{:else if articleStatsStatus === 'ready' && articleStats}
+					<div class="ins-stats-grid tabular">
+						<div class="ins-stat-box">
+							<span class="ins-stat-label">Gesamt</span>
+							<strong class="ins-stat-val">{numberFmt.format(articleStats.totalViews)}</strong>
+						</div>
+						<div class="ins-stat-box">
+							<span class="ins-stat-label">Letzte 7 Tage</span>
+							<div class="ins-stat-val-row">
+								<strong class="ins-stat-val ins-stat-val--accent">
+									{numberFmt.format(articleStats.last7dViews)}
+								</strong>
+								{#if statsTrend}
+									<span
+										class="ins-stat-trend ins-stat-trend--{statsTrend.tone}"
+										title="Vorwoche: {numberFmt.format(articleStats.prev7dViews)} Aufrufe"
+									>
+										{statsTrend.text}
+									</span>
+								{/if}
+							</div>
+						</div>
+					</div>
+					<p class="ins-stats-foot tabular">
+						Vorwoche: {numberFmt.format(articleStats.prev7dViews)} {articleStats.prev7dViews === 1 ? 'Aufruf' : 'Aufrufe'}
+					</p>
+				{:else if articleStatsStatus === 'not_configured' || articleStatsStatus === 'missing_credentials'}
+					<p class="ins-stats-note">
+						Umami-API ist noch nicht eingerichtet. <a href="/cms/analytics" class="ins-stats-link">Einrichten</a>
+					</p>
+				{:else}
+					<p class="ins-stats-note">
+						Aufrufzahlen derzeit nicht erreichbar.
+						{#if onRefreshArticleStats}
+							<button type="button" class="ins-stats-retry" onclick={onRefreshArticleStats}>
+								Erneut laden
+							</button>
+						{/if}
+					</p>
+				{/if}
+			</section>
+		{/if}
 
 		<section class="ins-section">
 			<h3 class="ins-section-title">Einordnung &amp; Adresse</h3>
@@ -1177,6 +1286,128 @@
 	.ins-section--meta {
 		padding: 12px 16px;
 		background-color: var(--bg-page);
+	}
+
+	.ins-section--stats {
+		padding: 12px 16px;
+		gap: 8px;
+		background-color: var(--bg-page);
+	}
+
+	.ins-stats-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.ins-stats-refresh {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: 1px solid transparent;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--ink-muted);
+		cursor: pointer;
+	}
+
+	.ins-stats-refresh:hover {
+		background-color: var(--bg-subtle);
+		color: var(--ink-primary);
+	}
+
+	.ins-stats-link,
+	.ins-stats-retry {
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--accent);
+		background: transparent;
+		border: 0;
+		padding: 0;
+		cursor: pointer;
+	}
+
+	.ins-stats-link:hover,
+	.ins-stats-retry:hover {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	.ins-stats-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
+		overflow: hidden;
+	}
+
+	.ins-stat-box {
+		padding: 8px 10px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.ins-stat-box + .ins-stat-box {
+		border-left: 1px solid var(--line-hairline);
+	}
+
+	.ins-stat-label {
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--ink-muted);
+	}
+
+	.ins-stat-val-row {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.ins-stat-val {
+		font-size: 17px;
+		font-weight: 600;
+		line-height: 1.2;
+		color: var(--ink-primary);
+	}
+
+	.ins-stat-val--accent {
+		color: var(--accent);
+	}
+
+	.ins-stat-trend {
+		font-size: 11px;
+		font-weight: 600;
+	}
+
+	.ins-stat-trend--up {
+		color: var(--status-live);
+	}
+
+	.ins-stat-trend--down {
+		color: var(--status-danger);
+	}
+
+	.ins-stat-trend--flat {
+		color: var(--ink-muted);
+	}
+
+	.ins-stat-trend--new {
+		color: var(--accent);
+	}
+
+	.ins-stats-foot,
+	.ins-stats-note {
+		margin: 0;
+		font-size: 11.5px;
+		color: var(--ink-muted);
+		line-height: 1.4;
 	}
 
 	.ins-meta-grid {

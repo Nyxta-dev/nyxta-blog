@@ -9,14 +9,25 @@
 		ANALYTICS_RANGE_SPECS,
 		type AnalyticsDashboardPayload,
 		type AnalyticsRange,
+		type ArticlePerformanceRow,
 		type MetricDelta
 	} from '#lib/analyticsTypes';
-	import { formatIssueNumber } from '#lib/slug';
-	import type { ContentType } from '#lib/contentModel';
+	import { formatGermanDate, formatIssueNumber } from '#lib/slug';
+	import { CONTENT_TYPES, SECTION_CONFIGS, type ContentType } from '#lib/contentModel';
 
 	let { data } = $props();
 
 	const initialAnalytics = untrack(() => data.analytics);
+
+	type ContentViewTab = 'articles' | 'pages';
+	type ActivityFilter = 'all' | 'active' | 'zero';
+	type ArticleSortKey =
+		| 'totalViews'
+		| 'last7dViews'
+		| 'trend'
+		| 'rangeViews'
+		| 'publishedAt'
+		| 'title';
 
 	let dashboard = $state<AnalyticsDashboardPayload>(initialAnalytics);
 	let activeRange = $state<AnalyticsRange>(initialAnalytics.range);
@@ -24,8 +35,12 @@
 	let loading = $state(false);
 	let refreshError = $state<string | null>(null);
 
+	let contentView = $state<ContentViewTab>('articles');
 	let sectionFilter = $state<'all' | ContentType | 'site'>('all');
-	let pageQuery = $state('');
+	let activityFilter = $state<ActivityFilter>('all');
+	let pageQuery = $state(untrack(() => data.initialQuery ?? ''));
+	let sortKey = $state<ArticleSortKey>('totalViews');
+	let sortDir = $state<'asc' | 'desc'>('desc');
 	let techTab = $state<'devices' | 'browsers' | 'os'>('devices');
 	let dark = $state(false);
 
@@ -144,6 +159,130 @@
 		}
 	}
 
+	function formatArticleTrend(
+		last7dViews: number,
+		prev7dViews: number,
+		weekTrendPct: number | null
+	): { text: string; tone: 'up' | 'down' | 'flat' | 'new'; title: string } {
+		const prevLabel = `Vorwoche: ${numberFmt.format(prev7dViews)} ${prev7dViews === 1 ? 'Aufruf' : 'Aufrufe'}`;
+		if (prev7dViews === 0 && last7dViews > 0) {
+			return { text: 'Neu', tone: 'new', title: `${prevLabel} · neu in den letzten 7 Tagen` };
+		}
+		if (last7dViews === 0 && prev7dViews === 0) {
+			return { text: '—', tone: 'flat', title: 'Keine Aufrufe in den letzten 14 Tagen' };
+		}
+		if (weekTrendPct === null) {
+			return { text: '—', tone: 'flat', title: prevLabel };
+		}
+		if (weekTrendPct === 0) {
+			return { text: '0 %', tone: 'flat', title: prevLabel };
+		}
+		const sign = weekTrendPct > 0 ? '+' : '';
+		const formatted = `${sign}${weekTrendPct.toFixed(1).replace('.', ',')} %`;
+		return {
+			text: formatted,
+			tone: weekTrendPct > 0 ? 'up' : 'down',
+			title: prevLabel
+		};
+	}
+
+	function toggleSort(key: ArticleSortKey) {
+		if (sortKey === key) {
+			sortDir = sortDir === 'desc' ? 'asc' : 'desc';
+			return;
+		}
+		sortKey = key;
+		sortDir = key === 'title' ? 'asc' : 'desc';
+	}
+
+	function ariaSortFor(key: ArticleSortKey): 'ascending' | 'descending' | 'none' {
+		if (sortKey !== key) return 'none';
+		return sortDir === 'asc' ? 'ascending' : 'descending';
+	}
+
+	function trendSortScore(row: ArticlePerformanceRow): number {
+		if (row.prev7dViews === 0 && row.last7dViews > 0) {
+			return 1_000_000 + row.last7dViews;
+		}
+		if (row.last7dViews === 0 && row.prev7dViews === 0) {
+			return -1_000_000;
+		}
+		return row.weekTrendPct ?? -999_999;
+	}
+
+	const showRangeColumn = $derived(dashboard.range !== 'all' && dashboard.range !== '7d');
+
+	$effect(() => {
+		if (!showRangeColumn && sortKey === 'rangeViews') {
+			sortKey = dashboard.range === '7d' ? 'last7dViews' : 'totalViews';
+			sortDir = 'desc';
+		}
+	});
+
+	const filteredArticles = $derived.by(() => {
+		const q = pageQuery.trim().toLowerCase();
+		const filtered = dashboard.articles.filter((row) => {
+			if (sectionFilter !== 'all' && sectionFilter !== 'site' && row.sectionKey !== sectionFilter) {
+				return false;
+			}
+			if (activityFilter === 'active' && row.totalViews <= 0) return false;
+			if (activityFilter === 'zero' && row.totalViews > 0) return false;
+			if (!q) return true;
+			return (
+				row.title.toLowerCase().includes(q) ||
+				row.slug.toLowerCase().includes(q) ||
+				row.publicUrl.toLowerCase().includes(q) ||
+				(row.topic ?? '').toLowerCase().includes(q) ||
+				row.sectionLabel.toLowerCase().includes(q)
+			);
+		});
+
+		const dir = sortDir === 'asc' ? 1 : -1;
+		return [...filtered].sort((a, b) => {
+			if (sortKey === 'title') {
+				return a.title.localeCompare(b.title, 'de') * dir;
+			}
+			if (sortKey === 'publishedAt') {
+				const da = a.publishedAt ?? '';
+				const db = b.publishedAt ?? '';
+				if (da !== db) return da.localeCompare(db) * dir;
+				return b.totalViews - a.totalViews;
+			}
+			if (sortKey === 'trend') {
+				const diff = trendSortScore(a) - trendSortScore(b);
+				if (diff !== 0) return diff * dir;
+				return b.last7dViews - a.last7dViews;
+			}
+			const av =
+				sortKey === 'totalViews'
+					? a.totalViews
+					: sortKey === 'last7dViews'
+						? a.last7dViews
+						: a.rangeViews;
+			const bv =
+				sortKey === 'totalViews'
+					? b.totalViews
+					: sortKey === 'last7dViews'
+						? b.last7dViews
+						: b.rangeViews;
+			if (av !== bv) return (av - bv) * dir;
+			if (b.totalViews !== a.totalViews) return b.totalViews - a.totalViews;
+			return a.title.localeCompare(b.title, 'de');
+		});
+	});
+
+	const maxArticleTotalViews = $derived(
+		filteredArticles.reduce((acc, row) => (row.totalViews > acc ? row.totalViews : acc), 0)
+	);
+
+	const maxArticleLast7dViews = $derived(
+		filteredArticles.reduce((acc, row) => (row.last7dViews > acc ? row.last7dViews : acc), 0)
+	);
+
+	const zeroViewArticleCount = $derived(
+		dashboard.articles.filter((row) => row.totalViews === 0).length
+	);
+
 	const filteredPages = $derived.by(() => {
 		const q = pageQuery.trim().toLowerCase();
 		return dashboard.pages.filter((row) => {
@@ -219,7 +358,24 @@
 		}));
 	});
 
-	const availableSections = $derived.by(() => {
+	const availableArticleSections = $derived.by(() => {
+		const counts = new Map<ContentType, number>();
+		for (const row of dashboard.articles) {
+			counts.set(row.sectionKey, (counts.get(row.sectionKey) ?? 0) + 1);
+		}
+		const out: Array<{ key: 'all' | ContentType; label: string; count: number }> = [
+			{ key: 'all', label: 'Alle', count: dashboard.articles.length }
+		];
+		for (const type of CONTENT_TYPES) {
+			const count = counts.get(type) ?? 0;
+			if (count > 0) {
+				out.push({ key: type, label: SECTION_CONFIGS[type].label, count });
+			}
+		}
+		return out;
+	});
+
+	const availablePageSections = $derived.by(() => {
 		const out: Array<{ key: 'all' | ContentType | 'site'; label: string; count: number }> = [
 			{ key: 'all', label: 'Alle', count: dashboard.pages.length }
 		];
@@ -228,6 +384,17 @@
 		}
 		return out;
 	});
+
+	const activeSectionOptions = $derived(
+		contentView === 'articles' ? availableArticleSections : availablePageSections
+	);
+
+	function switchContentView(next: ContentViewTab) {
+		contentView = next;
+		if (next === 'articles' && sectionFilter === 'site') {
+			sectionFilter = 'all';
+		}
+	}
 </script>
 
 <svelte:head>
@@ -599,102 +766,387 @@ UMAMI_API_TOKEN=umami_...
 				timezone={dashboard.setup.timezone}
 			/>
 
-			<!-- Asymmetric 2-Column Editorial Grid -->
-			<div class="an-grid">
-				<!-- Left Column: Content Performance & Library Breakdown -->
-				<div class="an-col-main">
-					<section class="panel" aria-label="Meistgelesene Inhalte">
-						<div class="panel-head panel-head--stack">
-							<div class="panel-head-row">
-								<div>
-									<h2>Meistgelesene Inhalte</h2>
-									<p class="panel-sub">
-										Automatisch mit Titeln, Ausgabennummern und Redaktions-Links verknüpft
-									</p>
-								</div>
-								<input
-									type="search"
-									class="filter-input"
-									bind:value={pageQuery}
-									placeholder="Titel, Pfad oder Thema filtern …"
-									aria-label="Seiten filtern"
-								/>
+			<!-- Full-Width Content & Article Performance Table -->
+			{@const totalsTrend = formatArticleTrend(
+				dashboard.articleTotals.totalViewsLast7d,
+				dashboard.articleTotals.totalViewsPrev7d,
+				dashboard.articleTotals.weekTrendPct
+			)}
+			<section class="panel panel--articles" aria-label="Artikel- und Seitenstatistik">
+				<div class="panel-head panel-head--stack">
+					<div class="panel-head-row">
+						<div class="panel-title-block">
+							<div class="view-tabs" role="tablist" aria-label="Inhaltsansicht">
+								<button
+									type="button"
+									role="tab"
+									class="view-tab"
+									class:view-tab--active={contentView === 'articles'}
+									aria-selected={contentView === 'articles'}
+									onclick={() => switchContentView('articles')}
+								>
+									Alle Artikel
+									<span class="view-tab-count tabular">{dashboard.articles.length}</span>
+								</button>
+								<button
+									type="button"
+									role="tab"
+									class="view-tab"
+									class:view-tab--active={contentView === 'pages'}
+									aria-selected={contentView === 'pages'}
+									onclick={() => switchContentView('pages')}
+								>
+									Alle Seiten ({ANALYTICS_RANGE_SPECS[dashboard.range].shortLabel})
+									<span class="view-tab-count tabular">{dashboard.pages.length}</span>
+								</button>
 							</div>
-
-							{#if availableSections.length > 1}
-								<div class="section-pills" role="group" aria-label="Nach Bereich filtern">
-									{#each availableSections as sec (sec.key)}
-										<button
-											type="button"
-											class="topic-tag"
-											class:topic-tag--active={sectionFilter === sec.key}
-											aria-pressed={sectionFilter === sec.key}
-											onclick={() => (sectionFilter = sec.key)}
-										>
-											{sec.label}
-											<span class="pill-count tabular">{sec.count}</span>
-										</button>
-									{/each}
-								</div>
+							{#if contentView === 'articles'}
+								<p class="panel-sub tabular">
+									<span>
+										<strong>{numberFmt.format(dashboard.articleTotals.totalViewsAllTime)}</strong>
+										Artikel-Aufrufe gesamt
+									</span>
+									<span aria-hidden="true">·</span>
+									<span>
+										<strong>{numberFmt.format(dashboard.articleTotals.totalViewsLast7d)}</strong>
+										in den letzten 7 Tagen
+										{#if totalsTrend.text !== '—'}
+											<span class="inline-delta delta--{totalsTrend.tone}" title={totalsTrend.title}>
+												({totalsTrend.text})
+											</span>
+										{/if}
+									</span>
+									<span aria-hidden="true">·</span>
+									<span>
+										{dashboard.articleTotals.withViewsAllTime} von {dashboard.articleTotals.publishedCount} Artikeln mit Aufrufen
+									</span>
+								</p>
+							{:else}
+								<p class="panel-sub">
+									Alle erfassten URLs inklusive Startseite, Suche und Übersichtsseiten im Zeitraum „{dashboard.rangeLabel}“
+								</p>
 							{/if}
 						</div>
 
-						{#if filteredPages.length === 0}
-							<p class="panel-empty">
-								{dashboard.pages.length === 0
-									? 'In diesem Zeitraum wurden noch keine Seitenaufrufe erfasst.'
-									: 'Keine Einträge für den aktuellen Filter.'}
-							</p>
-						{:else}
-							<div class="pages-list">
-								{#each filteredPages as row (row.path)}
-									{@const fillPct =
-										maxFilteredViews > 0 ? Math.max(2, (row.views / maxFilteredViews) * 100) : 0}
-									<div class="page-row">
-										<div class="page-bar" aria-hidden="true" style="width: {fillPct.toFixed(1)}%"></div>
-										<div class="page-row-inner">
-											<div class="page-gutter tabular">
-												{#if row.issueNumber !== null}
-													{formatIssueNumber(row.issueNumber)}
-												{:else}
-													—
+						<div class="table-filters-right">
+							{#if contentView === 'articles'}
+								<div class="mini-seg" role="group" aria-label="Nach Aktivität filtern">
+									<button
+										type="button"
+										class="mini-seg-btn"
+										class:mini-seg-btn--active={activityFilter === 'all'}
+										aria-pressed={activityFilter === 'all'}
+										onclick={() => (activityFilter = 'all')}
+									>
+										Alle
+									</button>
+									<button
+										type="button"
+										class="mini-seg-btn"
+										class:mini-seg-btn--active={activityFilter === 'active'}
+										aria-pressed={activityFilter === 'active'}
+										onclick={() => (activityFilter = 'active')}
+									>
+										Mit Aufrufen
+									</button>
+									<button
+										type="button"
+										class="mini-seg-btn"
+										class:mini-seg-btn--active={activityFilter === 'zero'}
+										aria-pressed={activityFilter === 'zero'}
+										onclick={() => (activityFilter = 'zero')}
+									>
+										0 Aufrufe ({zeroViewArticleCount})
+									</button>
+								</div>
+							{/if}
+
+							<input
+								type="search"
+								class="filter-input"
+								bind:value={pageQuery}
+								placeholder="Titel, Pfad oder Thema filtern …"
+								aria-label="Inhalte filtern"
+							/>
+						</div>
+					</div>
+
+					{#if activeSectionOptions.length > 1}
+						<div class="section-pills" role="group" aria-label="Nach Bereich filtern">
+							{#each activeSectionOptions as sec (sec.key)}
+								<button
+									type="button"
+									class="topic-tag"
+									class:topic-tag--active={sectionFilter === sec.key}
+									aria-pressed={sectionFilter === sec.key}
+									onclick={() => (sectionFilter = sec.key)}
+								>
+									{sec.label}
+									<span class="pill-count tabular">{sec.count}</span>
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
+				{#if contentView === 'articles'}
+					{#if filteredArticles.length === 0}
+						<p class="panel-empty">
+							{dashboard.articles.length === 0
+								? 'Noch keine veröffentlichten Artikel in der Bibliothek vorhanden.'
+								: 'Keine Artikel entsprechen dem aktuellen Filter.'}
+						</p>
+					{:else}
+						<div class="article-table-wrap">
+							<table class="article-table">
+								<thead>
+									<tr>
+										<th scope="col" class="col-article" aria-sort={ariaSortFor('title')}>
+											<button
+												type="button"
+												class="sort-btn"
+												class:sort-btn--active={sortKey === 'title'}
+												onclick={() => toggleSort('title')}
+											>
+												<span>Artikel</span>
+												{#if sortKey === 'title'}
+													<span class="sort-dir" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
 												{/if}
-											</div>
+											</button>
+										</th>
+										<th scope="col" class="col-num" aria-sort={ariaSortFor('totalViews')}>
+											<button
+												type="button"
+												class="sort-btn sort-btn--num"
+												class:sort-btn--active={sortKey === 'totalViews'}
+												onclick={() => toggleSort('totalViews')}
+											>
+												<span>Gesamt</span>
+												{#if sortKey === 'totalViews'}
+													<span class="sort-dir" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+												{/if}
+											</button>
+										</th>
+										<th scope="col" class="col-num" aria-sort={ariaSortFor('last7dViews')}>
+											<button
+												type="button"
+												class="sort-btn sort-btn--num"
+												class:sort-btn--active={sortKey === 'last7dViews'}
+												onclick={() => toggleSort('last7dViews')}
+											>
+												<span>Letzte 7 Tage</span>
+												{#if sortKey === 'last7dViews'}
+													<span class="sort-dir" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+												{/if}
+											</button>
+										</th>
+										<th scope="col" class="col-trend" aria-sort={ariaSortFor('trend')}>
+											<button
+												type="button"
+												class="sort-btn sort-btn--num"
+												class:sort-btn--active={sortKey === 'trend'}
+												onclick={() => toggleSort('trend')}
+												title="Veränderung gegenüber der Vorwoche (Tag -14 bis -7)"
+											>
+												<span>Trend</span>
+												{#if sortKey === 'trend'}
+													<span class="sort-dir" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+												{/if}
+											</button>
+										</th>
+										{#if showRangeColumn}
+											<th scope="col" class="col-num" aria-sort={ariaSortFor('rangeViews')}>
+												<button
+													type="button"
+													class="sort-btn sort-btn--num"
+													class:sort-btn--active={sortKey === 'rangeViews'}
+													onclick={() => toggleSort('rangeViews')}
+												>
+													<span>{ANALYTICS_RANGE_SPECS[dashboard.range].shortLabel}</span>
+													{#if sortKey === 'rangeViews'}
+														<span class="sort-dir" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+													{/if}
+												</button>
+											</th>
+										{/if}
+										<th scope="col" class="col-date" aria-sort={ariaSortFor('publishedAt')}>
+											<button
+												type="button"
+												class="sort-btn sort-btn--num"
+												class:sort-btn--active={sortKey === 'publishedAt'}
+												onclick={() => toggleSort('publishedAt')}
+											>
+												<span>Veröffentlicht</span>
+												{#if sortKey === 'publishedAt'}
+													<span class="sort-dir" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+												{/if}
+											</button>
+										</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each filteredArticles as row (row.postId)}
+										{@const trend = formatArticleTrend(row.last7dViews, row.prev7dViews, row.weekTrendPct)}
+										{@const totalPct =
+											maxArticleTotalViews > 0 && row.totalViews > 0
+												? Math.max(3, (row.totalViews / maxArticleTotalViews) * 100)
+												: 0}
+										{@const weekPct =
+											maxArticleLast7dViews > 0 && row.last7dViews > 0
+												? Math.max(3, (row.last7dViews / maxArticleLast7dViews) * 100)
+												: 0}
+										<tr class="art-row" class:art-row--quiet={row.totalViews === 0}>
+											<td class="cell-article">
+												<div class="art-identity">
+													<span class="page-gutter tabular">
+														{row.issueNumber !== null ? formatIssueNumber(row.issueNumber) : '—'}
+													</span>
+													<div class="page-info">
+														<div class="page-title-line">
+															<a
+																href={row.publicUrl}
+																target="_blank"
+																rel="noopener noreferrer"
+																class="page-title"
+																title={row.title}
+															>
+																{row.title}
+															</a>
+															<span class="page-type">{row.sectionLabel}</span>
+															{#if row.topic}
+																<span class="page-topic">{row.topic}</span>
+															{/if}
+														</div>
+														<div class="page-path-line">
+															<code>{row.publicUrl}</code>
+															<a href={row.editUrl} class="page-edit-link">Im CMS öffnen</a>
+														</div>
+													</div>
+												</div>
+											</td>
 
-											<div class="page-info">
-												<div class="page-title-line">
-													<a
-														href={row.publicUrl}
-														target="_blank"
-														rel="noopener noreferrer"
-														class="page-title"
+											<td class="cell-num tabular" data-label="Gesamt">
+												<div class="metric-cell">
+													<span
+														class="metric-main"
+														class:metric-main--zero={row.totalViews === 0}
 													>
-														{row.title}
-													</a>
-													<span class="page-type">{row.sectionLabel}</span>
-													{#if row.topic}
-														<span class="page-topic">{row.topic}</span>
-													{/if}
+														{numberFmt.format(row.totalViews)}
+													</span>
+													<span class="metric-meter" aria-hidden="true">
+														<span class="metric-meter-fill" style="width: {totalPct.toFixed(1)}%"></span>
+													</span>
 												</div>
-												<div class="page-path-line">
-													<code>{row.path}</code>
-													{#if row.editUrl}
-														<a href={row.editUrl} class="page-edit-link">Im CMS öffnen</a>
-													{/if}
-												</div>
-											</div>
+											</td>
 
-											<div class="page-stats tabular">
-												<span class="page-views">{numberFmt.format(row.views)}</span>
-												<span class="page-share">{row.sharePct.toFixed(1).replace('.', ',')} %</span>
-											</div>
+											<td class="cell-num tabular" data-label="Letzte 7 Tage">
+												<div class="metric-cell">
+													<span
+														class="metric-main"
+														class:metric-main--accent={row.last7dViews > 0}
+														class:metric-main--zero={row.last7dViews === 0}
+													>
+														{numberFmt.format(row.last7dViews)}
+													</span>
+													<span class="metric-meter" aria-hidden="true">
+														<span
+															class="metric-meter-fill metric-meter-fill--week"
+															style="width: {weekPct.toFixed(1)}%"
+														></span>
+													</span>
+												</div>
+											</td>
+
+											<td class="cell-trend tabular" data-label="Trend (7T)">
+												<span class="trend-badge trend-badge--{trend.tone}" title={trend.title}>
+													{trend.text}
+												</span>
+											</td>
+
+											{#if showRangeColumn}
+												<td class="cell-num tabular" data-label={ANALYTICS_RANGE_SPECS[dashboard.range].shortLabel}>
+													<div class="metric-cell">
+														<span
+															class="metric-sub-num"
+															class:metric-main--zero={row.rangeViews === 0}
+														>
+															{numberFmt.format(row.rangeViews)}
+														</span>
+														{#if row.rangeViews > 0}
+															<span class="metric-share">{row.sharePct.toFixed(1).replace('.', ',')} %</span>
+														{/if}
+													</div>
+												</td>
+											{/if}
+
+											<td class="cell-date tabular" data-label="Veröffentlicht">
+												{row.publishedAt ? formatGermanDate(row.publishedAt) : '—'}
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				{:else if filteredPages.length === 0}
+					<p class="panel-empty">
+						{dashboard.pages.length === 0
+							? 'In diesem Zeitraum wurden noch keine Seitenaufrufe erfasst.'
+							: 'Keine Einträge für den aktuellen Filter.'}
+					</p>
+				{:else}
+					<div class="pages-list">
+						{#each filteredPages as row (row.path)}
+							{@const fillPct =
+								maxFilteredViews > 0 ? Math.max(2, (row.views / maxFilteredViews) * 100) : 0}
+							<div class="page-row">
+								<div class="page-bar" aria-hidden="true" style="width: {fillPct.toFixed(1)}%"></div>
+								<div class="page-row-inner">
+									<div class="page-gutter tabular">
+										{#if row.issueNumber !== null}
+											{formatIssueNumber(row.issueNumber)}
+										{:else}
+											—
+										{/if}
+									</div>
+
+									<div class="page-info">
+										<div class="page-title-line">
+											<a
+												href={row.publicUrl}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="page-title"
+											>
+												{row.title}
+											</a>
+											<span class="page-type">{row.sectionLabel}</span>
+											{#if row.topic}
+												<span class="page-topic">{row.topic}</span>
+											{/if}
+										</div>
+										<div class="page-path-line">
+											<code>{row.path}</code>
+											{#if row.editUrl}
+												<a href={row.editUrl} class="page-edit-link">Im CMS öffnen</a>
+											{/if}
 										</div>
 									</div>
-								{/each}
-							</div>
-						{/if}
-					</section>
 
+									<div class="page-stats tabular">
+										<span class="page-views">{numberFmt.format(row.views)}</span>
+										<span class="page-share">{row.sharePct.toFixed(1).replace('.', ',')} %</span>
+									</div>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</section>
+
+			<!-- Balanced 2-Column Editorial Breakdown Grid -->
+			<div class="an-grid an-grid--breakdown">
+				<div class="an-col-main">
 					<div class="sub-grid">
 						<section class="panel" aria-label="Aufrufe nach Bibliotheksbereich">
 							<div class="panel-head">
@@ -718,10 +1170,7 @@ UMAMI_API_TOKEN=umami_...
 							/>
 						</section>
 					</div>
-				</div>
 
-				<!-- Right Rail: Referrers, Technology & Countries -->
-				<div class="an-col-side">
 					<section class="panel" aria-label="Herkunft und Referrer">
 						<div class="panel-head">
 							<h2>Herkunft (Referrer)</h2>
@@ -732,7 +1181,9 @@ UMAMI_API_TOKEN=umami_...
 							emptyText="Keine Referrer im Zeitraum."
 						/>
 					</section>
+				</div>
 
+				<div class="an-col-side">
 					<section class="panel" aria-label="Technik und Endgeräte">
 						<div class="panel-head panel-head--inline">
 							<h2>Technik</h2>
@@ -1541,6 +1992,315 @@ UMAMI_API_TOKEN=umami_...
 		font-weight: 600;
 	}
 
+	/* Article Performance Panel & Sortable Table */
+	.panel--articles {
+		gap: var(--space-4);
+	}
+
+	.panel-title-block {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.view-tabs {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-4);
+		border-bottom: 1px solid var(--line-hairline);
+		width: fit-content;
+	}
+
+	.view-tab {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 0 0 7px;
+		border: 0;
+		background: transparent;
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		cursor: pointer;
+		transition: color 140ms var(--ease);
+	}
+
+	.view-tab:hover {
+		color: var(--ink-primary);
+	}
+
+	.view-tab--active {
+		color: var(--ink-primary);
+		font-weight: 600;
+	}
+
+	.view-tab--active::after {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: -1px;
+		height: 2px;
+		background-color: var(--accent);
+	}
+
+	.view-tab-count {
+		font-size: 11.5px;
+		font-weight: 500;
+		padding: 0 6px;
+		height: 18px;
+		display: inline-flex;
+		align-items: center;
+		border-radius: var(--radius-xs);
+		background-color: var(--bg-subtle);
+		border: 1px solid var(--line-hairline);
+		color: var(--ink-muted);
+	}
+
+	.view-tab--active .view-tab-count {
+		border-color: var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.panel-sub strong {
+		color: var(--ink-primary);
+		font-weight: 600;
+	}
+
+	.inline-delta {
+		font-weight: 600;
+		margin-left: 3px;
+	}
+
+	.delta--new {
+		color: var(--accent);
+	}
+
+	.table-filters-right {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+
+	.article-table-wrap {
+		width: 100%;
+		overflow-x: auto;
+		border-top: 1px solid var(--line-hairline);
+	}
+
+	.article-table {
+		width: 100%;
+		border-collapse: collapse;
+		table-layout: auto;
+	}
+
+	.article-table thead th {
+		padding: 9px 10px;
+		border-bottom: 1px solid var(--line-hairline);
+		background-color: var(--bg-subtle);
+		font-size: 11.5px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+		text-align: left;
+		white-space: nowrap;
+	}
+
+	.article-table thead th.col-num,
+	.article-table thead th.col-trend,
+	.article-table thead th.col-date {
+		text-align: right;
+	}
+
+	.article-table thead th.col-num {
+		width: 124px;
+	}
+
+	.article-table thead th.col-trend {
+		width: 96px;
+	}
+
+	.article-table thead th.col-date {
+		width: 116px;
+	}
+
+	.sort-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		color: inherit;
+		cursor: pointer;
+		transition: color 120ms var(--ease);
+	}
+
+	.sort-btn--num {
+		justify-content: flex-end;
+		margin-left: auto;
+	}
+
+	.sort-btn:hover {
+		color: var(--ink-primary);
+	}
+
+	.sort-btn--active {
+		color: var(--accent);
+	}
+
+	.sort-dir {
+		font-size: 11px;
+		line-height: 1;
+	}
+
+	.art-row {
+		border-bottom: 1px solid var(--line-hairline);
+		transition: background-color 120ms var(--ease);
+	}
+
+	.art-row:last-child {
+		border-bottom: 0;
+	}
+
+	.art-row:hover {
+		background-color: var(--bg-subtle);
+	}
+
+	.art-row--quiet .page-gutter {
+		color: var(--ink-muted);
+	}
+
+	.art-row td {
+		padding: 11px 10px;
+		vertical-align: middle;
+	}
+
+	.cell-article {
+		min-width: 280px;
+		max-width: 560px;
+	}
+
+	.art-identity {
+		display: grid;
+		grid-template-columns: 38px minmax(0, 1fr);
+		align-items: start;
+		gap: var(--space-2);
+	}
+
+	.art-identity .page-gutter {
+		padding-top: 2px;
+	}
+
+	.cell-num,
+	.cell-trend,
+	.cell-date {
+		text-align: right;
+		white-space: nowrap;
+	}
+
+	.metric-cell {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 4px;
+	}
+
+	.metric-main {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink-primary);
+		line-height: 1.2;
+	}
+
+	.metric-main--accent {
+		color: var(--accent);
+	}
+
+	.metric-main--zero {
+		color: var(--ink-muted);
+		font-weight: 500;
+	}
+
+	.metric-sub-num {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+		line-height: 1.2;
+	}
+
+	.metric-share {
+		font-size: 11px;
+		color: var(--ink-muted);
+		line-height: 1.1;
+	}
+
+	.metric-meter {
+		width: 72px;
+		height: 3px;
+		border-radius: 1px;
+		background-color: var(--bg-raised);
+		overflow: hidden;
+		display: block;
+	}
+
+	.metric-meter-fill {
+		display: block;
+		height: 100%;
+		margin-left: auto;
+		background-color: var(--ink-secondary);
+		opacity: 0.55;
+		transition: width 200ms var(--ease);
+	}
+
+	.metric-meter-fill--week {
+		background-color: var(--accent);
+		opacity: 0.85;
+	}
+
+	.trend-badge {
+		display: inline-flex;
+		align-items: center;
+		justify-content: flex-end;
+		font-size: 12px;
+		font-weight: 600;
+	}
+
+	.trend-badge--up {
+		color: var(--status-live);
+	}
+
+	.trend-badge--down {
+		color: var(--status-danger);
+	}
+
+	.trend-badge--flat {
+		color: var(--ink-muted);
+		font-weight: 500;
+	}
+
+	.trend-badge--new {
+		padding: 1px 6px;
+		border-radius: var(--radius-xs);
+		border: 1px solid var(--accent);
+		background-color: var(--accent-soft);
+		color: var(--accent);
+		font-size: 11px;
+	}
+
+	.cell-date {
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.an-grid--breakdown {
+		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+	}
+
 	/* Footnote */
 	.an-footnote {
 		margin-top: var(--space-2);
@@ -1572,7 +2332,8 @@ UMAMI_API_TOKEN=umami_...
 		.kpi-card {
 			border-bottom: 1px solid var(--line-hairline);
 		}
-		.an-grid {
+		.an-grid,
+		.an-grid--breakdown {
 			grid-template-columns: 1fr;
 		}
 	}
@@ -1588,6 +2349,58 @@ UMAMI_API_TOKEN=umami_...
 		.sub-grid {
 			grid-template-columns: 1fr;
 		}
+		.article-table thead th.col-date,
+		.article-table tbody td.cell-date {
+			display: none;
+		}
+	}
+
+	@media (max-width: 720px) {
+		.article-table-wrap {
+			overflow-x: visible;
+		}
+		.article-table,
+		.article-table tbody {
+			display: block;
+		}
+		.article-table thead {
+			display: none;
+		}
+		.art-row {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 8px;
+			padding: 12px 0;
+		}
+		.art-row td {
+			padding: 0;
+			display: flex;
+			flex-direction: column;
+			align-items: flex-start;
+		}
+		.art-row td.cell-article {
+			grid-column: 1 / -1;
+			min-width: 0;
+			max-width: none;
+		}
+		.art-row td.cell-num,
+		.art-row td.cell-trend {
+			text-align: left;
+		}
+		.art-row td.cell-num::before,
+		.art-row td.cell-trend::before {
+			content: attr(data-label);
+			font-size: 11px;
+			font-weight: 500;
+			color: var(--ink-muted);
+			margin-bottom: 2px;
+		}
+		.metric-cell {
+			align-items: flex-start;
+		}
+		.metric-meter {
+			display: none;
+		}
 	}
 
 	@media (max-width: 640px) {
@@ -1597,6 +2410,9 @@ UMAMI_API_TOKEN=umami_...
 		.filter-input {
 			width: 100%;
 			min-width: 0;
+		}
+		.table-filters-right {
+			width: 100%;
 		}
 		.page-row-inner {
 			grid-template-columns: 32px minmax(0, 1fr) auto;
