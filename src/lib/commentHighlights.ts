@@ -1,6 +1,6 @@
 import { Extension, type Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 export interface CommentHighlightItem {
@@ -121,11 +121,16 @@ function buildDecorations(doc: ProseMirrorNode, state: CommentHighlightMeta): De
 			.filter(Boolean)
 			.join(' ');
 		decorations.push(
-			Decoration.inline(range.from, range.to, {
-				class: classes,
-				'data-comment-id': comment.id,
-				title: isSpellcheck ? 'Korrekturvorschlag anzeigen' : 'Kommentar anzeigen'
-			})
+			Decoration.inline(
+				range.from,
+				range.to,
+				{
+					class: classes,
+					'data-comment-id': comment.id,
+					title: isSpellcheck ? 'Korrekturvorschlag anzeigen' : 'Kommentar anzeigen'
+				},
+				{ commentId: comment.id }
+			)
 		);
 	}
 
@@ -201,24 +206,39 @@ export function updateCommentHighlights(
 	editor.view.dispatch(tr);
 }
 
-/**
- * Replaces the first matching quoted passage inside a single textblock in the editor.
- * Preserves inline marks, Undo history, and Yjs collaboration sync.
- */
+export function commentRangesAt(
+	state: EditorState,
+	pos: number
+): Array<{ commentId: string; from: number; to: number }> {
+	const marks = COMMENT_HIGHLIGHTS_KEY.getState(state)?.decorations.find(pos, pos) ?? [];
+	return marks.map(({ from, to, spec }) => ({ commentId: spec.commentId, from, to }));
+}
+
+/** Replaces the first matching quoted passage inside a single textblock in the editor. */
 export function replaceQuoteInEditor(
 	editor: Editor,
 	rawQuote: string,
 	replacement: string
 ): boolean {
 	if (editor.isDestroyed) return false;
+	const { doc } = editor.state;
+	const range = findQuoteRange(buildNormalizedDocIndex(doc), rawQuote, doc.content.size);
+	return range ? replaceRangeInEditor(editor, range, replacement) : false;
+}
+
+/**
+ * Replaces a passage inside a single textblock.
+ * Preserves inline marks, Undo history, and Yjs collaboration sync.
+ */
+export function replaceRangeInEditor(
+	editor: Editor,
+	range: { from: number; to: number },
+	replacement: string
+): boolean {
 	const nextText = replacement.replace(/\s+/g, ' ').trim();
 	if (!nextText) return false;
 
 	const { doc } = editor.state;
-	const index = buildNormalizedDocIndex(doc);
-	const range = findQuoteRange(index, rawQuote, doc.content.size);
-	if (!range) return false;
-
 	const $from = doc.resolve(range.from);
 	const $to = doc.resolve(range.to);
 	if (!$from.sameParent($to)) {

@@ -248,6 +248,7 @@ interface LocalStoreFile {
 	topics: TopicRecord[];
 	sectionSettings?: SectionVisibilityMap;
 	cmsTemplates?: CmsTemplateRecord[];
+	spellingWords?: string[];
 	folders: Folder[];
 	posts: Post[];
 	uploads: Array<
@@ -505,6 +506,7 @@ function readLocalStore(): LocalStoreFile {
 		nextTemplateId: parsed.nextTemplateId ?? maxTemplateId + 1,
 		topics,
 		sectionSettings: normalizeSectionVisibilityMap(parsed.sectionSettings),
+		spellingWords: parsed.spellingWords ?? [],
 		cmsTemplates,
 		folders,
 		posts,
@@ -664,6 +666,12 @@ async function ensureInitialized(): Promise<void> {
 				replies JSONB NOT NULL DEFAULT '[]'::jsonb,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			);
+
+			CREATE TABLE IF NOT EXISTS spelling_words (
+				word TEXT PRIMARY KEY,
+				added_by TEXT NOT NULL,
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 
 			CREATE TABLE IF NOT EXISTS section_settings (
@@ -2924,6 +2932,28 @@ export async function deletePostComment(postId: number, commentId: string): Prom
 // ============================================================================
 // Section Visibility Settings (sections.json)
 // ============================================================================
+
+/** Words added to the shared CMS dictionary. */
+export async function listSpellingWords(): Promise<string[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') return readLocalStore().spellingWords ?? [];
+	const res = await getPool().query('SELECT word FROM spelling_words');
+	return res.rows.map((row) => String(row.word));
+}
+
+export async function addSpellingWord(word: string, addedBy: string): Promise<void> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		store.spellingWords = [...new Set([...(store.spellingWords ?? []), word])];
+		writeLocalStore(store);
+		return;
+	}
+	await getPool().query(
+		'INSERT INTO spelling_words (word, added_by) VALUES ($1, $2) ON CONFLICT (word) DO NOTHING',
+		[word, addedBy]
+	);
+}
 
 export async function listSectionSettings(): Promise<SectionSettingRecord[]> {
 	await ensureInitialized();

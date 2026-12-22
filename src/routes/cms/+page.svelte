@@ -3777,6 +3777,9 @@
 										onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
 										onRequestComment={openCommentsForQuote}
 										onSelectComment={selectCommentFromEditor}
+										spellingEnabled={data.spellingEnabled}
+										onResolveComment={(id) => void toggleResolveComment(id, true)}
+										onNotice={(message) => (statusNotice = message)}
 									/>
 								{/key}
 							</div>
