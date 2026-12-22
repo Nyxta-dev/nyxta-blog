@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { POST as createToken } from '../../routes/api/tokens/+server';
+import { DELETE as revokeToken } from '../../routes/api/tokens/[id]/+server';
 import { fallback } from '../../routes/mcp/+server';
 import { issueApiToken } from './auth';
 import {
@@ -105,6 +107,35 @@ describe('/mcp authentication', () => {
 		await createApiToken({ ...oldRecord, expires_at: new Date(Date.now() - 1000).toISOString() });
 		expect((await send(`Bearer ${old}`)).status).toBe(401);
 		expect(await listApiTokens('cedric')).toEqual([]);
+	});
+});
+
+describe('/api/tokens', () => {
+	const dora = { author_name: 'Dora', author_handle: 'dora' };
+	const create = async (name: unknown, session: typeof dora | null = dora) =>
+		createToken({
+			locals: { session },
+			request: new Request('http://localhost/api/tokens', {
+				method: 'POST',
+				body: JSON.stringify({ name })
+			})
+		} as unknown as Parameters<typeof createToken>[0]);
+
+	it('requires a login and a name, shortens long names and limits tokens per person', async () => {
+		await expect(create('Laptop', null)).rejects.toMatchObject({ status: 401 });
+		await expect(create('  ')).rejects.toMatchObject({ status: 400 });
+		expect((await (await create('x'.repeat(200))).json()).record.name).toHaveLength(80);
+		for (let i = 0; i < 9; i++) await create(`Token ${i}`);
+		await expect(create('Nummer elf')).rejects.toMatchObject({ status: 409 });
+	});
+
+	it("answers 404 for someone else's token", async () => {
+		const [record] = await listApiTokens('tom');
+		const revoke = revokeToken({
+			locals: { session: dora },
+			params: { id: record.id }
+		} as unknown as Parameters<typeof revokeToken>[0]);
+		await expect(revoke).rejects.toMatchObject({ status: 404 });
 	});
 });
 

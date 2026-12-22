@@ -25,9 +25,9 @@ npm run dev
 
 ## MCP-Konnektor
 
-Unter `https://<deine-domain>/mcp` lesen und schreiben Claude und andere MCP-Clients Redaktions-Kommentare. Der Endpunkt spricht Streamable HTTP und bietet sechs Werkzeuge: `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment` und `set_comment_resolved`. Beiträge ändern, veröffentlichen oder löschen kann der Konnektor nicht.
+Unter `https://<deine-domain>/mcp` lesen und schreiben Claude und andere MCP-Clients Redaktions-Kommentare. Der Endpunkt spricht Streamable HTTP und bietet sechs Werkzeuge: `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment` und `set_comment_resolved`. Beiträge ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
 
-**1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`.
+**1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`. Pro Person sind zehn gültige Tokens möglich.
 
 **2a. Claude Code:** Token in einer Umgebungsvariable ablegen und den Server in der `.mcp.json` des Projekts eintragen. So landet das Token weder im Repository noch im Shell-Verlauf.
 
