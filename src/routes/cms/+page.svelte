@@ -31,6 +31,7 @@
 	import CmsExplorerTree from '#lib/components/CmsExplorerTree.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
+	import CmsTokensModal from '#lib/components/CmsTokensModal.svelte';
 	import CmsTopicsModal from '#lib/components/CmsTopicsModal.svelte';
 	import CmsSectionsModal from '#lib/components/CmsSectionsModal.svelte';
 	import CmsTemplatesModal from '#lib/components/CmsTemplatesModal.svelte';
@@ -133,6 +134,7 @@
 	let templates = $state<CmsTemplateRecord[]>(initialData.templates);
 	let topicsModalOpen = $state(false);
 	let sectionsModalOpen = $state(false);
+	let tokensModalOpen = $state(false);
 	let templatesModalOpen = $state(false);
 	let newPostModalState = $state<{
 		open: boolean;
@@ -2888,6 +2890,14 @@
 						<span>Themen</span>
 						<span class="tabular sb-cfg-badge">{configuredTopics.length}</span>
 					</button>
+					<button
+						type="button"
+						class="sb-cfg-btn sb-cfg-btn--wide"
+						onclick={() => (tokensModalOpen = true)}
+						title="Zugriffstokens für Claude und andere MCP-Clients verwalten"
+					>
+						<span>Konnektor-Tokens</span>
+					</button>
 				</div>
 				<div class="git-strip" aria-label="Git-Synchronisation">
 					<button
@@ -4104,6 +4114,10 @@
 	/>
 {/if}
 
+{#if tokensModalOpen}
+	<CmsTokensModal onClose={() => (tokensModalOpen = false)} />
+{/if}
+
 {#if templatesModalOpen}
 	<CmsTemplatesModal
 		{templates}
@@ -4949,6 +4963,10 @@
 		font-weight: 500;
 		color: var(--ink-secondary);
 		cursor: pointer;
+	}
+
+	.sb-cfg-btn--wide {
+		grid-column: 1 / -1;
 	}
 
 	.sb-cfg-btn:hover {

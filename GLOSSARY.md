@@ -50,6 +50,14 @@ _Avoid_: Cover, Hero, Banner, Header-Bild
 Eine im Blog gespeicherte, unveränderliche Mediendatei, die in **Beiträgen** oder als **Titelbild** eingebunden wird.
 _Avoid_: Anhang, Attachment, Asset
 
+**Konnektor**:
+Der MCP-Zugang unter `/mcp`, über den Claude und andere MCP-Clients im Namen eines Redakteurs arbeiten. Jeder Redakteur meldet ihn mit einem eigenen **Zugriffstoken** an.
+_Avoid_: Plugin, Bot, Integration
+
+**Zugriffstoken**:
+Ein persönlicher, befristeter und widerrufbarer Schlüssel, der nur für den **Konnektor** gilt.
+_Avoid_: API-Key, Passwort
+
 ## Draw-Integration
 
 **Draw**:

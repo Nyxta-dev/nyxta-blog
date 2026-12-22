@@ -1,0 +1,165 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fallback } from '../../routes/mcp/+server';
+import { issueApiToken } from './auth';
+import {
+	createApiToken,
+	createPost,
+	createPostComment,
+	deleteApiToken,
+	getSession,
+	listApiTokens,
+	listPostComments,
+	savePostDraftRevision
+} from './db';
+
+const tom = { author_name: 'Tom', author_handle: 'tom' };
+const cedric = { author_name: 'Cedric', author_handle: 'cedric' };
+
+let tmpDir = '';
+let storePath = '';
+let token = '';
+const prevEnv = { path: process.env.LOCAL_DATA_PATH, db: process.env.DATABASE_URL };
+
+beforeAll(async () => {
+	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nyxta-blog-mcp-'));
+	storePath = path.join(tmpDir, 'store.json');
+	delete process.env.DATABASE_URL;
+	process.env.LOCAL_DATA_PATH = storePath;
+	token = (await issueApiToken(tom, 'Test')).token;
+});
+
+afterAll(() => {
+	if (prevEnv.path === undefined) delete process.env.LOCAL_DATA_PATH;
+	else process.env.LOCAL_DATA_PATH = prevEnv.path;
+	if (prevEnv.db !== undefined) process.env.DATABASE_URL = prevEnv.db;
+	fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+async function send(auth?: string, body: unknown = {}, url = 'http://localhost/mcp', method = 'POST') {
+	const request = new Request(url, {
+		method,
+		headers: {
+			'Content-Type': 'application/json',
+			Accept: 'application/json, text/event-stream',
+			...(auth ? { Authorization: auth } : {})
+		},
+		...(method === 'POST' ? { body: JSON.stringify(body) } : {})
+	});
+	return fallback({ request } as Parameters<typeof fallback>[0]);
+}
+
+async function callTool(name: string, args: Record<string, unknown>, bearer = token) {
+	const res = await send(`Bearer ${bearer}`, {
+		jsonrpc: '2.0',
+		id: 1,
+		method: 'tools/call',
+		params: { name, arguments: args }
+	});
+	expect(res.status).toBe(200);
+	const { result } = await res.json();
+	const text = result.content[0].text as string;
+	return result.isError ? { error: text } : { data: JSON.parse(text) };
+}
+
+function draft(body_md: string) {
+	return createPost({
+		title: 'Zeek im Einsatz',
+		excerpt: '',
+		body_md,
+		topic: 'SOC',
+		status: 'draft',
+		...cedric
+	});
+}
+
+describe('/mcp authentication', () => {
+	it('answers 401 without a valid token in the Authorization header', async () => {
+		for (const method of ['GET', 'POST', 'DELETE']) {
+			expect((await send(undefined, {}, undefined, method)).status).toBe(401);
+		}
+		expect((await send('Bearer nyxta_falsch')).status).toBe(401);
+		expect((await send(`Basic ${token}`)).status).toBe(401);
+		expect((await send(undefined, {}, `http://localhost/mcp?token=${token}`)).status).toBe(401);
+		expect((await send(`Bearer ${token}`, {}, undefined, 'GET')).status).toBe(405);
+	});
+
+	it('stores only a hash and never accepts the token as a CMS session', async () => {
+		const [record] = await listApiTokens('tom');
+		expect(fs.readFileSync(storePath, 'utf-8')).not.toContain(token);
+		expect(await getSession(record.token_hash)).toBeNull();
+	});
+
+	it('rejects revoked and expired tokens; only the owner can revoke', async () => {
+		const { token: other, record } = await issueApiToken(cedric, 'Laptop');
+		await createPostComment({ post_id: 999, body: 'Tokens überstehen andere Schreibvorgänge', ...tom });
+		expect((await send(`Bearer ${other}`, {}, undefined, 'GET')).status).toBe(405);
+		expect(await deleteApiToken(record.id, 'tom')).toBe(false);
+		expect(await deleteApiToken(record.id, 'cedric')).toBe(true);
+		expect((await send(`Bearer ${other}`)).status).toBe(401);
+
+		const { token: old, record: oldRecord } = await issueApiToken(cedric, 'Alt');
+		await deleteApiToken(oldRecord.id, 'cedric');
+		await createApiToken({ ...oldRecord, expires_at: new Date(Date.now() - 1000).toISOString() });
+		expect((await send(`Bearer ${old}`)).status).toBe(401);
+		expect(await listApiTokens('cedric')).toEqual([]);
+	});
+});
+
+describe('/mcp comment tools', () => {
+	it('finds posts, comments, replies and resolves as the token owner', async () => {
+		const post = await draft('Das **ISMS** wird jährlich auditiert.');
+		const added = await callTool('add_comment', {
+			post_id: post.id,
+			quote: 'Das ISMS wird',
+			body: 'Seit wann?'
+		});
+		expect(added.data).toMatchObject({ ...tom, via_connector: true, quote: 'Das ISMS wird' });
+
+		const found = await callTool('find_posts', { query: 'zeek', status: 'draft' });
+		expect(found.data).toEqual([expect.objectContaining({ id: post.id, open_comments: 1 })]);
+
+		const ref = { post_id: post.id, comment_id: added.data.id };
+		await callTool('reply_to_comment', { ...ref, body: 'Seit 2024.' });
+		await callTool('set_comment_resolved', { ...ref, resolved: true });
+		const [stored] = await listPostComments(post.id);
+		expect(stored.replies[0]).toMatchObject({ ...tom, via_connector: true, body: 'Seit 2024.' });
+		expect(stored).toMatchObject({ resolved: true, resolved_by: 'Tom' });
+		expect((await callTool('list_comments', { post_id: post.id, only_open: true })).data).toEqual([]);
+	});
+
+	it('rejects quotes that are missing, too long or ambiguous', async () => {
+		const long = 'wort '.repeat(80).trim();
+		const post = await draft(`Der Sensor läuft. Der Sensor steht.\n\n${long}\n\n\`\`\`bash\nzeek -i eth0\n\`\`\``);
+		const quote = async (q: string) =>
+			(await callTool('add_comment', { post_id: post.id, quote: q, body: 'x' })).error;
+
+		expect(await quote('Der Switch läuft')).toContain('kommt im Beitrag nicht vor');
+		expect(await quote(long)).toContain('zu lang');
+		expect(await quote('Der Sensor')).toContain('2-mal');
+		expect(await listPostComments(post.id)).toEqual([]);
+		expect(await quote('der sensor steht')).toBeUndefined();
+		expect(await quote('zeek -i eth0')).toBeUndefined();
+	});
+
+	it('reads and checks the update draft of a published post', async () => {
+		const post = await createPost({
+			title: 'Live',
+			excerpt: '',
+			body_md: 'Alter Text',
+			topic: 'SOC',
+			status: 'published',
+			...cedric
+		});
+		await savePostDraftRevision(post.id, { body_md: 'Neuer Text' }, 'cedric');
+		expect((await callTool('get_post', { post_id: post.id })).data).toMatchObject({
+			body_md: 'Neuer Text',
+			is_update_draft: true
+		});
+		const add = (quote: string) => callTool('add_comment', { post_id: post.id, quote, body: 'x' });
+		expect((await add('Alter Text')).error).toBeTruthy();
+		expect((await add('Neuer Text')).error).toBeUndefined();
+	});
+});
