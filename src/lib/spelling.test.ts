@@ -69,7 +69,7 @@ describe('spelling marks', () => {
 		expect(misspellingAt(state, 2)).toBeNull();
 		expect(misspellingAt(state, 19)).not.toBeNull();
 
-		state = state.apply(state.tr.setMeta(plugin, { type: 'ignore', word: 'Korekt' }));
+		state = state.apply(state.tr.setMeta(plugin, { type: 'ignore', word: 'korekt' }));
 		expect(misspellingAt(state, 19)).toBeNull();
 	});
 

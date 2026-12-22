@@ -27,7 +27,12 @@ export function getLanguageToolUrl(env: NodeJS.ProcessEnv = process.env): string
 }
 
 export function createDictionary(words: string[]): Set<string> {
-	return new Set([...DEFAULT_WORDS, ...words].map((w) => w.toLowerCase()));
+	return new Set([...DEFAULT_WORDS, ...words]);
+}
+
+/** Case matters in German: „loggen“ also allows „Loggen“, but „Docker“ does not allow „docker“. */
+export function isKnownWord(dictionary: Set<string>, word: string): boolean {
+	return dictionary.has(word) || dictionary.has(word.charAt(0).toLowerCase() + word.slice(1));
 }
 
 export function parseDictionaryWord(raw: unknown): string | null {
@@ -74,6 +79,6 @@ export async function checkSpelling(
 				length: m.length,
 				suggestions: m.replacements.slice(0, MAX_SUGGESTIONS).map((r) => r.value)
 			}))
-			.filter((f) => !dictionary.has(text.slice(f.offset, f.offset + f.length).toLowerCase()));
+			.filter((f) => !isKnownWord(dictionary, text.slice(f.offset, f.offset + f.length)));
 	});
 }

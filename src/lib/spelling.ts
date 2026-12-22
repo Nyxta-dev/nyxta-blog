@@ -68,7 +68,7 @@ function buildDecorations(
 		const start = pos + 1;
 		const text = checkableText(block);
 		const add = (offset: number, word: string, suggestions: string[]) => {
-			if (ignored.has(word.toLowerCase())) return;
+			if (ignored.has(word)) return;
 			decorations.push(
 				Decoration.inline(
 					start + offset,
@@ -183,7 +183,7 @@ export const Spelling = Extension.create<{ check: CheckSpelling | null }>({
 						} else if (meta?.type === 'unavailable') {
 							return { findings: new Map(), ignored, active: false, decorations: DecorationSet.empty };
 						} else if (meta?.type === 'ignore') {
-							ignored = new Set([...ignored, meta.word.toLowerCase()]);
+							ignored = new Set([...ignored, meta.word]);
 						}
 						const previous = prev.decorations.map(tr.mapping, tr.doc);
 						return {

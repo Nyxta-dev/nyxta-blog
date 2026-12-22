@@ -7,6 +7,7 @@ import {
 	checkSpelling,
 	createDictionary,
 	getLanguageToolUrl,
+	isKnownWord,
 	parseDictionaryWord
 } from './languageTool';
 
@@ -50,6 +51,12 @@ describe('checkSpelling', () => {
 });
 
 describe('shared dictionary', () => {
+	it('still reports wrong capitalisation', () => {
+		const known = (word: string) => isKnownWord(createDictionary(['loggen']), word);
+		expect(['Docker', 'loggen', 'Loggen'].map(known)).toEqual([true, true, true]);
+		expect(['docker', 'crowdsec', 'LOGGEN'].map(known)).toEqual([false, false, false]);
+	});
+
 	it('validates words and keeps them in the local store', async () => {
 		expect(parseDictionaryWord(' Zeek ')).toBe('Zeek');
 		for (const bad of ['', 'zwei Wörter', '123', 'x'.repeat(81), 5]) {

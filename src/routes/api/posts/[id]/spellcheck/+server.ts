@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getPostById, listSpellingWords, replaceOpenSpellcheckComments } from '#lib/server/db';
 import { collabHub } from '#lib/server/collab';
-import { createDictionary } from '#lib/server/languageTool';
+import { createDictionary, isKnownWord } from '#lib/server/languageTool';
 import {
 	AI_SPELLCHECK_AUTHOR_HANDLE,
 	AI_SPELLCHECK_AUTHOR_NAME,
@@ -44,7 +44,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		const persisted = await replaceOpenSpellcheckComments(
 			postId,
 			result.issues
-				.filter((issue) => !dictionary.has(issue.quote.toLowerCase()))
+				.filter((issue) => !isKnownWord(dictionary, issue.quote))
 				.map((issue) => ({
 					quote: issue.quote,
 					body: issue.explanation,
