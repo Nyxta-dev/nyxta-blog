@@ -9,8 +9,14 @@
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
 	import CollaborationCaret from '@tiptap/extension-collaboration-caret';
-	import type * as Y from 'yjs';
+	import {
+		absolutePositionToRelativePosition,
+		relativePositionToAbsolutePosition,
+		ySyncPluginKey
+	} from '@tiptap/y-tiptap';
+	import * as Y from 'yjs';
 	import type { Awareness } from 'y-protocols/awareness';
+	import { latestPeerPosition, type CollabViewState } from '#lib/collabClient';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
 	import {
 		CommentHighlights,
@@ -98,6 +104,7 @@
 	} = $props();
 
 	let rootEl: HTMLDivElement | undefined = $state();
+	let chromeEl: HTMLDivElement | undefined = $state();
 	let mountEl: HTMLDivElement | undefined = $state();
 	let fileInputEl: HTMLInputElement | undefined = $state();
 
@@ -145,6 +152,11 @@
 	let slashIndex = $state(0);
 	let slashPos = $state({ top: 0, left: 0 });
 	let slashRange = $state<{ from: number; to: number } | null>(null);
+
+	// Jump to a collaborator's position
+	let viewShareTimer: ReturnType<typeof setTimeout> | null = null;
+	let peerFlash = $state.raw<{ top: number; height: number; color: string } | null>(null);
+	let peerFlashTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const CODE_LANG_PRESETS = ['bash', 'yaml', 'haproxy', 'nginx', 'ts', 'sql', 'dockerfile'];
 
@@ -551,6 +563,62 @@
 		return true;
 	}
 
+	/** Shares the topmost visible text position, or `null` while the own caret is on screen. */
+	function shareViewPosition() {
+		const ed = editor;
+		if (!ed || !collabProvider || !collabReady || !chromeEl || !mountEl?.offsetParent) return;
+		const { type, binding } = ySyncPluginKey.getState(ed.state) ?? {};
+		if (!type || !binding) return;
+
+		const rect = ed.view.dom.getBoundingClientRect();
+		const top = Math.max(chromeEl.getBoundingClientRect().bottom, rect.top);
+		const caretTop = ed.view.coordsAtPos(ed.state.selection.head).top;
+		const caretVisible = ed.view.hasFocus() && caretTop >= top && caretTop <= window.innerHeight;
+		const visible = caretVisible ? null : ed.view.posAtCoords({ left: rect.left + 4, top: top + 8 });
+		collabProvider.awareness.setLocalStateField('view', {
+			pos: visible && absolutePositionToRelativePosition(visible.pos, type, binding.mapping),
+			time: Date.now()
+		} satisfies CollabViewState);
+	}
+
+	function scheduleViewShare() {
+		if (!collabProvider || viewShareTimer !== null) return;
+		viewShareTimer = setTimeout(() => {
+			viewShareTimer = null;
+			shareViewPosition();
+		}, 250);
+	}
+
+	/** Scrolls once to where a collaborator writes or reads. The own selection stays untouched. */
+	export function focusPeerPosition(clientIds: number[], color: string): boolean {
+		if (!editor || !rootEl || !collabProvider) return false;
+		const shared = latestPeerPosition(collabProvider.awareness.getStates(), clientIds);
+		const { doc, type, binding } = ySyncPluginKey.getState(editor.state) ?? {};
+		if (!shared || !doc || !type || !binding) return false;
+		const pos = relativePositionToAbsolutePosition(
+			doc,
+			type,
+			Y.createRelativePositionFromJSON(shared),
+			binding.mapping
+		);
+		if (pos === null) return false;
+
+		const coords = editor.view.coordsAtPos(Math.min(pos, editor.state.doc.content.size));
+		clearTimeout(peerFlashTimer);
+		peerFlash = {
+			top: coords.top - rootEl.getBoundingClientRect().top,
+			height: coords.bottom - coords.top,
+			color
+		};
+		peerFlashTimer = setTimeout(() => (peerFlash = null), 2000);
+		return true;
+	}
+
+	function scrollToCenter(node: HTMLElement) {
+		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		node.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
+	}
+
 	export function replaceCommentQuote(quote: string, suggestion: string): boolean {
 		if (!editor) return false;
 		const replaced = replaceQuoteInEditor(editor, quote, suggestion);
@@ -729,8 +797,11 @@
 				syncActiveState(current);
 				updateSlashMenu(current);
 				updateBubbleMenu(current);
+				scheduleViewShare();
 			},
+			onFocus: scheduleViewShare,
 			onBlur: () => {
+				scheduleViewShare();
 				setTimeout(() => {
 					if (!linkEditOpen) bubbleOpen = false;
 				}, 160);
@@ -773,6 +844,7 @@
 				onchange(md, { isRemote: true });
 			}
 			syncActiveState(ed);
+			scheduleViewShare();
 		}
 	});
 
@@ -793,13 +865,17 @@
 	});
 
 	onDestroy(() => {
+		if (viewShareTimer !== null) clearTimeout(viewShareTimer);
+		clearTimeout(peerFlashTimer);
 		editor?.destroy();
 		editor = null;
 	});
 </script>
 
+<svelte:window onscrollcapture={scheduleViewShare} onfocus={scheduleViewShare} />
+
 <div class="notion-shell" bind:this={rootEl}>
-	<div class="editor-sticky-chrome">
+	<div class="editor-sticky-chrome" bind:this={chromeEl}>
 		<div class="ribbon" role="toolbar" aria-label="Formatierung">
 		<div class="ribbon-group">
 			<button
@@ -1267,6 +1343,19 @@
 	/>
 
 	<div class="editor-mount" bind:this={mountEl}></div>
+
+	{#if peerFlash}
+		{#key peerFlash}
+			<div
+				class="peer-flash"
+				style:top="{peerFlash.top}px"
+				style:height="{peerFlash.height}px"
+				style:background-color={peerFlash.color}
+				aria-hidden="true"
+				{@attach scrollToCenter}
+			></div>
+		{/key}
+	{/if}
 
 	{#if bubbleOpen || linkEditOpen}
 		<div
@@ -2207,6 +2296,15 @@
 		user-select: none;
 		pointer-events: none;
 		z-index: 5;
+	}
+
+	.peer-flash {
+		position: absolute;
+		left: 0;
+		right: 0;
+		border-radius: var(--radius-xs);
+		opacity: 0.28;
+		pointer-events: none;
 	}
 
 	.editor-mount :global(.comment-highlight) {
