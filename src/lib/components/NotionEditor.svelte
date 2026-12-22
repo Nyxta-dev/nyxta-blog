@@ -595,15 +595,20 @@
 		const shared = latestPeerPosition(collabProvider.awareness.getStates(), clientIds);
 		const { doc, type, binding } = ySyncPluginKey.getState(editor.state) ?? {};
 		if (!shared || !doc || !type || !binding) return false;
-		const pos = relativePositionToAbsolutePosition(
-			doc,
-			type,
-			Y.createRelativePositionFromJSON(shared),
-			binding.mapping
-		);
-		if (pos === null) return false;
-
-		const coords = editor.view.coordsAtPos(Math.min(pos, editor.state.doc.content.size));
+		let coords: { top: number; bottom: number };
+		try {
+			const pos = relativePositionToAbsolutePosition(
+				doc,
+				type,
+				Y.createRelativePositionFromJSON(shared),
+				binding.mapping
+			);
+			if (pos === null) return false;
+			coords = editor.view.coordsAtPos(Math.min(pos, editor.state.doc.content.size));
+		} catch {
+			// The position comes unchecked from another client.
+			return false;
+		}
 		clearTimeout(peerFlashTimer);
 		peerFlash = {
 			top: coords.top - rootEl.getBoundingClientRect().top,

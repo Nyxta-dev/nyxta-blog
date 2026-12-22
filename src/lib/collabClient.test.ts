@@ -20,4 +20,15 @@ describe('latestPeerPosition', () => {
 		expect(latestPeerPosition(states, [1, 2, 3])).toBe('newer tab');
 		expect(latestPeerPosition(states, [3, 4])).toBeNull();
 	});
+
+	it('survives malformed states and keeps the first tab on equal times', () => {
+		const states = new Map<number, Record<string, unknown>>([
+			[1, { view: null }],
+			[2, { view: 'kaputt', cursor: 5 }],
+			[3, { view: { pos: 'first', time: 10 } }],
+			[4, { view: { pos: 'second', time: 10 } }]
+		]);
+		expect(latestPeerPosition(states, [1, 2])).toBeNull();
+		expect(latestPeerPosition(states, [1, 2, 3, 4])).toBe('first');
+	});
 });
