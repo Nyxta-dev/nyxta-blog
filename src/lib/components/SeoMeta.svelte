@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import type { SectionConfig } from '#lib/contentModel';
+	import { jsonLdScript, pageSchema, type ArticleByline } from '#lib/structuredData';
 
 	let {
 		title,
@@ -9,6 +11,8 @@
 		type = 'website',
 		image,
 		imageAlt,
+		section,
+		byline,
 		siteUrl
 	}: {
 		title: string;
@@ -18,6 +22,8 @@
 		type?: 'website' | 'article';
 		image?: string | null;
 		imageAlt?: string;
+		section?: SectionConfig;
+		byline?: ArticleByline;
 		siteUrl?: string;
 	} = $props();
 
@@ -43,6 +49,15 @@
 
 	const socialTitle = $derived(ogTitle || title);
 	const resolvedImageAlt = $derived(imageAlt || socialTitle);
+	const schema = $derived(pageSchema({
+		baseUrl,
+		canonicalUrl,
+		title: socialTitle,
+		description,
+		image: image?.trim() ? resolvedImage : undefined,
+		section,
+		byline
+	}));
 </script>
 
 <svelte:head>
@@ -65,4 +80,7 @@
 	<meta name="twitter:title" content={socialTitle} />
 	<meta name="twitter:description" content={description} />
 	<meta name="twitter:image" content={resolvedImage} />
+	{#if schema}
+		{@html jsonLdScript(schema)}
+	{/if}
 </svelte:head>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CoverImage from '#lib/components/CoverImage.svelte';
 	import type { Post, TopicRecord } from '#lib/server/db';
 	import type { ArticleStatsSummary } from '#lib/analyticsTypes';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
@@ -160,6 +161,13 @@
 		onCancelDelete: () => void;
 		onConfirmDelete: () => void;
 	} = $props();
+
+	let coverSection: HTMLElement;
+
+	export function focusCover() {
+		coverSection.scrollIntoView({ block: 'start' });
+		coverSection.focus({ preventScroll: true });
+	}
 
 	let coverFileInput: HTMLInputElement | undefined = $state();
 	let downloadFileInput: HTMLInputElement | undefined = $state();
@@ -881,9 +889,9 @@
 			</section>
 		{/if}
 
-		<section class="ins-section">
+		<section class="ins-section" bind:this={coverSection} tabindex="-1" aria-labelledby="ins-cover-title">
 			<div class="ins-section-head">
-				<h3 class="ins-section-title">Titelbild</h3>
+				<h3 class="ins-section-title" id="ins-cover-title">Titelbild</h3>
 				{#if coverImage}
 					<button type="button" class="ins-text-btn ins-text-btn--danger" onclick={onClearCover}>
 						Entfernen
@@ -892,9 +900,12 @@
 			</div>
 
 			{#if coverImage}
-				<div class="cover-preview" class:cover-preview--drawing={Boolean(coverDrawingMeta)}>
-					<img src={coverImage} alt="Titelbild-Vorschau" class="cover-preview-img" />
-				</div>
+				<CoverImage
+					src={coverImage}
+					alt={coverCaption || 'Titelbild-Vorschau'}
+					drawing={Boolean(coverDrawingMeta)}
+					compact
+				/>
 
 				{#if coverDrawingMeta?.draw_drawing_id}
 					<div class="cover-draw-bar">
@@ -1658,37 +1669,6 @@
 
 	.ins-hint--warn {
 		color: var(--status-draft);
-	}
-
-	.cover-preview {
-		aspect-ratio: 16 / 9;
-		width: 100%;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-page);
-		overflow: hidden;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-	}
-
-	.cover-preview-img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-
-	.cover-preview--drawing {
-		padding: 12px;
-	}
-
-	.cover-preview--drawing .cover-preview-img {
-		object-fit: contain;
-	}
-
-	:global(:root[data-theme='dark']) .cover-preview--drawing .cover-preview-img {
-		filter: invert(93%) hue-rotate(180deg);
 	}
 
 	.cover-empty {

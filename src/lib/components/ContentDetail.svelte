@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CoverImage from '#lib/components/CoverImage.svelte';
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { attachCodeCopy, copyText } from '#lib/copyCode';
@@ -224,6 +225,14 @@
 	type="article"
 	image={ogImageUrl || null}
 	imageAlt={post.cover_caption || post.title}
+	section={post.status === 'published' && !post.isUpdateDraftPreview && !sectionHidden && !activeStep
+		? section
+		: undefined}
+	byline={{
+		author: post.author_name,
+		published: post.published_at,
+		modified: showUpdatedDate ? post.updated_at : undefined
+	}}
 	siteUrl={siteUrl}
 />
 
@@ -595,23 +604,12 @@
 			{#if post.cover_image || post.slug === 'crowdsec-waf-hetzner-proxy-wireguard'}
 				<figure class="article-figure">
 					{#if post.cover_image}
-						{#if post.coverIsDrawing}
-							<div class="article-cover-frame">
-								<img
-									src={post.cover_image}
-									alt={post.cover_caption || post.title}
-									class="article-cover article-cover--drawing"
-									fetchpriority="high"
-								/>
-							</div>
-						{:else}
-							<img
-								src={post.cover_image}
-								alt={post.cover_caption || post.title}
-								class="article-cover"
-								fetchpriority="high"
-							/>
-						{/if}
+						<CoverImage
+							src={post.cover_image}
+							alt={post.cover_caption || post.title}
+							drawing={post.coverIsDrawing}
+							priority
+						/>
 					{:else}
 						<WafDiagram />
 					{/if}
@@ -1333,40 +1331,6 @@
 		margin-top: var(--space-10);
 		margin-bottom: var(--space-10);
 		max-width: 960px;
-	}
-
-	.article-cover {
-		display: block;
-		width: 100%;
-		aspect-ratio: 16 / 9;
-		max-height: 540px;
-		object-fit: cover;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-subtle);
-	}
-
-	.article-cover-frame {
-		padding: var(--space-5);
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-page);
-	}
-
-	.article-cover--drawing {
-		aspect-ratio: auto;
-		width: auto;
-		max-width: 100%;
-		max-height: 520px;
-		margin: 0 auto;
-		object-fit: contain;
-		border: 0;
-		border-radius: 0;
-		background-color: transparent;
-	}
-
-	:global(:root[data-theme='dark']) .article-cover--drawing {
-		filter: invert(93%) hue-rotate(180deg);
 	}
 
 	.article-figure figcaption {

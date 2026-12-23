@@ -6,11 +6,14 @@ import {
 	createFolder,
 	createPost,
 	resetDbInitForTests,
-	saveRepoAsset
+	saveRepoAsset,
+	saveUpload,
+	unlinkDrawingUpload
 } from './db';
 import { loadContentDetail, loadSectionOverview, serveMarkdownPost } from './contentPage';
 import { formatLlmsFull } from './agentMarkdown';
 import { buildFolderBreadcrumb } from '#lib/folders';
+import { load as loadFront } from '../../routes/+page.server';
 import { GET as getDownload } from '../../routes/downloads/[...path]/+server';
 import { GET as getRule } from '../../routes/rules/[...path]/+server';
 
@@ -37,6 +40,32 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		else process.env.DISABLE_SEED = prevDisableSeed;
 		resetDbInitForTests();
 		fs.rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	it('frames only Draw covers, including unlinked snapshots and filtered front pages', async () => {
+		const front = (query = '') => loadFront({
+			url: new URL('https://nyxta.dev/' + query)
+		} as Parameters<typeof loadFront>[0]);
+		expect(await front()).toMatchObject({ lead: null });
+		const data = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+		const snapshot = await saveUpload('diagram.svg', 'image/svg+xml', data, 'test', {
+			draw_drawing_id: 'drawing-id',
+			draw_drawing_name: 'Internal name'
+		});
+		const regular = await saveUpload('image.svg', 'image/svg+xml', data, 'test');
+		const common = {
+			title: 'Beispiel', body_md: 'Text', excerpt: 'Kurztext',
+			author_name: 'Test', author_handle: 'test', status: 'published' as const
+		};
+		await createPost({ ...common, topic: 'SOC', slug: 'diagramm', cover_image: `/uploads/${snapshot}` });
+		const initial = await front();
+		expect(initial).toMatchObject({ lead: { slug: 'diagramm', coverIsDrawing: true } });
+		expect(JSON.stringify(initial)).not.toContain('Internal name');
+
+		await unlinkDrawingUpload(snapshot);
+		await createPost({ ...common, topic: 'Netzwerk', slug: 'foto', cover_image: `/uploads/${regular}` });
+		expect(await front()).toMatchObject({ lead: { slug: 'foto', coverIsDrawing: false } });
+		expect(await front('?topic=SOC')).toMatchObject({ lead: { slug: 'diagramm', coverIsDrawing: true } });
 	});
 
 	it('loads section overviews with filters, empty states, license info, and redirects /posts/<slug> for non-beitrag items (#4, #9, #10)', async () => {

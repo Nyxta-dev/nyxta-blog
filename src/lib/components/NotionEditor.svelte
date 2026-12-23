@@ -1810,7 +1810,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 4px;
+		gap: 2px;
 		padding: 8px 0;
 		background-color: var(--bg-page);
 		border-top: 1px solid var(--line-hairline);
@@ -1820,7 +1820,7 @@
 	.ribbon-group {
 		display: inline-flex;
 		align-items: center;
-		gap: 2px;
+		gap: 1px;
 	}
 
 	.ribbon-right {
@@ -1841,7 +1841,7 @@
 	.rb-sep {
 		width: 1px;
 		height: 16px;
-		margin: 0 4px;
+		margin: 0 2px;
 		background-color: var(--line-hairline);
 		flex: none;
 	}
@@ -1851,9 +1851,9 @@
 		align-items: center;
 		justify-content: center;
 		gap: 4px;
-		min-width: 32px;
+		min-width: 28px;
 		height: 32px;
-		padding: 0 8px;
+		padding: 0 4px;
 		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
 		background: transparent;
@@ -1894,7 +1894,6 @@
 	}
 
 	.rb-btn--draw {
-		padding: 0 8px;
 		color: var(--accent);
 	}
 
@@ -1909,8 +1908,8 @@
 		justify-content: center;
 		gap: 6px;
 		height: 32px;
-		padding: 0 8px;
-		margin-right: 4px;
+		padding: 0 6px;
+		margin-right: 2px;
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-sm);
 		background-color: var(--bg-page);

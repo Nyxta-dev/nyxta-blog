@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { getUpload, listDrawingUploadSummaries, saveUpload, unlinkDrawingUpload } from './db';
+import { getUpload, isDrawingUploadUrl, listDrawingUploadSummaries, saveUpload, unlinkDrawingUpload } from './db';
 
 describe('db drawing snapshot uploads (local store)', () => {
 	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nyxta-blog-db-test-'));
@@ -42,6 +42,13 @@ describe('db drawing snapshot uploads (local store)', () => {
 				draw_crop: { x: 100.126, y: -40.5, width: 320, height: 180 }
 			}
 		);
+
+		expect(await isDrawingUploadUrl(null)).toBe(false);
+		expect(await isDrawingUploadUrl('/uploads/../drawing.svg')).toBe(false);
+		expect(await isDrawingUploadUrl('/uploads/missing.svg')).toBe(false);
+		expect(await isDrawingUploadUrl(`https://example.org/uploads/${drawId}`)).toBe(false);
+		expect(await isDrawingUploadUrl(`/uploads/${regularId}`)).toBe(false);
+		expect(await isDrawingUploadUrl(`/uploads/${drawId}`)).toBe(true);
 
 		const saved = await getUpload(drawId);
 		expect(saved?.source_kind).toBe('draw_snapshot');

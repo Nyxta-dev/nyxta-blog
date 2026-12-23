@@ -2470,6 +2470,25 @@ export async function restoreUploadsBackup(entries: UploadBackupEntry[]): Promis
 	return restored;
 }
 
+// The front page needs only the lead cover's type, never upload contents or Draw metadata.
+export async function isDrawingUploadUrl(url: string | null): Promise<boolean> {
+	if (!url?.startsWith('/uploads/')) return false;
+	const id = url.slice('/uploads/'.length);
+	if (!isSafeUploadId(id)) return false;
+
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return readLocalStore().uploads.some(
+			(u) => u.id === id && (u.source_kind === 'draw_snapshot' || Boolean(u.draw_drawing_id))
+		);
+	}
+	const result = await getPool().query(
+		"SELECT 1 FROM uploads WHERE id = $1 AND (source_kind = 'draw_snapshot' OR draw_drawing_id IS NOT NULL)",
+		[id]
+	);
+	return result.rows.length > 0;
+}
+
 export async function listDrawingUploadSummaries(): Promise<DrawingUploadSummary[]> {
 	await ensureInitialized();
 	if (getDbMode() === 'local') {
