@@ -15,6 +15,16 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 - **Impressum & Datenschutz (`/impressum`, `/datenschutz`):** Konfigurierbar über Umgebungsvariablen (`IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, optional `IMPRINT_PHONE`), damit keine Privatadressen im öffentlichen Repository landen.
 - **Datenschutzfreundliche Webanalyse & CMS-Dashboard (optional, selbst gehostetes Umami):** Cookielose Reichweitenmessung über First-Party-Proxy (`/stats/script.js`, `/stats/api/send`) bei gesetzten `UMAMI_INTERNAL_URL` und `UMAMI_WEBSITE_ID`. Keine Drittanbieter-Verbindungen, keine Cookies, server- und clientseitige Respektierung von `DNT`/`Sec-GPC` sowie automatischer Ausschluss von `/cms` und angemeldeten Redakteuren. Mit `UMAMI_API_TOKEN` (oder `UMAMI_USERNAME`/`UMAMI_PASSWORD`) steht unter `/cms/analytics` zusätzlich ein natives Redaktions-Dashboard mit Zeitverlauf, Referrern, Technik-/Länder-Auswertung und direkter Verknüpfung zu allen Inhalten im CMS bereit.
 
+## Arbeiten in der Redaktion
+
+In der oberen Zeile stehen der Veröffentlichungsstatus, der Speicherstand und die Aktionen zum Speichern und Veröffentlichen. Darunter wechselst du zwischen Editor, Markdown und Vorschau oder öffnest Kommentare und Details. Auf kleinen Bildschirmen sind die Werkzeuge als Symbole erreichbar.
+
+„+ Titelbild“ und „Titelbild bearbeiten“ öffnen direkt den Bildbereich in den Beitragsdetails. Die Startseite, die Artikelseite und das CMS zeigen Draw-Zeichnungen vollständig an und passen ihren Kontrast im Dunkelmodus an. Das gilt auch nach dem Lösen der Draw-Verknüpfung. Die Bilddatei bleibt unverändert.
+
+## Strukturierte Daten
+
+Die öffentlichen Seiten liefern JSON-LD direkt im HTML. Die Startseite enthält `WebSite`, sichtbare Bereichs- und Detailseiten eine `BreadcrumbList` und veröffentlichte Beiträge zusätzlich `BlogPosting` mit der vorhandenen Autorenzeile und gegebenenfalls dem Titelbild. Entwürfe, Änderungsvorschauen und ausgeblendete Bereiche erhalten diese Auszeichnung nicht.
+
 ## Schnellstart lokal
 
 ```bash

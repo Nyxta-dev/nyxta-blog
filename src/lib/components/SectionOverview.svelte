@@ -61,6 +61,7 @@
 	title={`${section.label} — nyxta.dev`}
 	description={section.description}
 	path={section.path}
+	section={sectionHidden ? undefined : section}
 />
 
 <svelte:head>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CoverImage from '#lib/components/CoverImage.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import type { Folder, Post, PostComment, TopicRecord } from '#lib/server/db';
@@ -247,6 +248,8 @@
 	let searchQuery = $state('');
 	let editorMode = $state<'editor' | 'markdown' | 'preview'>('editor');
 	let detailsOpen = $state(false);
+	let detailsInspector = $state<ReturnType<typeof CmsDetailsInspector>>();
+	let viewportWidth = $state<number>();
 	let commentsOpen = $state(false);
 	let quickSwitcherOpen = $state(false);
 	let shortcutsOpen = $state(false);
@@ -300,6 +303,10 @@
 
 	onMount(() => {
 		void loadArticleStats(false);
+		void document.fonts.ready.then(() => {
+			autosizeTextarea(titleTextareaEl);
+			autosizeTextarea(excerptTextareaEl);
+		});
 	});
 
 	// Folder tree UI state
@@ -452,6 +459,7 @@
 	let previewProseEl: HTMLElement | undefined = $state();
 	let rawFileInput: HTMLInputElement | undefined = $state();
 	let rawTextareaEl: HTMLTextAreaElement | undefined = $state();
+	let canvasWidth = $state(0);
 	let titleTextareaEl: HTMLTextAreaElement | undefined = $state();
 	let excerptTextareaEl: HTMLTextAreaElement | undefined = $state();
 
@@ -462,11 +470,14 @@
 	}
 
 	$effect(() => {
+		// Reflow both fields when an inspector opens or the writing column changes width.
+		void canvasWidth;
 		void title;
 		autosizeTextarea(titleTextareaEl);
 	});
 
 	$effect(() => {
+		void canvasWidth;
 		void excerpt;
 		autosizeTextarea(excerptTextareaEl);
 	});
@@ -1220,6 +1231,13 @@
 			cancelled = true;
 		};
 	});
+
+	async function openCoverDetails() {
+		commentsOpen = false;
+		detailsOpen = true;
+		await tick();
+		detailsInspector?.focusCover();
+	}
 
 	function toggleDetailsPanel() {
 		detailsOpen = !detailsOpen;
@@ -2454,7 +2472,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} onbeforeunload={handleBeforeUnload} />
+<svelte:window bind:innerWidth={viewportWidth} onkeydown={handleKeydown} onbeforeunload={handleBeforeUnload} />
 
 <svelte:head>
 	<title>{title ? `${title} — Redaktion` : 'Redaktion'} — nyxta.dev</title>
@@ -2987,7 +3005,7 @@
 					</button>
 					<button
 						type="button"
-						class="sb-cfg-btn sb-cfg-btn--wide"
+						class="sb-cfg-btn"
 						onclick={() => (tokensModalOpen = true)}
 						title="Zugriffstokens für Claude und andere MCP-Clients verwalten"
 					>
@@ -3139,11 +3157,11 @@
 			<h1 class="sr-only">Redaktion</h1>
 			{#if selectedPost}
 				<header class="toolbar">
-					<div class="tb-left">
+					<div class="tb-document">
 						<button
 							type="button"
 							class="icon-btn tb-sidebar-toggle"
-							aria-expanded={sidebarOpen || !sidebarCollapsed}
+							aria-expanded={(viewportWidth ?? 0) <= 960 ? sidebarOpen : !sidebarCollapsed}
 							aria-label="Seitenleiste ein- oder ausblenden"
 							title="Seitenleiste umschalten (Strg+\)"
 							onclick={toggleSidebar}
@@ -3154,71 +3172,36 @@
 							</svg>
 						</button>
 
-						<span
-							class="status-pill"
-							class:status-pill--live={selectedPost.status === 'published' && !hasPendingUpdateDraft && !dirty}
-							class:status-pill--update={selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
-							class:status-pill--draft={selectedPost.status !== 'published'}
-						>
-							<span class="status-pill-dot" aria-hidden="true"></span>
-							{#if selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
-								Live · Entwurf
-							{:else}
-								{statusLabel(selectedPost.status)}
-							{/if}
-						</span>
+						<div class="tb-info">
+							<span
+								class="status-pill"
+								class:status-pill--live={selectedPost.status === 'published' && !hasPendingUpdateDraft && !dirty}
+								class:status-pill--update={selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
+								class:status-pill--draft={selectedPost.status !== 'published'}
+							>
+								<span class="status-pill-dot" aria-hidden="true"></span>
+								{#if selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
+									Live · Entwurf
+								{:else}
+									{statusLabel(selectedPost.status)}
+								{/if}
+							</span>
 
-						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
-							{#if peerNotice}
-								<span class="notice-muted">{peerNotice}</span>
-							{:else if saving}
-								<span class="notice-muted">Speichert …</span>
-							{:else if dirty}
-								<span class="notice-dirty">Ungespeichert</span>
-							{:else if statusNotice}
-								<span class="notice-muted">{statusNotice}</span>
-							{:else if lastSavedAt}
-								<span class="notice-muted tabular">Gespeichert · {formatSyncTime(lastSavedAt)}</span>
-							{/if}
+							<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
+								{#if peerNotice}
+									<span class="notice-muted">{peerNotice}</span>
+								{:else if saving}
+									<span class="notice-muted">Speichert …</span>
+								{:else if dirty}
+									<span class="notice-dirty">Ungespeichert</span>
+								{:else if statusNotice}
+									<span class="notice-muted">{statusNotice}</span>
+								{:else if lastSavedAt}
+									<span class="notice-muted tabular">Gespeichert<span class="saved-time"> · {formatSyncTime(lastSavedAt)}</span></span>
+								{/if}
+							</div>
 						</div>
-					</div>
 
-					<div class="tb-center">
-						<div class="mode-toggle" role="group" aria-label="Editor-Modus">
-							<button
-								type="button"
-								class="mode-btn"
-								class:mode-btn--active={editorMode === 'editor'}
-								aria-pressed={editorMode === 'editor'}
-								title="Visueller Editor (Alt+1)"
-								onclick={() => switchMode('editor')}
-							>
-								Editor
-							</button>
-							<button
-								type="button"
-								class="mode-btn"
-								class:mode-btn--active={editorMode === 'markdown'}
-								aria-pressed={editorMode === 'markdown'}
-								title="Markdown-Quelltext (Alt+2)"
-								onclick={() => switchMode('markdown')}
-							>
-								Markdown
-							</button>
-							<button
-								type="button"
-								class="mode-btn"
-								class:mode-btn--active={editorMode === 'preview'}
-								aria-pressed={editorMode === 'preview'}
-								title="Live-Vorschau (Alt+3)"
-								onclick={() => switchMode('preview')}
-							>
-								Vorschau
-							</button>
-						</div>
-					</div>
-
-					<div class="tb-right">
 						{#if otherCollabPeers.length > 0 || collabStatus === 'connected' || collabStatus === 'reconnecting'}
 							<div
 								class="collab-presence"
@@ -3251,82 +3234,19 @@
 								{:else}
 									<span class="collab-state-pill" title="Echtzeit-Synchronisation aktiv">
 										<span class="collab-live-dot" aria-hidden="true"></span>
-										Live
+										Verbunden
 									</span>
 								{/if}
 							</div>
 						{/if}
-
-						<button
-							type="button"
-							class="tb-btn"
-							class:tb-btn--active={spellcheckRunning}
-							disabled={!spellcheckStatus.configured || spellcheckRunning || !bodyMd.trim()}
-							onclick={() => void runAiSpellcheck()}
-							title={spellcheckStatus.configured
-								? `KI-Prüfung für Rechtschreibung & Grammatik starten (${spellcheckStatus.model})`
-								: 'KI-Prüfung nicht konfiguriert (OPENROUTER_API_KEY fehlt)'}
-						>
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<path
-									d="M2.5 11.5L5.2 4h.6l2.7 7.5M3.4 9.2h4.2M9.5 11.5l1.6 1.6 3.2-3.6"
-									stroke="currentColor"
-									stroke-width="1.35"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-								/>
-							</svg>
-							<span class="tb-btn-label">{spellcheckRunning ? 'Prüft …' : 'KI-Prüfung'}</span>
-						</button>
-
-						<button
-							type="button"
-							class="tb-btn"
-							class:tb-btn--active={commentsOpen}
-							aria-expanded={commentsOpen}
-							onclick={toggleCommentsPanel}
-							title="Interne Redaktionskommentare öffnen oder schließen"
-						>
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<path
-									d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.5V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"
-									stroke="currentColor"
-									stroke-width="1.35"
-									stroke-linejoin="round"
-								/>
-							</svg>
-							<span class="tb-btn-label">Kommentare</span>
-							{#if openCommentCount > 0}
-								<span class="comments-count-badge" aria-label="{openCommentCount} offene Kommentare">
-									{openCommentCount}
-								</span>
-							{/if}
-						</button>
-
-						<button
-							type="button"
-							class="tb-btn"
-							class:tb-btn--active={detailsOpen}
-							aria-expanded={detailsOpen}
-							onclick={toggleDetailsPanel}
-							title="Beitragsdetails öffnen oder schließen"
-						>
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-								<path d="M10 2.5v11" stroke="currentColor" stroke-width="1.4" />
-							</svg>
-							<span class="tb-btn-label">Details</span>
-							{#if detailsHasWarning}
-								<span class="details-warn-dot" aria-label="Hinweis in Details"></span>
-							{/if}
-						</button>
 
 						{#if selectedPost.status === 'published'}
 							<a
 								href={selectedLiveUrl}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="tb-btn"
+								class="tb-btn tb-view"
+								aria-label="Ansehen"
 								title="Aktuell veröffentlichte Version in neuem Tab öffnen"
 							>
 								<span class="tb-btn-label">Ansehen</span>
@@ -3334,15 +3254,21 @@
 									<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M6.5 4h-3a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1H11a1 1 0 0 0 1-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
 								</svg>
 							</a>
-							<button
-								type="button"
-								class="tb-btn"
-								onclick={() => savePost()}
-								disabled={saving || !dirty}
-								title="Änderungsentwurf speichern ohne zu veröffentlichen (Strg+S)"
-							>
-								{saving ? 'Speichert …' : 'Entwurf speichern'}
-							</button>
+						{/if}
+						<button
+							type="button"
+							class="tb-btn tb-save"
+							onclick={() => savePost()}
+							disabled={saving || !dirty}
+							aria-label={saving ? 'Speichert …' : 'Entwurf speichern'}
+							title="Entwurf speichern (Strg+S)"
+						>
+							<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<path d="M2.5 2.5h8l3 3v8h-11zM5 2.5v4h5v-4M5 13.5v-4h6v4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+							</svg>
+							<span class="tb-btn-label">{saving ? 'Speichert …' : selectedPost.status === 'published' ? 'Entwurf speichern' : 'Speichern'}</span>
+						</button>
+						{#if selectedPost.status === 'published'}
 							{#if hasPendingUpdateDraft || dirty}
 								<div class="publish-anchor">
 									<button
@@ -3353,7 +3279,8 @@
 										onclick={() => (publishMenuOpen = !publishMenuOpen)}
 										disabled={saving}
 									>
-										Änderungen veröffentlichen
+										<span class="publish-long">Änderungen veröffentlichen</span>
+										<span class="publish-short">Veröffentlichen</span>
 									</button>
 
 									{#if publishMenuOpen}
@@ -3423,15 +3350,6 @@
 								</div>
 							{/if}
 						{:else}
-							<button
-								type="button"
-								class="tb-btn"
-								onclick={() => savePost()}
-								disabled={saving || !dirty}
-								title="Entwurf speichern (Strg+S)"
-							>
-								{saving ? 'Speichert …' : 'Speichern'}
-							</button>
 							<div class="publish-anchor">
 								<button
 									type="button"
@@ -3524,6 +3442,107 @@
 							</div>
 						{/if}
 					</div>
+					<div class="tb-tools">
+						<div class="mode-toggle" role="group" aria-label="Editor-Modus">
+							<button
+								type="button"
+								class="mode-btn"
+								class:mode-btn--active={editorMode === 'editor'}
+								aria-pressed={editorMode === 'editor'}
+								title="Visueller Editor (Alt+1)"
+								onclick={() => switchMode('editor')}
+							>
+								Editor
+							</button>
+							<button
+								type="button"
+								class="mode-btn"
+								class:mode-btn--active={editorMode === 'markdown'}
+								aria-pressed={editorMode === 'markdown'}
+								title="Markdown-Quelltext (Alt+2)"
+								onclick={() => switchMode('markdown')}
+							>
+								Markdown
+							</button>
+							<button
+								type="button"
+								class="mode-btn"
+								class:mode-btn--active={editorMode === 'preview'}
+								aria-pressed={editorMode === 'preview'}
+								title="Live-Vorschau (Alt+3)"
+								onclick={() => switchMode('preview')}
+							>
+								Vorschau
+							</button>
+						</div>
+
+						<button
+							type="button"
+							class="tb-btn"
+							aria-label={spellcheckRunning ? 'KI-Prüfung läuft' : 'KI-Prüfung'}
+							class:tb-btn--active={spellcheckRunning}
+							disabled={!spellcheckStatus.configured || spellcheckRunning || !bodyMd.trim()}
+							onclick={() => void runAiSpellcheck()}
+							title={spellcheckStatus.configured
+								? `KI-Prüfung für Rechtschreibung & Grammatik starten (${spellcheckStatus.model})`
+								: 'KI-Prüfung nicht konfiguriert (OPENROUTER_API_KEY fehlt)'}
+						>
+							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<path
+									d="M2.5 11.5L5.2 4h.6l2.7 7.5M3.4 9.2h4.2M9.5 11.5l1.6 1.6 3.2-3.6"
+									stroke="currentColor"
+									stroke-width="1.35"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
+							</svg>
+							<span class="tb-btn-label">{spellcheckRunning ? 'Prüft …' : 'KI-Prüfung'}</span>
+						</button>
+
+						<button
+							type="button"
+							class="tb-btn"
+							class:tb-btn--active={commentsOpen}
+							aria-label={openCommentCount ? `Kommentare (${openCommentCount} offen)` : 'Kommentare'}
+							aria-expanded={commentsOpen}
+							onclick={toggleCommentsPanel}
+							title="Interne Redaktionskommentare öffnen oder schließen"
+						>
+							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<path
+									d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.5V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"
+									stroke="currentColor"
+									stroke-width="1.35"
+									stroke-linejoin="round"
+								/>
+							</svg>
+							<span class="tb-btn-label">Kommentare</span>
+							{#if openCommentCount > 0}
+								<span class="comments-count-badge" aria-label="{openCommentCount} offene Kommentare">
+									{openCommentCount}
+								</span>
+							{/if}
+						</button>
+
+						<button
+							type="button"
+							class="tb-btn"
+							class:tb-btn--active={detailsOpen}
+							aria-label="Details"
+							aria-expanded={detailsOpen}
+							onclick={toggleDetailsPanel}
+							title="Beitragsdetails öffnen oder schließen"
+						>
+							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+								<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" />
+								<path d="M10 2.5v11" stroke="currentColor" stroke-width="1.4" />
+							</svg>
+							<span class="tb-btn-label">Details</span>
+							{#if detailsHasWarning}
+								<span class="details-warn-dot" aria-label="Hinweis in Details"></span>
+							{/if}
+						</button>
+					</div>
 				</header>
 
 				{#if errorNotice}
@@ -3544,7 +3563,7 @@
 				{#if selectedPost.status === 'published' && hasPendingUpdateDraft}
 					<div class="guard-banner guard-banner--info" role="status">
 						<span>
-							Änderungsentwurf aktiv — die veröffentlichte Version bleibt unverändert, bis Änderungen veröffentlicht werden.
+							Du bearbeitest einen Entwurf. Die veröffentlichte Version bleibt unverändert.
 						</span>
 						<div class="guard-actions">
 							<a
@@ -3553,7 +3572,7 @@
 								rel="noopener noreferrer"
 								class="mini-btn"
 							>
-								Entwurf-Vorschau
+								Entwurf ansehen
 							</a>
 							{#if confirmDiscardDraft}
 								<button
@@ -3630,7 +3649,7 @@
 				{/if}
 
 				<div class="workspace-body">
-					<div class="canvas-scroll">
+					<div class="canvas-scroll" bind:clientWidth={canvasWidth}>
 						<div class="doc-sheet">
 							{#if editorMode !== 'preview'}
 								<div class="doc-meta-bar">
@@ -3681,10 +3700,7 @@
 											<button
 												type="button"
 												class="meta-chip meta-chip--action"
-												onclick={() => {
-													detailsOpen = true;
-													commentsOpen = false;
-												}}
+												onclick={openCoverDetails}
 											>
 												+ Titelbild
 											</button>
@@ -3786,16 +3802,20 @@
 								></textarea>
 
 								{#if coverImage}
-									<div class="sheet-cover" class:sheet-cover--drawing={Boolean(coverDrawingMeta)}>
-										<img src={coverImage} alt={coverCaption || title || 'Titelbild'} />
-										<button
-											type="button"
-											class="sheet-cover-edit"
-											onclick={() => (detailsOpen = true)}
-										>
-											Titelbild bearbeiten
-										</button>
-									</div>
+									<figure class="sheet-cover">
+										<CoverImage
+											src={coverImage}
+											alt={coverCaption || title || 'Titelbild'}
+											drawing={Boolean(coverDrawingMeta)}
+											compact
+										/>
+										<figcaption>
+											<span>{coverCaption}</span>
+											<button type="button" class="sheet-cover-edit" onclick={openCoverDetails}>
+												Titelbild bearbeiten
+											</button>
+										</figcaption>
+									</figure>
 								{/if}
 
 								{#if editorMode === 'markdown'}
@@ -3914,8 +3934,8 @@
 										<p class="preview-deck">{excerpt}</p>
 									{/if}
 									{#if coverImage}
-										<figure class="preview-cover" class:preview-cover--drawing={Boolean(coverDrawingMeta)}>
-											<img src={coverImage} alt={coverCaption || title} />
+										<figure class="preview-cover">
+											<CoverImage src={coverImage} alt={coverCaption || title} drawing={Boolean(coverDrawingMeta)} />
 											{#if coverCaption}
 												<figcaption>{coverCaption}</figcaption>
 											{/if}
@@ -3941,6 +3961,7 @@
 
 					{#if detailsOpen}
 						<CmsDetailsInspector
+							bind:this={detailsInspector}
 							post={selectedPost}
 							currentTitle={title}
 							{slug}
@@ -4106,11 +4127,11 @@
 				</div>
 			{:else}
 				<header class="toolbar">
-					<div class="tb-left">
+					<div class="tb-document">
 						<button
 							type="button"
 							class="icon-btn tb-sidebar-toggle"
-							aria-expanded={sidebarOpen || !sidebarCollapsed}
+							aria-expanded={(viewportWidth ?? 0) <= 960 ? sidebarOpen : !sidebarCollapsed}
 							aria-label="Seitenleiste umschalten"
 							onclick={toggleSidebar}
 						>
@@ -4333,6 +4354,8 @@
 
 <style>
 	.cms-root {
+		--document-row: 52px;
+		--tools-row: 40px;
 		height: 100dvh;
 		display: flex;
 		flex-direction: column;
@@ -4344,7 +4367,7 @@
 		flex: 1;
 		min-height: 0;
 		display: grid;
-		grid-template-columns: 296px minmax(0, 1fr);
+		grid-template-columns: 304px minmax(0, 1fr);
 		position: relative;
 	}
 
@@ -4370,7 +4393,7 @@
 
 	.sb-header {
 		flex: none;
-		height: 48px;
+		height: var(--document-row);
 		padding: 0 12px 0 14px;
 		display: flex;
 		align-items: center;
@@ -4386,7 +4409,7 @@
 		align-items: stretch;
 		gap: 2px;
 		padding: 0 10px;
-		height: 36px;
+		height: var(--tools-row);
 		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
 	}
@@ -4475,7 +4498,7 @@
 		cursor: not-allowed;
 	}
 
-	.sb-close-mobile {
+	.icon-btn.sb-close-mobile {
 		display: none;
 	}
 
@@ -5047,39 +5070,35 @@
 
 	.sb-config-strip {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 4px;
-		padding: 6px 8px;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 4px 8px;
+		padding: 8px;
 		border-bottom: 1px solid var(--line-hairline);
 	}
 
 	.sb-cfg-btn {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 4px;
-		height: 26px;
-		padding: 0 7px;
-		border: 1px solid var(--line-hairline);
-		border-radius: var(--radius-xs);
-		background-color: var(--bg-page);
-		font-size: 11.5px;
+		min-height: 28px;
+		padding: 4px 8px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-secondary);
 		cursor: pointer;
 	}
 
-	.sb-cfg-btn--wide {
-		grid-column: 1 / -1;
-	}
-
 	.sb-cfg-btn:hover {
-		border-color: var(--line-control);
+		background-color: var(--bg-raised);
 		color: var(--ink-primary);
 	}
 
 	.sb-cfg-badge {
-		font-size: 10.5px;
+		font-size: 11px;
 		color: var(--ink-muted);
 	}
 
@@ -5287,34 +5306,31 @@
 	}
 
 	.toolbar {
+		container: toolbar / inline-size;
 		flex: none;
-		min-height: 48px;
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto auto;
-		align-items: center;
-		gap: 12px;
-		padding: 8px 16px;
-		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
 	}
 
-	.tb-left {
+	.tb-document,
+	.tb-tools {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		min-width: 0;
-	}
-
-	.tb-center {
-		display: flex;
-		justify-content: center;
-	}
-
-	.tb-right {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
 		gap: 8px;
+		min-height: var(--document-row);
+		padding-inline: 16px;
+		border-bottom: 1px solid var(--line-hairline);
+	}
+
+	.tb-tools {
+		min-height: var(--tools-row);
+		gap: 4px;
+	}
+
+	.tb-info {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		gap: 12px;
 		min-width: 0;
 	}
 
@@ -5323,12 +5339,8 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		height: 24px;
-		padding: 0 8px;
-		border-radius: var(--radius-xs);
-		background-color: var(--bg-subtle);
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 600;
 		white-space: nowrap;
 	}
 
@@ -5345,7 +5357,6 @@
 
 	.status-pill--update {
 		color: var(--accent);
-		background-color: var(--accent-soft);
 	}
 
 	.status-pill--draft {
@@ -5354,6 +5365,8 @@
 
 	.tb-status-live {
 		min-width: 0;
+		max-width: 100%;
+		font-size: 12px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -5377,26 +5390,21 @@
 	}
 
 	.mode-toggle {
-		display: inline-flex;
-		padding: 2px;
-		border-radius: var(--radius-sm);
-		background-color: var(--bg-subtle);
-		border: 1px solid var(--line-hairline);
+		align-self: stretch;
+		display: flex;
+		gap: 16px;
+		margin-right: auto;
 	}
 
 	.mode-btn {
-		height: 26px;
-		padding: 0 11px;
+		position: relative;
+		padding: 0 4px;
 		border: 0;
-		border-radius: var(--radius-xs);
 		background: transparent;
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 500;
 		color: var(--ink-muted);
 		cursor: pointer;
-		transition:
-			background-color 130ms var(--ease),
-			color 130ms var(--ease);
 	}
 
 	.mode-btn:hover {
@@ -5404,11 +5412,26 @@
 	}
 
 	.mode-btn--active {
-		background-color: var(--bg-page);
-		color: var(--ink-primary);
+		color: var(--accent);
+		font-weight: 600;
+	}
+
+	.mode-btn--active::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		height: 2px;
+		background-color: currentColor;
+	}
+
+	.publish-short,
+	.tb-save svg {
+		display: none;
 	}
 
 	.tb-btn {
+		flex: none;
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -5429,6 +5452,14 @@
 			color 130ms var(--ease);
 	}
 
+	.tb-tools .tb-btn,
+	.tb-btn.tb-view {
+		padding-inline: 8px;
+		background-color: transparent;
+		border-color: transparent;
+		color: var(--ink-secondary);
+	}
+
 	.tb-btn:hover:not(:disabled) {
 		background-color: var(--bg-subtle);
 		border-color: var(--line-control);
@@ -5439,7 +5470,7 @@
 		cursor: not-allowed;
 	}
 
-	.tb-btn--active {
+	.tb-tools .tb-btn--active {
 		border-color: var(--accent);
 		background-color: var(--accent-soft);
 		color: var(--accent);
@@ -5487,6 +5518,7 @@
 	/* Publish Pre-Flight Popover */
 	.publish-anchor {
 		position: relative;
+		margin-left: auto;
 	}
 
 	.publish-popover {
@@ -5495,6 +5527,8 @@
 		right: 0;
 		z-index: 50;
 		width: min(320px, calc(100vw - 24px));
+		max-height: calc(100dvh - var(--document-row) - 16px);
+		overflow-y: auto;
 		padding: 16px;
 		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-md);
@@ -5598,6 +5632,7 @@
 
 	.pub-actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
 		padding-top: 4px;
@@ -5672,6 +5707,7 @@
 	}
 
 	.doc-meta-chips {
+		min-width: 0;
 		display: inline-flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -5679,6 +5715,8 @@
 	}
 
 	.meta-chip {
+		min-width: 0;
+		max-width: 100%;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -5725,6 +5763,9 @@
 
 	.meta-chip-select,
 	.meta-chip-input {
+		min-width: 0;
+		max-width: 200px;
+		field-sizing: content;
 		border: 0;
 		background: transparent;
 		font-size: 12.5px;
@@ -5737,6 +5778,7 @@
 
 	.meta-chip-input {
 		width: 144px;
+		min-width: min(80px, 100%);
 		cursor: text;
 	}
 
@@ -5832,6 +5874,11 @@
 		outline: none;
 	}
 
+	.title-input:focus-visible,
+	.excerpt-input:focus-visible {
+		box-shadow: -2px 0 var(--accent);
+	}
+
 	.title-input::placeholder {
 		color: var(--ink-muted);
 		opacity: 0.65;
@@ -5856,62 +5903,35 @@
 		opacity: 0.7;
 	}
 
-	/* Inline cover preview strip on the writing sheet */
 	.sheet-cover {
-		position: relative;
-		margin: 4px 0 8px;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-subtle);
-		overflow: hidden;
+		margin-top: 4px;
 	}
 
-	.sheet-cover img {
-		display: block;
-		width: 100%;
-		max-height: 280px;
-		object-fit: cover;
-	}
-
-	.sheet-cover--drawing {
-		background-color: var(--bg-page);
-		padding: 16px;
-	}
-
-	.sheet-cover--drawing img {
-		object-fit: contain;
-		max-height: 240px;
-	}
-
-	:global(:root[data-theme='dark']) .sheet-cover--drawing img {
-		filter: invert(93%) hue-rotate(180deg);
+	.sheet-cover figcaption {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding-top: 4px;
+		font-size: 12px;
+		color: var(--ink-muted);
+		overflow-wrap: anywhere;
 	}
 
 	.sheet-cover-edit {
-		position: absolute;
-		right: 12px;
-		bottom: 12px;
-		height: 32px;
-		padding: 0 12px;
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius-sm);
-		background-color: var(--bg-page);
-		font-size: 12px;
+		flex: none;
+		min-height: 32px;
+		padding: 0;
+		border: 0;
+		background: transparent;
 		font-weight: 500;
-		color: var(--ink-primary);
+		color: var(--accent);
 		cursor: pointer;
-		opacity: 0.9;
-		transition:
-			opacity 140ms var(--ease),
-			border-color 140ms var(--ease),
-			background-color 140ms var(--ease);
 	}
 
-	.sheet-cover:hover .sheet-cover-edit,
-	.sheet-cover:focus-within .sheet-cover-edit,
 	.sheet-cover-edit:hover {
-		opacity: 1;
-		border-color: var(--accent);
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 
 	/* Raw Markdown Mode */
@@ -5931,6 +5951,8 @@
 
 	.raw-head {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 		align-items: center;
 		justify-content: space-between;
 		padding: 8px 12px;
@@ -5946,6 +5968,7 @@
 
 	.raw-head-actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
 	}
@@ -6002,6 +6025,8 @@
 
 	.preview-meta {
 		display: flex;
+		flex-wrap: wrap;
+		overflow-wrap: anywhere;
 		align-items: center;
 		gap: 8px;
 		font-size: 12.5px;
@@ -6020,6 +6045,7 @@
 	}
 
 	.preview-title {
+		overflow-wrap: anywhere;
 		font-family: var(--font-display);
 		font-size: 34px;
 		font-weight: 600;
@@ -6034,30 +6060,10 @@
 		color: var(--ink-secondary);
 	}
 
-	.preview-cover img {
-		display: block;
-		width: 100%;
-		height: auto;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-	}
-
 	.preview-cover figcaption {
 		margin-top: var(--space-2);
 		font-size: 12px;
 		color: var(--ink-muted);
-	}
-
-	.preview-cover--drawing img {
-		object-fit: contain;
-		padding: var(--space-5);
-		background-color: var(--bg-page);
-	}
-
-	:global(:root[data-theme='dark']) .preview-cover--drawing img {
-		background-color: transparent;
-		border-color: transparent;
-		filter: invert(93%) hue-rotate(180deg);
 	}
 
 	.preview-skeleton {
@@ -6139,89 +6145,10 @@
 		outline-offset: 2px;
 	}
 
-	@media (max-width: 1280px) {
-		.tb-btn-label {
-			display: none;
-		}
-	}
-
-	@media (max-width: 1180px) {
-		.drawer-backdrop--inspector {
-			display: block;
-			position: fixed;
-			inset: 0;
-			z-index: 45;
-			border: 0;
-			background-color: rgba(16, 18, 22, 0.36);
-			cursor: pointer;
-		}
-	}
-
-	@media (max-width: 960px) {
-		.cms-shell,
-		.cms-shell--collapsed {
-			grid-template-columns: 1fr;
-		}
-
-		.sb-close-mobile {
-			display: inline-flex;
-		}
-
-		.drawer-backdrop {
-			display: block;
-			position: fixed;
-			inset: 0;
-			z-index: 44;
-			border: 0;
-			background-color: rgba(16, 18, 22, 0.42);
-			cursor: pointer;
-		}
-
-		.cms-sidebar,
-		.cms-sidebar--collapsed {
-			position: fixed;
-			top: 0;
-			bottom: 0;
-			left: 0;
-			z-index: 45;
-			width: min(300px, 88vw);
-			visibility: visible;
-			pointer-events: auto;
-			border-right: 1px solid var(--line-hairline);
-			transform: translateX(-100%);
-			transition: transform 180ms var(--ease);
-			box-shadow: var(--shadow-popover);
-		}
-
-		.cms-sidebar--open {
-			transform: translateX(0);
-		}
-
-		.toolbar {
-			grid-template-columns: auto 1fr;
-			padding: 8px 12px;
-		}
-
-		.tb-center {
-			order: 3;
-			grid-column: 1 / -1;
-			justify-content: flex-start;
-		}
-
-		.tb-btn-label {
-			display: none;
-		}
-
-		.canvas-scroll {
-			padding: 20px 16px 64px;
-		}
-
-		.title-input {
-			font-size: 26px;
-		}
-	}
-
 	.collab-presence {
+		max-width: 24%;
+		overflow-x: auto;
+		scrollbar-width: thin;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -6229,6 +6156,7 @@
 
 	.collab-peer-pill,
 	.collab-state-pill {
+		flex: none;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -6285,6 +6213,7 @@
 	}
 
 	.doc-tag-chip {
+		max-width: 100%;
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
@@ -6298,7 +6227,15 @@
 		color: var(--ink-secondary);
 	}
 
+	.doc-tag-chip span,
+	.preview-tag-chip {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.doc-tag-remove {
+		flex: none;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -6341,7 +6278,9 @@
 	}
 
 	.preview-tag-chip {
-		display: inline-flex;
+		display: block;
+		max-width: 100%;
+		line-height: 22px;
 		align-items: center;
 		height: 24px;
 		padding: 0 8px;
@@ -6351,6 +6290,215 @@
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--ink-secondary);
+	}
+
+	/* Adapt to the editor width, which also changes when the explorer is toggled. */
+	@container toolbar (max-width: 900px) {
+		.publish-long,
+		.tb-view .tb-btn-label,
+		.saved-time {
+			display: none;
+		}
+
+		.publish-short {
+			display: inline;
+		}
+
+		.tb-info {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0;
+		}
+
+		.collab-presence {
+			max-width: 18%;
+		}
+	}
+
+	@container toolbar (max-width: 680px) {
+		.tb-document,
+		.tb-tools {
+			padding-inline: 8px;
+			gap: 4px;
+		}
+
+		.tb-btn-label,
+		.collab-presence:has(.collab-state-pill:not(.collab-state-pill--warn)) {
+			display: none;
+		}
+
+		.tb-save svg {
+			display: block;
+		}
+
+		.tb-document .icon-btn,
+		.tb-btn:not(.tb-btn--primary) {
+			width: 36px;
+			height: 36px;
+			padding-inline: 0;
+		}
+
+		.tb-btn svg {
+			width: 16px;
+			height: 16px;
+		}
+
+		.tb-btn--primary {
+			padding-inline: 8px;
+			font-size: 12px;
+			height: 36px;
+		}
+
+		.comments-count-badge,
+		.details-warn-dot {
+			position: absolute;
+			right: 0;
+			top: 0;
+		}
+
+		.mode-toggle {
+			gap: 8px;
+		}
+	}
+
+	@container toolbar (max-width: 460px) {
+		.tb-document {
+			flex-wrap: wrap;
+		}
+
+		.collab-presence {
+			order: 1;
+			width: 100%;
+			max-width: none;
+			padding-bottom: 4px;
+		}
+
+		.tb-info {
+			min-width: 76px;
+		}
+
+		.status-pill {
+			font-size: 11px;
+			gap: 4px;
+		}
+
+		.tb-status-live span {
+			font-size: 11px;
+		}
+
+		.mode-btn {
+			font-size: 12px;
+		}
+	}
+
+	@container toolbar (max-width: 360px) {
+		.tb-document,
+		.tb-tools {
+			gap: 2px;
+		}
+
+		.tb-document .icon-btn,
+		.tb-btn:not(.tb-btn--primary) {
+			width: 32px;
+		}
+
+		.mode-toggle {
+			gap: 2px;
+		}
+	}
+
+	@media (max-width: 1180px) {
+		.drawer-backdrop--inspector {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 45;
+			border: 0;
+			background-color: rgba(16, 18, 22, 0.36);
+			cursor: pointer;
+		}
+	}
+
+	@media (max-width: 960px) {
+		.cms-shell,
+		.cms-shell--collapsed {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.icon-btn.sb-close-mobile {
+			display: inline-flex;
+		}
+
+		.drawer-backdrop {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 44;
+			border: 0;
+			background-color: rgba(16, 18, 22, 0.42);
+			cursor: pointer;
+		}
+
+		.cms-sidebar,
+		.cms-sidebar--collapsed {
+			position: fixed;
+			top: 0;
+			bottom: 0;
+			left: 0;
+			z-index: 45;
+			width: min(304px, 92vw);
+			visibility: hidden;
+			pointer-events: none;
+			border-right: 1px solid var(--line-hairline);
+			transform: translateX(-100%);
+			transition: transform 180ms var(--ease);
+			box-shadow: var(--shadow-popover);
+		}
+
+		.cms-sidebar--open {
+			visibility: visible;
+			pointer-events: auto;
+			transform: translateX(0);
+		}
+
+		.canvas-scroll {
+			padding: 20px 16px 64px;
+		}
+
+		.title-input,
+		.preview-title {
+			font-size: 26px;
+		}
+
+		.guard-banner {
+			padding: 8px 12px;
+			gap: 8px;
+			font-size: 12px;
+		}
+
+		.meta-sep {
+			display: none;
+		}
+
+		.meta-chip-select {
+			max-width: 132px;
+		}
+
+		.meta-chip-input {
+			width: auto;
+			min-width: 84px;
+			max-width: 160px;
+		}
+
+		.doc-tags-row {
+			gap: 6px;
+			margin-bottom: 4px;
+		}
+
+		.doc-tag-input {
+			flex-basis: 80px;
+			min-width: 76px;
+		}
 	}
 
 	/* Keyboard Shortcuts Dialog */

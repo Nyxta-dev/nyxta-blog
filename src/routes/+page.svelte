@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CoverImage from '#lib/components/CoverImage.svelte';
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { copyText } from '#lib/copyCode';
@@ -301,11 +302,11 @@
 										class="featured-figure-link"
 										aria-label="{data.lead.title} öffnen"
 									>
-										<img
+										<CoverImage
 											src={data.lead.cover_image}
 											alt={data.lead.cover_caption || data.lead.title}
-											class="featured-image"
-											fetchpriority="high"
+											drawing={data.lead.coverIsDrawing}
+											priority
 										/>
 									</a>
 								{:else}
@@ -717,19 +718,8 @@
 		display: block;
 	}
 
-	.featured-image {
-		display: block;
-		width: 100%;
-		aspect-ratio: 16 / 9;
-		object-fit: cover;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-subtle);
-		transition: border-color 140ms var(--ease);
-	}
-
-	.featured-figure-link:hover .featured-image {
-		border-color: var(--line-control);
+	.featured-figure-link:hover {
+		--cover-border: var(--line-control);
 	}
 
 	.featured-caption {
