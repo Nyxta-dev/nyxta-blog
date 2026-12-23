@@ -206,6 +206,85 @@ describe('asking Claude in a comment', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	describe('open tasks', () => {
+		const answerTask = (postId: number, commentId: string, session: typeof tom | null = tom) =>
+			Promise.resolve(
+				POST({
+					params: { id: String(postId), commentId },
+					locals: { session },
+					request: new Request('http://localhost/', { method: 'POST', body: '{}' })
+				} as unknown as Parameters<typeof POST>[0])
+			);
+		const addTask = async (postId: number, extra = {}) =>
+			createPostComment({
+				post_id: postId,
+				quote: 'Der Sensor läuft',
+				body: '@Claude kürzer formulieren',
+				...tom,
+				...extra
+			});
+
+		it('answers a task without storing a second human reply', async () => {
+			const { post } = await setup();
+			const task = await addTask(post.id);
+			fetchMock.mockResolvedValueOnce(modelAnswer({ antwort: 'Gern.', vorschlag: 'Er läuft' }));
+			await answerTask(post.id, task.id);
+			expect((await listPostComments(post.id))[1]).toMatchObject({
+				suggestion: 'Er läuft',
+				replies: [{ ai: true, body: 'Gern.' }]
+			});
+			expect(JSON.parse(sentRequest().messages[1].content).auftrag).toBe('kürzer formulieren');
+			expect((await getPostById(post.id))?.body_md).toBe(post.body_md);
+			await expect(answerTask(post.id, task.id)).rejects.toMatchObject({ status: 409 });
+			expect(fetchMock).toHaveBeenCalledOnce();
+		});
+
+		it('pays once when two people start the same task', async () => {
+			const { post } = await setup();
+			const task = await addTask(post.id);
+			fetchMock.mockImplementation(async () => modelAnswer({ antwort: 'Ja.', vorschlag: null }));
+			const eva = { author_name: 'Eva', author_handle: 'eva' };
+			const results = await Promise.allSettled([
+				answerTask(post.id, task.id),
+				answerTask(post.id, task.id, eva)
+			]);
+			expect(results.map((r) => r.status).toSorted()).toEqual(['fulfilled', 'rejected']);
+			expect(fetchMock).toHaveBeenCalledOnce();
+		});
+
+		it('keeps a failed task open and answers a mention in a reply', async () => {
+			const { post } = await setup();
+			const task = await addTask(post.id);
+			fetchMock.mockResolvedValueOnce(Response.json({}, { status: 500 }));
+			const failed = await answerTask(post.id, task.id);
+			expect(failed.status).toBe(502);
+			expect((await failed.json()).message).toContain('Auftrag bleibt offen');
+			await addPostCommentReply(post.id, task.id, { body: '@claude: lieber länger', ...tom });
+			await addPostCommentReply(post.id, task.id, { body: 'Gute Idee', ...tom });
+			fetchMock.mockResolvedValueOnce(modelAnswer({ antwort: 'So?', vorschlag: null }));
+			expect((await answerTask(post.id, task.id)).status).toBe(200);
+			expect(JSON.parse(sentRequest(1).messages[1].content).auftrag).toBe('lieber länger');
+		});
+
+		it('never lets the connector, findings, plain comments or strangers cause a request', async () => {
+			const { post, comment } = await setup();
+			const viaConnector = await addTask(post.id, { via_connector: true });
+			const finding = await addTask(post.id, { kind: 'spellcheck' });
+			const plain = await addTask(post.id, { body: 'Frag mal @claude dazu' });
+			await addPostCommentReply(post.id, comment.id, {
+				body: '@claude mach das',
+				via_connector: true,
+				...tom
+			});
+			for (const { id } of [viaConnector, finding, plain, comment]) {
+				await expect(answerTask(post.id, id)).rejects.toMatchObject({ status: 409 });
+			}
+			const task = await addTask(post.id);
+			await expect(answerTask(post.id, task.id, null)).rejects.toMatchObject({ status: 401 });
+			expect(fetchMock).not.toHaveBeenCalled();
+		});
+	});
+
 	it('limits paid requests per person and hour', () => {
 		for (let i = 0; i < MAX_REQUESTS_PER_HOUR; i++) {
 			expect(claimRequest('c', 'viel', 1000)).toBeNull();

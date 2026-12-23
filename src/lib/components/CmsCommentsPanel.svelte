@@ -2,6 +2,7 @@
 	import { tick, untrack } from 'svelte';
 	import type { PostComment, PostCommentCategory } from '#lib/server/db';
 	import { collabColorForHandle } from '#lib/collabClient';
+	import { openTask } from '#lib/claudeMention';
 	import { wordChange } from '#lib/wordChange';
 
 	let {
@@ -25,7 +26,12 @@
 		onJumpToQuote,
 		onRunSpellcheck,
 		onApplySuggestion,
-		onAskClaude
+		askingIds = [],
+		claudeErrors = {},
+		tasksRunning = false,
+		tasksNote = '',
+		onAskClaude,
+		onRunTasks
 	}: {
 		comments: PostComment[];
 		activeCommentId?: string | null;
@@ -50,6 +56,14 @@
 		onApplySuggestion?: (comment: PostComment) => Promise<void>;
 		/** Saves the reply and lets Claude answer; true once the reply is saved. */
 		onAskClaude?: (commentId: string, body: string) => Promise<boolean>;
+		/** Comments that Claude is answering right now. */
+		askingIds?: string[];
+		/** Why Claude could not answer, by comment. */
+		claudeErrors?: Record<string, string>;
+		tasksRunning?: boolean;
+		tasksNote?: string;
+		/** Lets Claude work through all open tasks of the post. */
+		onRunTasks?: () => Promise<void>;
 	} = $props();
 
 	function categoryLabel(category: PostCommentCategory | null | undefined): string {
@@ -84,9 +98,9 @@
 	let replyDraft = $state('');
 	let replySuggestion = $state<string | null>(null);
 	let replyBusy = $state(false);
-	let askingFor = $state<string | null>(null);
 	let confirmDeleteFor = $state<string | null>(null);
 
+	const taskCount = $derived(comments.filter((c) => openTask(c)).length);
 	const openComments = $derived(comments.filter((c) => !c.resolved));
 	const resolvedComments = $derived(comments.filter((c) => c.resolved));
 	const visibleComments = $derived(filter === 'open' ? openComments : resolvedComments);
@@ -129,14 +143,9 @@
 
 	async function handleAskClaude(commentId: string) {
 		const clean = replyDraft.trim();
-		if (!clean || askingFor || !onAskClaude) return;
-		askingFor = commentId;
-		try {
-			const saved = await onAskClaude(commentId, clean);
-			if (saved && replyOpenFor === commentId) closeReply();
-		} finally {
-			askingFor = null;
-		}
+		if (!clean || askingIds.includes(commentId) || !onAskClaude) return;
+		const saved = await onAskClaude(commentId, clean);
+		if (saved && replyOpenFor === commentId) closeReply();
 	}
 
 	function autofocus(node: HTMLElement) {
@@ -305,6 +314,27 @@
 		</div>
 	{/if}
 
+	{#if onRunTasks && (taskCount > 0 || tasksNote)}
+		<div class="cm-ai-bar">
+			<div class="cm-ai-meta">
+				<span class="cm-ai-label">KI-Aufträge</span>
+				<span class="cm-ai-sub" role="status">
+					{tasksNote ? `${tasksNote} · ` : ''}{taskCount} offen
+				</span>
+			</div>
+			<button
+				type="button"
+				class="cm-ai-btn"
+				aria-label="KI-Aufträge bearbeiten"
+				title="Claude (KI) arbeitet alle offenen Aufträge nacheinander ab"
+				disabled={tasksRunning || taskCount === 0}
+				onclick={() => void onRunTasks()}
+			>
+				{tasksRunning ? 'Läuft …' : 'Bearbeiten'}
+			</button>
+		</div>
+	{/if}
+
 	<form
 		class="cm-composer"
 		onsubmit={(e) => {
@@ -421,6 +451,11 @@
 									{#if comment.via_connector}
 										<span class="cm-time">über Konnektor</span>
 									{/if}
+								{/if}
+								{#if askingIds.includes(comment.id)}
+									<span class="cm-category-pill">Claude antwortet …</span>
+								{:else if openTask(comment)}
+									<span class="cm-category-pill">KI-Auftrag</span>
 								{/if}
 							</div>
 							<div class="cm-card-icons">
@@ -551,10 +586,15 @@
 							</div>
 						{/if}
 
+						{#if claudeErrors[comment.id] && openTask(comment)}
+							<p class="cm-task-error">{claudeErrors[comment.id]}</p>
+						{/if}
+
 						{#if replyOpenFor === comment.id}
 							{@const canSuggest = Boolean(comment.quote && !comment.resolved)}
 							{@const canAskClaude = Boolean(onAskClaude && canSuggest && replySuggestion === null)}
-							{@const busy = replyBusy || askingFor === comment.id}
+							{@const asking = askingIds.includes(comment.id)}
+							{@const busy = replyBusy || asking}
 							<form
 								class="cm-reply-form"
 								class:cm-reply-form--wrap={canSuggest}
@@ -608,11 +648,11 @@
 									<button
 										type="button"
 										class="cm-reply-send"
-										disabled={!replyDraft.trim() || replyBusy || askingFor !== null}
+										disabled={!replyDraft.trim() || busy}
 										title="Antwort speichern und Claude (KI) antworten lassen"
 										onclick={() => void handleAskClaude(comment.id)}
 									>
-										{askingFor === comment.id ? 'Claude antwortet …' : 'Claude fragen'}
+										{asking ? 'Claude antwortet …' : 'Claude fragen'}
 									</button>
 								{/if}
 							</form>
@@ -1287,6 +1327,12 @@
 		font-size: 11.5px;
 		font-weight: 500;
 		color: var(--ink-secondary);
+	}
+
+	.cm-task-error {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--status-danger);
 	}
 
 	.cm-error {

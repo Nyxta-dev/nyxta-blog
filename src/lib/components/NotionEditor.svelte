@@ -19,6 +19,12 @@
 	import { latestPeerPosition, type CollabViewState } from '#lib/collabClient';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
 	import {
+		CLAUDE_MENTION,
+		completedMention,
+		passageProblem,
+		sentenceBefore
+	} from '#lib/claudeMention';
+	import {
 		commentRangesAt,
 		CommentHighlights,
 		replaceQuoteInEditor,
@@ -89,6 +95,7 @@
 		onRefreshDrawing,
 		onUnlinkDrawing,
 		onRequestComment,
+		onCreateTask,
 		onSelectComment,
 		onResolveComment,
 		onNotice
@@ -116,6 +123,8 @@
 		onRefreshDrawing?: (meta: DrawUploadMetaClient) => void;
 		onUnlinkDrawing?: (meta: DrawUploadMetaClient) => void;
 		onRequestComment?: (quote: string) => void;
+		/** Stores an instruction for Claude at a passage; true once it is saved. */
+		onCreateTask?: (quote: string, instruction: string) => Promise<boolean>;
 		onSelectComment?: (commentId: string) => void;
 		onResolveComment?: (commentId: string) => void;
 		onNotice?: (message: string) => void;
@@ -544,6 +553,68 @@
 		onRequestComment(quote);
 	}
 
+	// The instruction is typed here and not in the document, so it is never shared or saved with it.
+	let taskForm = $state<{
+		quote: string;
+		problem: string;
+		typed: boolean;
+		pos: { top: number; left: number };
+	} | null>(null);
+	let taskDraft = $state('');
+	let taskBusy = $state(false);
+	let taskAnnouncement = $state('');
+
+	function openTaskForm(ed: Editor, typed: boolean) {
+		if (!rootEl || taskForm) return;
+		const { doc, selection } = ed.state;
+		const quote = selection.empty
+			? sentenceBefore(doc, selection.from)
+			: doc.textBetween(selection.from, selection.to, ' ').replace(/\s+/g, ' ').trim();
+		const coords = ed.view.coordsAtPos(selection.to);
+		const rootRect = rootEl.getBoundingClientRect();
+		slashOpen = false;
+		bubbleOpen = false;
+		linkEditOpen = false;
+		taskDraft = '';
+		taskAnnouncement = '';
+		taskForm = {
+			quote,
+			problem: passageProblem(doc, quote),
+			typed,
+			pos: {
+				top: coords.bottom - rootRect.top + 6,
+				left: clamp(coords.left - rootRect.left, 0, Math.max(0, rootRect.width - 320))
+			}
+		};
+	}
+
+	/** Closes the form; what was typed in the text goes back there as ordinary text. */
+	function cancelTask() {
+		if (!editor || !taskForm || taskBusy) return;
+		const text = taskForm.typed ? `${CLAUDE_MENTION} ${taskDraft}` : '';
+		taskForm = null;
+		if (text) editor.view.dispatch(editor.state.tr.insertText(text, editor.state.selection.to));
+		editor.commands.focus();
+	}
+
+	async function submitTask() {
+		const instruction = taskDraft.trim();
+		if (!taskForm || taskForm.problem || !instruction || taskBusy || !onCreateTask) return;
+		taskBusy = true;
+		try {
+			if (!(await onCreateTask(taskForm.quote, instruction))) return;
+			taskForm = null;
+			taskAnnouncement = 'KI-Auftrag angelegt. Er wartet in den Kommentaren.';
+			editor?.commands.focus();
+		} finally {
+			taskBusy = false;
+		}
+	}
+
+	function focusField(node: HTMLElement) {
+		node.focus();
+	}
+
 	function triggerSlashFromButton() {
 		if (!editor) return;
 		editor.chain().focus().insertContent('/').run();
@@ -869,6 +940,16 @@
 							return true;
 						}
 					}
+					if (
+						onCreateTask &&
+						(event.ctrlKey || event.metaKey) &&
+						event.altKey &&
+						event.key.toLowerCase() === 'j'
+					) {
+						event.preventDefault();
+						openTaskForm(ed, false);
+						return true;
+					}
 					if (!slashOpen) return false;
 					const items = filteredSlashItems;
 					if (event.key === 'ArrowDown') {
@@ -898,6 +979,15 @@
 						return true;
 					}
 					return false;
+				},
+				// Only called for typing, never for pasted, loaded or shared text.
+				handleTextInput: (view, from, to, text) => {
+					const start =
+						onCreateTask && !taskForm && from === to ? completedMention(view.state, from, text) : null;
+					if (start === null) return false;
+					view.dispatch(view.state.tr.delete(start, from));
+					openTaskForm(ed, true);
+					return true;
 				},
 				handleDOMEvents: {
 					contextmenu: (_view, event): boolean => openSpellingMenu(ed, event)
@@ -1685,6 +1775,20 @@
 						<span>Kommentar</span>
 					</button>
 				{/if}
+				{#if onCreateTask}
+					<button
+						type="button"
+						class="bb-btn bb-btn--comment"
+						aria-label="KI-Auftrag für die Auswahl anlegen"
+						onmousedown={(e) => {
+							e.preventDefault();
+							if (editor) openTaskForm(editor, false);
+						}}
+						title="KI-Auftrag für die Auswahl anlegen (Strg+Alt+J)"
+					>
+						<span>KI-Auftrag</span>
+					</button>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -1693,6 +1797,54 @@
 		{#key spellingMenu}
 			<SpellingMenu {...spellingMenu} onClose={closeSpellingMenu} />
 		{/key}
+	{/if}
+
+	<p class="sr-only" role="status">{taskAnnouncement}</p>
+	{#if taskForm}
+		<form
+			class="task-form"
+			style="top: {taskForm.pos.top}px; left: {taskForm.pos.left}px;"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void submitTask();
+			}}
+		>
+			<label for="task-instruction" class="task-label">
+				{taskForm.quote ? 'KI-Auftrag für' : 'KI-Auftrag'}
+				{#if taskForm.quote}<span class="task-quote">„{taskForm.quote}“</span>{/if}
+			</label>
+			{#if taskForm.problem}
+				<p class="task-problem" role="alert">{taskForm.problem}</p>
+			{/if}
+			<input
+				id="task-instruction"
+				type="text"
+				class="task-input"
+				maxlength="1900"
+				placeholder="z. B. kürzer formulieren"
+				autocomplete="off"
+				use:focusField
+				bind:value={taskDraft}
+				onkeydown={(e) => {
+					if (e.key !== 'Escape') return;
+					e.preventDefault();
+					e.stopPropagation();
+					cancelTask();
+				}}
+			/>
+			<div class="task-foot">
+				<button type="button" class="task-btn" disabled={taskBusy} onclick={cancelTask}>
+					{taskForm.typed ? 'Als Text behalten (Esc)' : 'Abbrechen (Esc)'}
+				</button>
+				<button
+					type="submit"
+					class="task-btn task-btn--primary"
+					disabled={taskBusy || Boolean(taskForm.problem) || !taskDraft.trim()}
+				>
+					Anlegen
+				</button>
+			</div>
+		</form>
 	{/if}
 
 	{#if slashOpen}
@@ -2317,6 +2469,95 @@
 	}
 
 	/* Slash command popover */
+	.task-form {
+		position: absolute;
+		z-index: 35;
+		width: min(320px, 100%);
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 12px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-md);
+		background-color: var(--bg-page);
+		box-shadow: var(--shadow-popover);
+	}
+
+	.task-label {
+		font-size: 12px;
+		font-weight: 600;
+		line-height: 1.45;
+		color: var(--ink-primary);
+	}
+
+	.task-quote {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		font-weight: 400;
+		color: var(--ink-secondary);
+	}
+
+	.task-problem {
+		margin: 0;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--status-danger);
+	}
+
+	.task-input {
+		height: 32px;
+		padding: 0 10px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-subtle);
+		font-family: var(--font-display);
+		font-size: 13px;
+		color: var(--ink-primary);
+	}
+
+	.task-input:focus {
+		outline: none;
+		border-color: var(--accent);
+		background-color: var(--bg-page);
+	}
+
+	.task-foot {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	.task-btn {
+		height: 28px;
+		padding: 0 10px;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius-sm);
+		background-color: var(--bg-page);
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.task-btn--primary {
+		border-color: var(--accent);
+		background-color: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.task-btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.task-btn:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
 	.slash-menu {
 		position: absolute;
 		z-index: 35;
@@ -2524,6 +2765,10 @@
 		.rb-btn,
 		.rb-slash-btn {
 			min-width: 36px;
+			height: 36px;
+		}
+		.task-input,
+		.task-btn {
 			height: 36px;
 		}
 	}

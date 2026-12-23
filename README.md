@@ -30,7 +30,15 @@ Wer im CMS eine Textstelle kommentiert oder auf so einen Kommentar antwortet, ka
 
 Mit `OPENROUTER_API_KEY` gibt es beim Antworten auf einen Kommentar mit Textstelle neben „Senden“ den Knopf „Claude fragen“. Er speichert die Antwort und lässt Claude im selben Kommentar antworten, auf Wunsch mit einem neuen Vorschlag. Den Text ändert erst ein Klick auf „Vorschlag übernehmen“. Das Modell steht in `OPENROUTER_CLAUDE_MODEL` (Standard: `anthropic/claude-sonnet-5.6`), die KI-Rechtschreibprüfung nutzt weiter `OPENROUTER_MODEL`.
 
-**Kosten und Datenschutz:** Jede Frage ist eine bezahlte Anfrage, möglich sind 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen die Textstelle, je rund 600 Zeichen davor und danach, der aktuelle Vorschlag und der Verlauf dieses Kommentars. Bei kurzen Beiträgen kann das der ganze Text sein. Autorennamen werden nicht mitgeschickt, Namen im Kommentartext schon.
+**KI-Aufträge mit `@claude`:**
+
+- **Im Beitragstext** `@claude` und ein Leerzeichen tippen. Es öffnet sich ein Feld für die Anweisung, „Enter“ legt sie als wartenden Kommentar am Satz davor an. Für eine markierte Stelle geht das über „KI-Auftrag“ oder Strg+Alt+J. Mit Esc bleibt alles als normaler Text stehen, dann warnt das CMS, bis er entfernt ist.
+- **In Kommentaren und Antworten** zu einer Textstelle antwortet Claude nach dem Absenden sofort, wenn der Text mit `@claude` beginnt.
+- **„KI-Aufträge bearbeiten“** im Kommentar-Panel arbeitet alle offenen Aufträge des Beitrags nacheinander ab. Was scheitert, bleibt mit einer Meldung offen.
+
+Eingefügter Text, Code, Links, E-Mail-Adressen und Kommentare über den Konnektor lösen nichts aus.
+
+**Kosten und Datenschutz:** Jede Frage und jeder Auftrag ist eine bezahlte Anfrage, möglich sind 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen die Textstelle, je rund 600 Zeichen davor und danach, der aktuelle Vorschlag und der Verlauf dieses Kommentars. Bei kurzen Beiträgen kann das der ganze Text sein. Autorennamen werden nicht mitgeschickt, Namen im Kommentartext schon.
 
 ## MCP-Konnektor
 
