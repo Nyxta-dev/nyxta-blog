@@ -57,6 +57,8 @@
 		type CollabSeedPost
 	} from '#lib/collabClient';
 	import { attachCodeCopy } from '#lib/copyCode';
+	import { isPlaceholderSlug } from '#lib/metadataRules';
+	import type { MetadataSuggestions } from '#lib/metadataSuggestions';
 	import { formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
 	import {
 		MAX_TAGS_PER_POST,
@@ -264,6 +266,10 @@
 	let sidebarCollapsed = $state(false);
 	let foldersOpen = $state(true);
 	let gitInfoOpen = $state(false);
+	/** By post, so an answer still belongs to its post after switching to another one. */
+	let metadataSuggestions = $state<Record<number, MetadataSuggestions>>({});
+	let metadataNotices = $state<Record<number, string>>({});
+	let suggestingMetadataIds = $state<number[]>([]);
 
 	// Per-article Umami analytics (loaded asynchronously after mount so CMS never blocks)
 	let articleStatsById = $state<Record<number, ArticleStatsSummary>>({});
@@ -654,12 +660,14 @@
 		const hasExcerpt = Boolean(excerpt.trim());
 		const hasBody = wordCount > 0;
 		const slugOk = slugValid && Boolean(effectiveSlug);
+		const slugIsPlaceholder = isPlaceholderSlug(effectiveSlug);
 		const noOpenComments = openCommentCount === 0;
 		return {
 			hasTitle,
 			hasExcerpt,
 			hasBody,
 			slugOk,
+			slugIsPlaceholder,
 			noOpenComments,
 			canPublish: hasBody && slugOk
 		};
@@ -1408,6 +1416,49 @@
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Löschen fehlgeschlagen';
 		}
+	}
+
+	async function suggestMetadata(): Promise<void> {
+		if (!selectedPost || suggestingMetadataIds.includes(selectedPost.id)) return;
+		const postId = selectedPost.id;
+		const currentBody =
+			editorMode === 'editor' && notionEditorRef
+				? notionEditorRef.getCurrentMarkdown() || bodyMd
+				: bodyMd;
+		const { [postId]: _previous, ...others } = metadataSuggestions;
+		metadataSuggestions = others;
+		metadataNotices = { ...metadataNotices, [postId]: '' };
+		suggestingMetadataIds = [...suggestingMetadataIds, postId];
+		let notice: string;
+		try {
+			const res = await fetch(`/api/posts/${postId}/metadata-suggestions`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					title,
+					excerpt,
+					body_md: currentBody,
+					type: contentType,
+					slug,
+					topic,
+					tags
+				})
+			});
+			const out = (await res.json().catch(() => ({}))) as MetadataSuggestions & {
+				message?: string;
+			};
+			if (!res.ok) throw new Error(out.message || 'Claude konnte nicht antworten.');
+			metadataSuggestions = { ...metadataSuggestions, [postId]: out };
+			notice =
+				out.slug || out.topic || out.tags.length > 0
+					? 'Vorschläge von Claude stehen bei den Feldern.'
+					: 'Claude hat keinen besseren Vorschlag.';
+		} catch (e) {
+			notice = e instanceof Error ? e.message : 'Claude konnte nicht antworten.';
+		} finally {
+			suggestingMetadataIds = suggestingMetadataIds.filter((id) => id !== postId);
+		}
+		metadataNotices = { ...metadataNotices, [postId]: notice };
 	}
 
 	async function runAiSpellcheck(): Promise<void> {
@@ -3385,10 +3436,10 @@
 												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
 												<span>{publishReadiness.hasBody ? `Artikeltext (${wordCount} Wörter)` : 'Artikeltext ist leer'}</span>
 											</li>
-											<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk} class:pub-check--err={!publishReadiness.slugOk}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.slugOk ? '✓' : '×'}</span>
-												<span>{publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
-												{#if !publishReadiness.slugOk}
+											<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk && !publishReadiness.slugIsPlaceholder} class:pub-check--warn={publishReadiness.slugIsPlaceholder} class:pub-check--err={!publishReadiness.slugOk}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.slugIsPlaceholder ? '!' : publishReadiness.slugOk ? '✓' : '×'}</span>
+												<span>{publishReadiness.slugIsPlaceholder ? 'URL-Slug ist noch ein Platzhalter' : publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
+												{#if !publishReadiness.slugOk || publishReadiness.slugIsPlaceholder}
 													<button
 														type="button"
 														class="pub-fix-btn"
@@ -3973,6 +4024,15 @@
 							{configuredTopics}
 							{tags}
 							tagSuggestions={allTagSuggestions}
+							metadataSuggestions={metadataSuggestions[selectedPost.id] ?? null}
+							suggestingMetadata={suggestingMetadataIds.includes(selectedPost.id)}
+							metadataNotice={metadataNotices[selectedPost.id] ?? ''}
+							onSuggestMetadata={spellcheckStatus.configured
+								? () => void suggestMetadata()
+								: undefined}
+							onMetadataSuggestionsChange={(next) => {
+								if (selectedId) metadataSuggestions = { ...metadataSuggestions, [selectedId]: next };
+							}}
 							{contentType}
 							{contentStatus}
 							{reviewedAt}
