@@ -11,6 +11,8 @@ Design contract locked to Figma file [`nyxta.dev — Blog & Minimal CMS`](https:
 
 ## Colors
 
+Without a saved choice the site follows `prefers-color-scheme`; the theme toggle saves a choice that takes precedence. Print always uses the light palette.
+
 ### Light (Primary)
 
 | Token | Value | Role |
@@ -32,7 +34,7 @@ Design contract locked to Figma file [`nyxta.dev — Blog & Minimal CMS`](https:
 | `--status-draft` | `#9A5B13` | Draft status dot & code number accent (5.41:1) |
 | `--status-danger` | `#B91C1C` | Destructive action border and label (6.47:1) |
 
-### Dark (Optional Reader Toggle — Editorial Graphite)
+### Dark (System Setting or Reader Toggle — Editorial Graphite)
 
 | Token | Value | Role |
 |---|---|---|
