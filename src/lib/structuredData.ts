@@ -2,6 +2,7 @@ import type { SectionConfig } from './contentModel';
 
 export interface ArticleByline {
 	author: string;
+	authorUrl?: string;
 	published: string | null;
 	modified?: string;
 }
@@ -47,7 +48,7 @@ export function pageSchema({ baseUrl, canonicalUrl, title, description, image, s
 				headline: title,
 				description,
 				inLanguage: 'de',
-				author: byline.author.trim() ? { '@type': 'Person', name: byline.author } : undefined,
+				author: byline.author.trim() ? { '@type': 'Person', name: byline.author, url: byline.authorUrl } : undefined,
 				datePublished: byline.published || undefined,
 				dateModified: byline.modified,
 				image

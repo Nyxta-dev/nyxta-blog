@@ -74,6 +74,16 @@ describe('agent Markdown exports and content negotiation', () => {
 		expect(md).toContain('markdown_url: "https://nyxta.dev/regeln/sigma-powershell-encoded.md"');
 	});
 
+	it('lists only visible sections in the introduction, links and grouped results', () => {
+		const posts = [makePost(), makePost({ type: 'regel', title: 'Ausgeblendet', slug: 'privat' })];
+		const md = formatLlmsIndex(posts, undefined, { visibleTypes: ['beitrag'] });
+		expect(md.split('\n')[2]).toContain('Beiträge');
+		expect(md).not.toMatch(/Regeln|Glossar|Vorlagen|Leitfäden|Use Cases|Ausgeblendet/);
+		expect(formatLlmsIndex(posts, undefined, { visibleTypes: [] })).not.toContain('/posts/');
+		expect(formatLlmsIndex(posts, undefined, { visibleTypes: ['beitrag'], sectionType: 'regel' }))
+			.not.toMatch(/Regeln|Ausgeblendet|\/regeln\//);
+	});
+
 	it('groups /llms.txt by content type, includes license per entry, and excludes draft and review items', () => {
 		const posts: Post[] = [
 			makePost(),

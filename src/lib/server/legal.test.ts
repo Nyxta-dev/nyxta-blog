@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { getContactConfig, getLegalConfig } from './legal';
+import { authorProfileUrl, getContactConfig, getLegalConfig } from './legal';
 
 const KEYS = [
 	'IMPRINT_NAME',
@@ -42,6 +42,14 @@ describe('getLegalConfig', () => {
 });
 
 describe('getContactConfig', () => {
+	it('only links exact names from the public contact page', () => {
+		for (const profile of getContactConfig().profiles) {
+			expect(authorProfileUrl(' ' + profile.name + ' ')).toBe(profile.url);
+			expect(authorProfileUrl(profile.name.split(' ')[0])).toBeUndefined();
+		}
+		expect(authorProfileUrl('Beispiel')).toBeUndefined();
+	});
+
 	it('prefers CONTACT_EMAIL and falls back to IMPRINT_EMAIL', () => {
 		process.env.IMPRINT_EMAIL = ' imprint@example.com ';
 		delete process.env.CONTACT_EMAIL;

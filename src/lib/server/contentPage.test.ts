@@ -6,15 +6,18 @@ import {
 	createFolder,
 	createPost,
 	resetDbInitForTests,
+	setSectionVisibility,
 	saveRepoAsset,
 	saveUpload,
 	unlinkDrawingUpload
 } from './db';
 import { loadContentDetail, loadSectionOverview, serveMarkdownPost } from './contentPage';
-import { formatLlmsFull } from './agentMarkdown';
+import { formatLlmsFull, getPublicSiteUrl } from './agentMarkdown';
 import { buildFolderBreadcrumb } from '#lib/folders';
 import { load as loadFront } from '../../routes/+page.server';
 import { GET as getDownload } from '../../routes/downloads/[...path]/+server';
+import { handle } from '../../hooks.server';
+import { GET as getSocialImage } from '../../routes/social/[slug].png/+server';
 import { GET as getRule } from '../../routes/rules/[...path]/+server';
 
 describe('contentPage, section routes, guides, licenses, downloads, and markdown endpoints (#4, #5, #6, #7, #9, #10, #11)', () => {
@@ -66,6 +69,35 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		await createPost({ ...common, topic: 'Netzwerk', slug: 'foto', cover_image: `/uploads/${regular}` });
 		expect(await front()).toMatchObject({ lead: { slug: 'foto', coverIsDrawing: false } });
 		expect(await front('?topic=SOC')).toMatchObject({ lead: { slug: 'diagramm', coverIsDrawing: true } });
+	});
+
+	it('renders only the current public SVG cover, checking visibility even on a cache hit', async () => {
+		const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="315"><path fill="blue" d="M0 0h60v60H0Z"/><text x="50" y="100">Test</text></svg>');
+		const id = await saveUpload('sample.svg', 'image/svg+xml', svg, 'test');
+		const common = {
+			title: 'Beispiel', body_md: 'Text', excerpt: 'Kurztext', topic: 'Test',
+			author_name: 'Test', author_handle: 'test', cover_image: '/uploads/' + id
+		};
+		const readImage = (slug: string) => getSocialImage({ params: { slug } } as Parameters<typeof getSocialImage>[0]);
+		await createPost({ ...common, slug: 'testgrafik', status: 'published' });
+		await createPost({ ...common, slug: 'privat', status: 'draft' });
+		await createPost({ ...common, slug: 'extern', status: 'published', cover_image: 'https://example.org/a.svg' });
+		for (const slug of ['privat', 'extern', 'unbekannt']) {
+			await expect(readImage(slug)).rejects.toMatchObject({ status: 404 });
+		}
+		const page = await loadContentDetail({
+			slug: 'testgrafik', expectedType: 'beitrag', includeDrafts: false,
+			url: new URL('https://example.org/posts/testgrafik')
+		});
+		expect(page.post.cover_image).toBe(common.cover_image);
+		expect(page.post.socialImagePath).toBe('/social/testgrafik.png');
+		const response = await readImage('testgrafik');
+		expect(response.headers.get('Content-Type')).toBe('image/png');
+		const png = Buffer.from(await response.arrayBuffer());
+		expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+		expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+		await setSectionVisibility('beitrag', false);
+		await expect(readImage('testgrafik')).rejects.toMatchObject({ status: 404 });
 	});
 
 	it('loads section overviews with filters, empty states, license info, and redirects /posts/<slug> for non-beitrag items (#4, #9, #10)', async () => {
@@ -287,6 +319,62 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		expect(missingErr).toMatchObject({ status: 404 });
 	});
 
+	it('negotiates on the canonical route, preserves Vary and advertises only matching alternatives', async () => {
+		await createPost({
+			title: 'Beispiel', slug: 'beispiel', body_md: 'Test', excerpt: 'Öffentlich',
+			author_name: 'Test', author_handle: 'test', topic: 'Test', status: 'published'
+		});
+		const fetchPage = (path: string, accept = 'text/html') => {
+			const url = new URL(path, 'https://example.org/');
+			const request = new Request(url, { headers: { accept } });
+			return handle({
+				event: { request, url, cookies: { get: () => undefined }, locals: {} } as unknown as Parameters<typeof handle>[0]['event'],
+				resolve: async () => new Response('Test', { headers: { 'Content-Type': 'text/html', Vary: 'Origin' } })
+			});
+		};
+		const html = await fetchPage('/posts/beispiel');
+		expect(html.headers.get('Vary')).toBe('Origin, Accept, Accept-Encoding');
+		expect(html.headers.get('Link')).toBe('</posts/beispiel.md>; rel="alternate"; type="text/markdown"');
+		const md = await fetchPage('/posts/beispiel', 'text/markdown');
+		expect(md.headers.get('Link')).toBe(`<${getPublicSiteUrl()}/posts/beispiel>; rel="canonical"`);
+		expect(md.headers.get('Vary')).toBe('Accept, Accept-Encoding');
+		expect(await md.text()).toContain('# Beispiel');
+		const alias = await fetchPage('/glossar/beispiel?tag=a%2Bb', 'text/markdown');
+		expect(alias.status).toBe(301);
+		expect(alias.headers.get('Location')).toBe('/posts/beispiel?tag=a%2Bb');
+		expect((await fetchPage('/')).headers.get('Link')).toContain('</llms.txt>');
+		for (const url of ['/posts', '/?tag=A', '/suche?q=B']) {
+			expect((await fetchPage(url)).headers.has('Link')).toBe(false);
+		}
+	});
+
+	it('does not disclose hidden sections or drafts through Markdown aliases', async () => {
+		const url = new URL('https://example.org/glossar/intern.md');
+		await createPost({
+			title: 'Beispiel', slug: 'intern', body_md: 'Privater Text', excerpt: 'Beispiel',
+			author_name: 'Test', author_handle: 'test', topic: 'Test', status: 'published'
+		});
+		await createPost({
+			title: 'Entwurf', slug: 'entwurf', body_md: 'Privater Entwurf', excerpt: 'Test',
+			author_name: 'Test', author_handle: 'test', topic: 'Test', status: 'draft'
+		});
+		await setSectionVisibility('beitrag', false);
+		for (const slug of ['intern', 'entwurf']) {
+			for (const section of ['posts', 'glossar']) {
+				const path = new URL('/' + section + '/' + slug + '.md', url);
+				const denied = await serveMarkdownPost(slug, false, path);
+				expect(denied.status).toBe(404);
+				expect(denied.headers.has('Location')).toBe(false);
+				expect(denied.headers.has('Link')).toBe(false);
+				const preview = await serveMarkdownPost(slug, true, path);
+				expect(preview.status).toBe(section === 'posts' ? 200 : 302);
+				expect(preview.headers.get('Cache-Control')).toContain('no-store');
+				expect(preview.headers.has('Link')).toBe(false);
+				expect(preview.headers.get('X-Robots-Tag')).toBe('noindex');
+			}
+		}
+	});
+
 	it('includes folder and full type-specific frontmatter in Markdown endpoints and llms-full (#11)', async () => {
 		const folder = await createFolder({ name: 'Detection' });
 		const rule = await createPost({
@@ -311,7 +399,9 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 			}
 		});
 
-		const mdRes = await serveMarkdownPost('sigma-ps-encoded', false);
+		const url = new URL('https://example.org/regeln/sigma-ps-encoded.md?tag=A');
+		const mdRes = await serveMarkdownPost(rule.slug, false, url);
+		expect(mdRes.headers.get('Link')).toBe(`<${getPublicSiteUrl()}/regeln/sigma-ps-encoded>; rel="canonical"`);
 		expect(mdRes.status).toBe(200);
 		expect(mdRes.headers.get('content-type')).toContain('text/markdown');
 		const md = await mdRes.text();
@@ -319,6 +409,17 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		expect(md).toContain('folder: "Detection"');
 		expect(md).toContain('license: "Apache-2.0"');
 		expect(md).toContain('rule_file: "/rules/sigma/ps.yml"');
+
+		const negotiated = await serveMarkdownPost(rule.slug, false, new URL('/regeln/' + rule.slug, url));
+		expect(await negotiated.text()).toBe(md);
+		for (const ext of ['', '.md']) {
+			const query = '?tag=a%2Bb&tag=2';
+			const alias = new URL('/posts/' + rule.slug + ext + query, url);
+			const res = await serveMarkdownPost(rule.slug, false, alias);
+			expect(res.status).toBe(301);
+			expect(res.headers.get('Location')).toBe('/regeln/' + rule.slug + ext + query);
+			expect(await res.text()).toBe('');
+		}
 
 		const full = formatLlmsFull([rule], 'https://nyxta.dev', (fid) =>
 			buildFolderBreadcrumb(fid, [folder]) || null

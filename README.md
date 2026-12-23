@@ -10,7 +10,7 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 - **Zwei-Wege-Git-Sync (optional):** Synchronisiert Entwürfe (`drafts/…`) und veröffentlichte Beiträge (`posts/…`) inkl. Ordnerstruktur per GitHub API mit einem eigenen Content-Repository (`GIT_SYNC_REPO`, `GIT_SYNC_BRANCH`, `GIT_SYNC_TOKEN`). Rückweg **GitHub → CMS** über den signierten Push-Webhook (`/api/git-sync/webhook` mit `GIT_SYNC_WEBHOOK_SECRET`) sowie über die `Pull`/`Push`-Buttons im `/cms`.
 - **Flexibler Speicher:** Läuft produktiv auf **PostgreSQL** (`DATABASE_URL`, inkl. Bild-Uploads in der DB für `readOnlyRootFilesystem: true`) und lokal ohne Einrichtung auf einer JSON-Datei (`./data/store.json`).
 - **Sichere Anmeldung:** Ausschließlich über **Nyxta / Keycloak OIDC** (Authorization Code + PKCE S256 + Gruppenprüfung).
-- **KI-Agenten & Markdown-First:** Alle veröffentlichten Inhalte sind direkt als Roh-Markdown mit YAML-Frontmatter unter `/<bereich>/<slug>.md` (sowie rückwärtskompatibel unter `/posts/<slug>.md`) und per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt`, `/llms-full.txt` und eine `AGENTS.md` für das Setup.
+- **Markdown für Agenten und Feedreader.** Öffentliche Inhalte sind als `/<bereich>/<slug>.md` und mit `Accept: text/markdown` verfügbar. `/llms.txt` verzeichnet sichtbare Bereiche und Links. `/llms-full.txt` enthält die vollständigen öffentlichen Texte.
 - **Selbst gehostete Schriften:** `Montserrat` und `IBM Plex Mono` lokal eingebettet über `@fontsource` (keine externen Requests).
 - **Impressum & Datenschutz (`/impressum`, `/datenschutz`):** Konfigurierbar über Umgebungsvariablen (`IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, optional `IMPRINT_PHONE`), damit keine Privatadressen im öffentlichen Repository landen.
 - **Datenschutzfreundliche Webanalyse & CMS-Dashboard (optional, selbst gehostetes Umami):** Cookielose Reichweitenmessung über First-Party-Proxy (`/stats/script.js`, `/stats/api/send`) bei gesetzten `UMAMI_INTERNAL_URL` und `UMAMI_WEBSITE_ID`. Keine Drittanbieter-Verbindungen, keine Cookies, server- und clientseitige Respektierung von `DNT`/`Sec-GPC` sowie automatischer Ausschluss von `/cms` und angemeldeten Redakteuren. Mit `UMAMI_API_TOKEN` (oder `UMAMI_USERNAME`/`UMAMI_PASSWORD`) steht unter `/cms/analytics` zusätzlich ein natives Redaktions-Dashboard mit Zeitverlauf, Referrern, Technik-/Länder-Auswertung und direkter Verknüpfung zu allen Inhalten im CMS bereit.
@@ -24,6 +24,15 @@ In der oberen Zeile stehen der Veröffentlichungsstatus, der Speicherstand und d
 ## Strukturierte Daten
 
 Die öffentlichen Seiten liefern JSON-LD direkt im HTML. Die Startseite enthält `WebSite`, sichtbare Bereichs- und Detailseiten eine `BreadcrumbList` und veröffentlichte Beiträge zusätzlich `BlogPosting` mit der vorhandenen Autorenzeile und gegebenenfalls dem Titelbild. Entwürfe, Änderungsvorschauen und ausgeblendete Bereiche erhalten diese Auszeichnung nicht.
+
+Bei exakter Übereinstimmung des Namens mit einem Profil auf der Kontaktseite verlinken Autorenzeile und `author.url` dasselbe öffentliche Profil. Ohne passendes Profil oder echtes Titelbild entfällt die jeweilige optionale Angabe im JSON-LD.
+
+## Öffentliche Auslieferung
+
+- Die Markdown-Adresse folgt der Rubrik des Beitrags. Für andere Rubriken liefert der Server bei öffentlichen Inhalten HTTP 301 und erhält Dateiendung und Query. Jede öffentliche Markdown-Einzelansicht nennt die absolute HTML-Adresse im HTTP-Header `Link` mit `rel="canonical"`. Das Frontmatter bleibt unverändert.
+- Die Startseite verweist auf den vollständigen Markdown-Index. Die Detailansicht verweist auf ihre eigene Markdown-Datei. An derselben URL lassen sich HTML und Markdown mit `Accept` auswählen.
+- Für lokale SVG-Titelbilder erzeugt `/social/<slug>.png` eine PNG-Vorschau für Open Graph und X. Der Server prüft bei jedem Abruf die öffentliche Sichtbarkeit. Schriften und Grafik werden im Speicher verarbeitet. Es gibt keine externen Bildabrufe und keine neuen Uploads. Bei unlesbaren Grafiken oder SVGs über 2 MiB dient `/og-default.png` als Ersatz.
+- Anonyme GET-Anfragen können HTML, Markdown, XML und SVG mit Gzip abrufen. Caches müssen `Vary` für `Accept` und `Accept-Encoding` beachten. CMS, API und private Antworten bleiben von dieser Komprimierung ausgenommen.
 
 ## Schnellstart lokal
 

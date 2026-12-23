@@ -135,19 +135,21 @@ export function formatLlmsIndex(
 	siteUrl = getPublicSiteUrl(),
 	options: LlmsIndexOptions = {}
 ): string {
-	const published = posts.filter((p) => p.status === 'published');
-	const filtered = options.sectionType
-		? published.filter((p) => normalizeContentType(p.type) === options.sectionType)
-		: published;
-
-	const heading = options.sectionType
-		? `# nyxta.dev — ${SECTION_CONFIGS[options.sectionType].label}`
-		: '# nyxta.dev';
+	const activeTypes = options.visibleTypes ?? CONTENT_TYPES;
+	const typesToRender = options.sectionType
+		? activeTypes.filter((type) => type === options.sectionType)
+		: activeTypes;
+	const filtered = posts.filter((post) => post.status === 'published' && typesToRender.includes(normalizeContentType(post.type)));
+	const labels = typesToRender.map((type) => SECTION_CONFIGS[type].label);
+	const overview = labels.length
+		? ` Hier findest du ${new Intl.ListFormat('de').format(labels)}.`
+		: '';
+	const heading = options.sectionType && labels.length ? `# nyxta.dev — ${labels[0]}` : '# nyxta.dev';
 
 	const lines = [
 		heading,
 		'',
-		'> Wissenssammlung und Security-Bibliothek von Cedric und Tom: Beiträge, Glossar, Use Cases, Erkennungsregeln, Vorlagen und Leitfäden. Jeder Inhalt steht als reines Markdown unter `/<bereich>/<slug>.md`, `/posts/<slug>.md` oder per `Accept: text/markdown` bereit.',
+		`> Wissenssammlung von Cedric und Tom zur IT-Sicherheit.${overview} Die Inhalte sind unter ihrer jeweiligen \`.md\`-Adresse oder per \`Accept: text/markdown\` abrufbar.`,
 		'',
 		'## Endpunkte für Agenten',
 		'',
@@ -159,13 +161,6 @@ export function formatLlmsIndex(
 		''
 	];
 
-	const activeTypes: ContentType[] =
-		options.visibleTypes && options.visibleTypes.length > 0
-			? options.visibleTypes
-			: options.visibleTypes
-				? []
-				: [...CONTENT_TYPES];
-
 	if (!options.sectionType) {
 		lines.push('## Bereiche', '');
 		for (const t of activeTypes) {
@@ -176,7 +171,6 @@ export function formatLlmsIndex(
 		lines.push('');
 	}
 
-	const typesToRender: ContentType[] = options.sectionType ? [options.sectionType] : activeTypes;
 	for (const t of typesToRender) {
 		const cfg = SECTION_CONFIGS[t];
 		const group = filtered.filter((p) => normalizeContentType(p.type) === t);
