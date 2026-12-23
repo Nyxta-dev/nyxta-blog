@@ -6,8 +6,11 @@ import { MarkdownManager } from '@tiptap/markdown';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import { Marked } from 'marked';
-import { canReplaceQuote } from '#lib/commentHighlights';
-import { MAX_SUGGESTION_CHARS } from './db';
+import { canReplaceQuote, countQuoteMatches } from '#lib/commentHighlights';
+import { getEditablePostFields } from '#lib/contentModel';
+import { listPostComments, MAX_SUGGESTION_CHARS, type Post } from './db';
+
+export const MAX_QUOTE_CHARS = 280;
 
 // Same content nodes as NotionEditor, so quotes are searched in the text the editor shows.
 const editorExtensions = [
@@ -31,10 +34,39 @@ export function parseEditorDoc(bodyMd: string): ProseMirrorNode {
 
 export const collapseSpaces = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+export function assertQuoteIsUnique(doc: ProseMirrorNode, quote: string): void {
+	if (quote.length > MAX_QUOTE_CHARS) {
+		throw new Error(
+			`Das Zitat ist mit ${quote.length} Zeichen zu lang (maximal ${MAX_QUOTE_CHARS}). Bitte eine kürzere Textstelle wählen.`
+		);
+	}
+	const matches = countQuoteMatches(doc, quote);
+	if (matches === 0) {
+		throw new Error(
+			'Das Zitat kommt im Beitrag nicht vor. Bitte den sichtbaren Text wörtlich und ohne Markdown-Zeichen zitieren.'
+		);
+	}
+	if (matches > 1) {
+		throw new Error(
+			`Das Zitat kommt im Beitrag ${matches}-mal vor. Bitte mehr umgebenden Text zitieren, damit die Stelle eindeutig ist.`
+		);
+	}
+}
+
+/** Applying a suggestion needs one exact match, so no other passage can be replaced by mistake. */
+export function assertQuoteIsReplaceable(doc: ProseMirrorNode, quote: string): void {
+	assertQuoteIsUnique(doc, quote);
+	if (countQuoteMatches(doc, quote, true) === 0) {
+		throw new Error(
+			'Das Zitat weicht in Groß- und Kleinschreibung vom Beitrag ab. Für einen Vorschlag muss es genau übereinstimmen.'
+		);
+	}
+}
+
 /** An editor applies the suggestion with one click, so it must fit the passage exactly as stored. */
 export function assertSuggestionFits(doc: ProseMirrorNode, quote: string, suggestion: string): void {
 	if (!suggestion) {
-		throw new Error('Der Vorschlag ist leer. Bitte einen Ersatztext angeben oder suggestion weglassen.');
+		throw new Error('Der Vorschlag ist leer. Bitte einen Ersatztext angeben oder ihn weglassen.');
 	}
 	if (suggestion.length > MAX_SUGGESTION_CHARS) {
 		throw new Error(
@@ -49,4 +81,35 @@ export function assertSuggestionFits(doc: ProseMirrorNode, quote: string, sugges
 			'Das Zitat reicht über mehrere Absätze oder enthält einen Umbruch oder ein Bild und lässt sich so nicht ersetzen. Bitte je Absatz einen eigenen Vorschlag anlegen.'
 		);
 	}
+}
+
+/** Checks a suggestion for a new comment and returns it as it will be stored. */
+export function checkSuggestion(post: Post, rawQuote: string, rawSuggestion: string): string {
+	const quote = collapseSpaces(rawQuote);
+	if (!quote) throw new Error('Ein Vorschlag braucht ein Zitat, das er ersetzen soll.');
+	const suggestion = collapseSpaces(rawSuggestion);
+	const doc = parseEditorDoc(getEditablePostFields(post).body_md);
+	assertQuoteIsReplaceable(doc, quote);
+	assertSuggestionFits(doc, quote, suggestion);
+	return suggestion;
+}
+
+/** The same for a reply, which replaces the suggestion of an open comment. */
+export async function checkReplySuggestion(
+	post: Post,
+	commentId: string,
+	rawSuggestion: string
+): Promise<string> {
+	const comment = (await listPostComments(post.id)).find((c) => c.id === commentId);
+	if (!comment) throw new Error('Kommentar nicht gefunden.');
+	if (comment.resolved) {
+		throw new Error('Der Kommentar ist schon erledigt. Bitte zuerst wieder öffnen.');
+	}
+	const doc = parseEditorDoc(getEditablePostFields(post).body_md);
+	if (countQuoteMatches(doc, comment.quote) > 1) {
+		throw new Error(
+			'Die Textstelle dieses Kommentars kommt im Beitrag mehrmals vor. Bitte für den Vorschlag einen neuen Kommentar mit mehr umgebendem Text anlegen.'
+		);
+	}
+	return checkSuggestion(post, comment.quote, rawSuggestion);
 }

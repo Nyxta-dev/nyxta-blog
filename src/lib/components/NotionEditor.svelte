@@ -768,9 +768,13 @@
 		node.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
 	}
 
-	export function replaceCommentQuote(quote: string, suggestion: string): boolean {
+	export function replaceCommentQuote(
+		quote: string,
+		suggestion: string,
+		exactlyOnce: boolean
+	): boolean {
 		if (!editor) return false;
-		const replaced = replaceQuoteInEditor(editor, quote, suggestion);
+		const replaced = replaceQuoteInEditor(editor, quote, suggestion, exactlyOnce);
 		if (replaced) {
 			syncActiveState(editor);
 		}

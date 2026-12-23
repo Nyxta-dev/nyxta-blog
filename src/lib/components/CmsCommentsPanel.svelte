@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { PostComment, PostCommentCategory } from '#lib/server/db';
 	import { collabColorForHandle } from '#lib/collabClient';
+	import { wordChange } from '#lib/wordChange';
 
 	let {
 		comments,
@@ -14,6 +15,7 @@
 		spellcheckRunning = false,
 		canRunSpellcheck = false,
 		applyingSuggestionId = null,
+		errorNotice = '',
 		onClose,
 		onClearQuote,
 		onCreateComment,
@@ -35,10 +37,12 @@
 		spellcheckRunning?: boolean;
 		canRunSpellcheck?: boolean;
 		applyingSuggestionId?: string | null;
+		/** Repeated here on small screens, where the panel covers the page's own notice. */
+		errorNotice?: string;
 		onClose: () => void;
 		onClearQuote: () => void;
-		onCreateComment: (quote: string, body: string) => Promise<boolean>;
-		onReplyComment: (commentId: string, body: string) => Promise<boolean>;
+		onCreateComment: (quote: string, body: string, suggestion?: string) => Promise<boolean>;
+		onReplyComment: (commentId: string, body: string, suggestion?: string) => Promise<boolean>;
 		onToggleResolve: (commentId: string, resolved: boolean) => Promise<void>;
 		onDeleteComment: (commentId: string) => Promise<void>;
 		onJumpToQuote: (commentId: string) => void;
@@ -54,13 +58,31 @@
 		return 'Rechtschreibung';
 	}
 
+	/** Quotes are cut at this length, so a longer passage cannot be replaced as a whole. */
+	const MAX_QUOTE_CHARS = 280;
+
+	function suggestionSource(comment: PostComment): string {
+		const reply = comment.replies.findLast((r) => r.suggestion === comment.suggestion);
+		const author = reply ?? comment;
+		const ai = reply ? reply.ai : comment.kind === 'spellcheck';
+		return `Vorschlag von ${author.author_name}${ai ? ' (KI)' : author.via_connector ? ' (über Konnektor)' : ''}`;
+	}
+
+	/** Closing the field keeps a typed wording as the comment text if there is none yet. */
+	function keepWording(text: string, wording: string, original: string): string {
+		return text.trim() || wording === original ? text : wording;
+	}
+
 	let filter = $state<'open' | 'resolved'>('open');
 	let draft = $state('');
+	/** null while the field for a new wording is closed. */
+	let suggestionDraft = $state<string | null>(null);
 	let composerEl: HTMLTextAreaElement | undefined = $state();
 	let listEl: HTMLDivElement | undefined = $state();
 
 	let replyOpenFor = $state<string | null>(null);
 	let replyDraft = $state('');
+	let replySuggestion = $state<string | null>(null);
 	let replyBusy = $state(false);
 	let askingFor = $state<string | null>(null);
 	let confirmDeleteFor = $state<string | null>(null);
@@ -84,24 +106,22 @@
 
 	async function handleCreateSubmit() {
 		const clean = draft.trim();
-		if (!clean || submitting) return;
-		const ok = await onCreateComment(pendingQuote, clean);
+		if ((!clean && !suggestionDraft?.trim()) || submitting) return;
+		const ok = await onCreateComment(pendingQuote, clean, suggestionDraft ?? undefined);
 		if (ok) {
 			draft = '';
+			suggestionDraft = null;
 			filter = 'open';
 		}
 	}
 
 	async function handleReplySubmit(commentId: string) {
 		const clean = replyDraft.trim();
-		if (!clean || replyBusy) return;
+		if ((!clean && !replySuggestion?.trim()) || replyBusy) return;
 		replyBusy = true;
 		try {
-			const ok = await onReplyComment(commentId, clean);
-			if (ok) {
-				replyDraft = '';
-				replyOpenFor = null;
-			}
+			const ok = await onReplyComment(commentId, clean, replySuggestion ?? undefined);
+			if (ok) closeReply();
 		} finally {
 			replyBusy = false;
 		}
@@ -113,29 +133,54 @@
 		askingFor = commentId;
 		try {
 			const saved = await onAskClaude(commentId, clean);
-			if (saved && replyOpenFor === commentId) {
-				replyDraft = '';
-				replyOpenFor = null;
-			}
+			if (saved && replyOpenFor === commentId) closeReply();
 		} finally {
 			askingFor = null;
 		}
 	}
 
-	function autofocus(node: HTMLInputElement) {
+	function autofocus(node: HTMLElement) {
 		node.focus();
 	}
 
+	function closeReply() {
+		replyOpenFor = null;
+		replyDraft = '';
+		replySuggestion = null;
+	}
+
 	function openReply(commentId: string) {
-		if (replyOpenFor === commentId) {
-			replyOpenFor = null;
-			replyDraft = '';
+		closeReply();
+		replyOpenFor = commentId;
+		confirmDeleteFor = null;
+	}
+
+	function dropSuggestion() {
+		if (suggestionDraft === null) return;
+		draft = keepWording(draft, suggestionDraft, suggestionQuote);
+		suggestionDraft = null;
+	}
+
+	function toggleReplySuggestion(comment: PostComment) {
+		const original = comment.suggestion ?? comment.quote;
+		if (replySuggestion === null) {
+			replySuggestion = original;
 		} else {
-			replyOpenFor = commentId;
-			replyDraft = '';
-			confirmDeleteFor = null;
+			replyDraft = keepWording(replyDraft, replySuggestion, original);
+			replySuggestion = null;
 		}
 	}
+
+	let suggestionQuote = '';
+	$effect(() => {
+		const quote = pendingQuote;
+		untrack(() => {
+			// A rewritten wording survives marking the passage again.
+			if (!quote) dropSuggestion();
+			else if (suggestionDraft === suggestionQuote) suggestionDraft = quote;
+		});
+		suggestionQuote = quote;
+	});
 
 	$effect(() => {
 		const nonce = composerFocusNonce;
@@ -164,6 +209,24 @@
 	});
 </script>
 
+{#snippet suggestionField(id: string, value: string, update: (next: string) => void, submit: () => void)}
+	<label for={id} class="cm-suggestion-field-label">Neue Formulierung für die Stelle</label>
+	<textarea
+		{id}
+		class="cm-textarea"
+		rows="3"
+		use:autofocus
+		{value}
+		oninput={(e) => update(e.currentTarget.value)}
+		onkeydown={(e) => {
+			if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+				e.preventDefault();
+				submit();
+			}
+		}}
+	></textarea>
+{/snippet}
+
 <aside class="comments-panel" aria-label="Redaktionskommentare">
 	<header class="cm-head">
 		<div class="cm-head-left">
@@ -186,6 +249,10 @@
 			</svg>
 		</button>
 	</header>
+
+	{#if errorNotice}
+		<p class="cm-error">{errorNotice}</p>
+	{/if}
 
 	<div class="cm-tabs" role="tablist" aria-label="Kommentarfilter">
 		<button
@@ -266,7 +333,9 @@
 			rows="3"
 			bind:value={draft}
 			placeholder={pendingQuote
-				? 'Anmerkung zur markierten Stelle …'
+				? suggestionDraft === null
+					? 'Anmerkung zur markierten Stelle …'
+					: 'Begründung (freiwillig) …'
 				: 'Kommentar für die Redaktion …'}
 			onkeydown={(e) => {
 				if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -275,12 +344,35 @@
 				}
 			}}
 		></textarea>
+		{#if suggestionDraft !== null}
+			{@render suggestionField(
+				'cm-new-suggestion',
+				suggestionDraft,
+				(next) => (suggestionDraft = next),
+				() => void handleCreateSubmit()
+			)}
+		{/if}
 		<div class="cm-composer-foot">
-			<span class="cm-shortcut"><kbd class="kbd">Strg</kbd> + <kbd class="kbd">Enter</kbd></span>
+			{#if !pendingQuote}
+				<span class="cm-shortcut"><kbd class="kbd">Strg</kbd> + <kbd class="kbd">Enter</kbd></span>
+			{:else if pendingQuote.length < MAX_QUOTE_CHARS}
+				<button
+					type="button"
+					class="cm-action-link"
+					onclick={() => {
+						if (suggestionDraft === null) suggestionDraft = pendingQuote;
+						else dropSuggestion();
+					}}
+				>
+					{suggestionDraft === null ? 'Text vorschlagen' : 'Ohne Vorschlag'}
+				</button>
+			{:else}
+				<span class="cm-shortcut">Für einen Textvorschlag bitte eine kürzere Stelle markieren.</span>
+			{/if}
 			<button
 				type="submit"
 				class="cm-submit-btn"
-				disabled={!draft.trim() || submitting}
+				disabled={(!draft.trim() && !suggestionDraft?.trim()) || submitting}
 			>
 				{submitting ? 'Sendet …' : 'Kommentieren'}
 			</button>
@@ -303,6 +395,7 @@
 		{:else}
 			<div class="cm-list">
 				{#each visibleComments as comment (comment.id)}
+					{@const firstReplaced = comment.replies.find((r) => r.suggestion)?.replaced_suggestion}
 					<article
 						class="cm-card"
 						class:cm-card--spellcheck={comment.kind === 'spellcheck'}
@@ -401,17 +494,28 @@
 						{/if}
 
 						{#if comment.suggestion}
+							{@const change = wordChange(comment.quote, comment.suggestion)}
 							<div class="cm-suggestion">
-								<span class="cm-suggestion-label">
-									{comment.replies.some((r) => r.ai && r.suggestion === comment.suggestion)
-										? 'Vorschlag von Claude (KI)'
-										: 'Vorschlag'}
+								<span class="cm-suggestion-label">{suggestionSource(comment)}</span>
+								<span class="cm-suggestion-text">
+									{change.start}
+									{#if change.removed}
+										<del><span class="sr-only">Bisher: </span>{change.removed}</del>
+									{/if}
+									{#if change.added}
+										<ins><span class="sr-only">Neu: </span>{change.added}</ins>
+									{/if}
+									{change.end}
 								</span>
-								<span class="cm-suggestion-text">„{comment.suggestion}“</span>
 							</div>
 						{/if}
 
-						<p class="cm-body">{comment.body}</p>
+						{#if comment.body}
+							<p class="cm-body">{comment.body}</p>
+						{/if}
+						{#if firstReplaced}
+							<p class="cm-reply-body">Ursprünglicher Vorschlag: „{firstReplaced}“</p>
+						{/if}
 
 						{#if comment.resolved && comment.resolved_by}
 							<p class="cm-resolved-meta">Erledigt von {comment.resolved_by}</p>
@@ -436,18 +540,24 @@
 												<span class="cm-time">über Konnektor</span>
 											{/if}
 										</div>
-										<p class="cm-reply-body">{reply.body}</p>
+										{#if reply.body}
+											<p class="cm-reply-body">{reply.body}</p>
+										{/if}
+										{#if reply.suggestion}
+											<p class="cm-reply-body">Vorschlag: „{reply.suggestion}“</p>
+										{/if}
 									</div>
 								{/each}
 							</div>
 						{/if}
 
 						{#if replyOpenFor === comment.id}
-							{@const canAskClaude = Boolean(onAskClaude && comment.quote && !comment.resolved)}
+							{@const canSuggest = Boolean(comment.quote && !comment.resolved)}
+							{@const canAskClaude = Boolean(onAskClaude && canSuggest && replySuggestion === null)}
 							{@const busy = replyBusy || askingFor === comment.id}
 							<form
 								class="cm-reply-form"
-								class:cm-reply-form--ask={canAskClaude}
+								class:cm-reply-form--wrap={canSuggest}
 								onsubmit={(e) => {
 									e.preventDefault();
 									void handleReplySubmit(comment.id);
@@ -460,20 +570,37 @@
 									class="cm-reply-input"
 									use:autofocus
 									bind:value={replyDraft}
-									placeholder="Antworten …"
+									placeholder={replySuggestion === null ? 'Antworten …' : 'Begründung (freiwillig) …'}
 									disabled={busy}
 									onkeydown={(e) => {
 										if (e.key === 'Escape') {
 											e.preventDefault();
-											replyOpenFor = null;
-											replyDraft = '';
+											closeReply();
 										}
 									}}
 								/>
+								{#if replySuggestion !== null}
+									{@render suggestionField(
+										`cm-reply-suggestion-${comment.id}`,
+										replySuggestion,
+										(next) => (replySuggestion = next),
+										() => void handleReplySubmit(comment.id)
+									)}
+								{/if}
+								{#if canSuggest}
+									<button
+										type="button"
+										class="cm-action-link cm-reply-suggest"
+										disabled={busy}
+										onclick={() => toggleReplySuggestion(comment)}
+									>
+										{replySuggestion === null ? 'Text vorschlagen' : 'Ohne Vorschlag'}
+									</button>
+								{/if}
 								<button
 									type="submit"
 									class="cm-reply-send"
-									disabled={!replyDraft.trim() || busy}
+									disabled={(!replyDraft.trim() && !replySuggestion?.trim()) || busy}
 								>
 									Senden
 								</button>
@@ -1027,6 +1154,15 @@
 		word-break: break-word;
 	}
 
+	.cm-suggestion-text del {
+		color: var(--ink-secondary);
+	}
+
+	.cm-suggestion-text ins {
+		font-weight: 600;
+		text-underline-offset: 2px;
+	}
+
 	.cm-quote-text {
 		font-size: 12px;
 		line-height: 1.4;
@@ -1135,12 +1271,31 @@
 		margin-top: 2px;
 	}
 
-	.cm-reply-form--ask {
+	.cm-reply-form--wrap {
 		flex-wrap: wrap;
 	}
 
-	.cm-reply-form--ask .cm-reply-input {
+	.cm-reply-form--wrap .cm-reply-input {
 		flex-basis: 100%;
+	}
+
+	.cm-reply-suggest {
+		margin-right: auto;
+	}
+
+	.cm-suggestion-field-label {
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+	}
+
+	.cm-error {
+		display: none;
+		padding: 8px 12px;
+		border-bottom: 1px solid var(--line-hairline);
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--status-danger);
 	}
 
 	.cm-reply-input {
@@ -1207,6 +1362,10 @@
 			z-index: 46;
 			width: min(340px, 90vw);
 			box-shadow: var(--shadow-popover);
+		}
+
+		.cm-error {
+			display: block;
 		}
 	}
 </style>

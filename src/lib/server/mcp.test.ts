@@ -17,6 +17,7 @@ import {
 	listPostComments,
 	replaceOpenSpellcheckComments,
 	savePostDraftRevision,
+	setPostCommentResolved,
 	type Post
 } from './db';
 
@@ -218,6 +219,35 @@ describe('/mcp comment tools', () => {
 		expect(await suggest('Neu', 'Zeile. Zweiter')).toContain('mehrere Absätze');
 		expect(await listPostComments(post.id)).toEqual([]);
 		expect(await suggest('x'.repeat(280), 'Der Sensor')).toBeUndefined();
+	});
+
+	it('lets a reply replace the suggestion, with the same checks', async () => {
+		const post = await draft('Der Sensor läuft.');
+		const { data: comment } = await callTool('add_comment', {
+			post_id: post.id,
+			quote: 'Der Sensor',
+			body: 'Genauer',
+			suggestion: 'Der Zeek-Sensor'
+		});
+		const reply = (suggestion?: string) =>
+			callTool('reply_to_comment', {
+				post_id: post.id,
+				comment_id: comment.id,
+				body: 'Besser so',
+				suggestion
+			});
+		expect((await reply('Der Sensor')).error).toContain('gleich dem Zitat');
+		expect((await reply()).data.suggestion).toBe('Der Zeek-Sensor');
+		expect((await reply('Der  Fühler')).data).toMatchObject({
+			suggestion: 'Der Fühler',
+			replies: [
+				{ body: 'Besser so' },
+				{ suggestion: 'Der Fühler', replaced_suggestion: 'Der Zeek-Sensor', via_connector: true }
+			]
+		});
+		await setPostCommentResolved(post.id, comment.id, true, 'Tom');
+		expect((await reply('Der Taster')).error).toContain('schon erledigt');
+		expect((await getPostById(post.id))?.body_md).toBe(post.body_md);
 	});
 
 	it('reads and checks the update draft of a published post', async () => {

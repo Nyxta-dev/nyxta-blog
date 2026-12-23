@@ -219,6 +219,8 @@ export interface PostCommentReply {
 	ai?: boolean;
 	/** The wording this reply proposed; the latest one is also the comment's `suggestion`. */
 	suggestion?: string;
+	/** The comment's suggestion that this reply's `suggestion` took over from. */
+	replaced_suggestion?: string;
 	created_at: string;
 }
 
@@ -2729,9 +2731,12 @@ function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
 			...(r.via_connector === true ? { via_connector: true } : {}),
 			...(r.ai === true ? { ai: true } : {}),
 			...(typeof r.suggestion === 'string' ? { suggestion: r.suggestion } : {}),
+			...(typeof r.replaced_suggestion === 'string'
+				? { replaced_suggestion: r.replaced_suggestion }
+				: {}),
 			created_at: String(r.created_at || new Date().toISOString())
 		}))
-		.filter((r) => r.id && r.body);
+		.filter((r) => r.id && (r.body || 'suggestion' in r));
 }
 
 function normalizeCommentKind(raw: unknown): PostCommentKind {
@@ -2828,11 +2833,11 @@ export async function createPostComment(input: {
 }): Promise<PostComment> {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
-	if (!body) throw new Error('Kommentar darf nicht leer sein');
+	const suggestion = normalizeCommentSuggestion(input.suggestion);
+	if (!body && !suggestion) throw new Error('Kommentar darf nicht leer sein');
 	const quote = (input.quote || '').replace(/\s+/g, ' ').trim().slice(0, 280);
 	const kind = normalizeCommentKind(input.kind);
 	const category = normalizeCommentCategory(input.category);
-	const suggestion = normalizeCommentSuggestion(input.suggestion);
 	const viaConnector = input.via_connector === true;
 	const id = crypto.randomBytes(10).toString('hex');
 	const now = new Date().toISOString();
@@ -3010,9 +3015,9 @@ export async function addPostCommentReply(
 ): Promise<PostComment | null> {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
-	if (!body) throw new Error('Antwort darf nicht leer sein');
-	const now = new Date().toISOString();
 	const suggestion = normalizeCommentSuggestion(input.suggestion);
+	if (!body && !suggestion) throw new Error('Antwort darf nicht leer sein');
+	const now = new Date().toISOString();
 	const reply: PostCommentReply = {
 		id: crypto.randomBytes(8).toString('hex'),
 		author_name: input.author_name,
@@ -3030,6 +3035,7 @@ export async function addPostCommentReply(
 		const idx = list.findIndex((c) => c.id === commentId && c.post_id === postId);
 		if (idx === -1) return null;
 		const existing = list[idx];
+		if (suggestion && existing.suggestion) reply.replaced_suggestion = existing.suggestion;
 		const replies = [...normalizeCommentReplies(existing.replies).slice(-99), reply];
 		const updated: PostComment = {
 			...existing,
@@ -3046,12 +3052,16 @@ export async function addPostCommentReply(
 	// One statement, so replies that arrive at the same time do not overwrite each other.
 	const res = await getPool().query(
 		`UPDATE post_comments
-		 SET replies = (CASE WHEN jsonb_array_length(replies) >= 100 THEN replies - 0 ELSE replies END) || $1::jsonb,
+		 SET replies = (CASE WHEN jsonb_array_length(replies) >= 100 THEN replies - 0 ELSE replies END)
+		       || jsonb_build_array($1::jsonb || CASE
+		            WHEN $2::text IS NOT NULL AND suggestion IS NOT NULL
+		            THEN jsonb_build_object('replaced_suggestion', suggestion)
+		            ELSE '{}'::jsonb END),
 		     suggestion = COALESCE($2::text, suggestion),
 		     updated_at = NOW()
 		 WHERE id = $3 AND post_id = $4
 		 RETURNING *`,
-		[JSON.stringify([reply]), suggestion, commentId, postId]
+		[JSON.stringify(reply), suggestion, commentId, postId]
 	);
 	return res.rows[0] ? mapPgComment(res.rows[0]) : null;
 }

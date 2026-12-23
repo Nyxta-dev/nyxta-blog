@@ -11,7 +11,12 @@ import {
 	MAX_TASK_CHARS,
 	releaseRequest
 } from '#lib/server/commentAssistant';
-import { assertSuggestionFits, collapseSpaces, parseEditorDoc } from '#lib/server/commentQuotes';
+import {
+	assertQuoteIsReplaceable,
+	assertSuggestionFits,
+	collapseSpaces,
+	parseEditorDoc
+} from '#lib/server/commentQuotes';
 import { addPostCommentReply, getPostById, listPostComments } from '#lib/server/db';
 import { SpellcheckError } from '#lib/server/spellcheck';
 
@@ -83,6 +88,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		let suggestionRejected = false;
 		if (suggestion !== null) {
 			try {
+				if (comment.kind !== 'spellcheck') assertQuoteIsReplaceable(doc, comment.quote);
 				assertSuggestionFits(doc, comment.quote, suggestion);
 			} catch {
 				suggestion = null;
