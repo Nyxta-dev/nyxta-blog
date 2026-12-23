@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { POST as createToken } from '../../routes/api/tokens/+server';
 import { DELETE as revokeToken } from '../../routes/api/tokens/[id]/+server';
 import { fallback } from '../../routes/mcp/+server';
@@ -11,10 +11,12 @@ import {
 	createPost,
 	createPostComment,
 	deleteApiToken,
+	getPostById,
 	getSession,
 	listApiTokens,
 	listPostComments,
-	savePostDraftRevision
+	savePostDraftRevision,
+	type Post
 } from './db';
 
 const tom = { author_name: 'Tom', author_handle: 'tom' };
@@ -202,5 +204,147 @@ describe('/mcp comment tools', () => {
 		const add = (quote: string) => callTool('add_comment', { post_id: post.id, quote, body: 'x' });
 		expect((await add('Alter Text')).error).toBeTruthy();
 		expect((await add('Neuer Text')).error).toBeUndefined();
+	});
+});
+
+describe('/mcp taxonomy tools', () => {
+	let writer = '';
+	const call = (name: string, args: Record<string, unknown> = {}) => callTool(name, args, writer);
+	const published = (title: string, more: Partial<Post> = {}) =>
+		createPost({
+			title,
+			excerpt: '',
+			body_md: 'Text',
+			topic: 'SOC',
+			status: 'published',
+			...cedric,
+			...more
+		});
+
+	beforeAll(async () => {
+		writer = (await issueApiToken(tom, 'Inhalte', 'content')).token;
+	});
+
+	it('offers write tools only to tokens with the wider scope', async () => {
+		const names = async (bearer: string) => {
+			const res = await send(`Bearer ${bearer}`, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+			return (await res.json()).result.tools.map((t: { name: string }) => t.name);
+		};
+		expect(await names(token)).not.toContain('create_topic');
+		expect(await names(writer)).toEqual(expect.arrayContaining(['create_topic', 'link_posts']));
+	});
+
+	it('creates glossary terms only as drafts and refuses duplicates', async () => {
+		const input = { title: 'Alarmmüdigkeit', short: 'Abstumpfen durch Alarme.', topic: 'soc' };
+		const created = await call('create_glossary_term', {
+			...input,
+			aliases: ['Alert-Müdigkeit'],
+			en_term: 'alert fatigue'
+		});
+		expect(await getPostById(created.data.id)).toMatchObject({
+			type: 'glossar',
+			status: 'draft',
+			topic: 'SOC',
+			...tom,
+			meta: { short: input.short, aliases: ['Alert-Müdigkeit'], en_term: 'alert fatigue' }
+		});
+		for (const title of ['ALARMMÜDIGKEIT', 'alert-müdigkeit', 'Alert Fatigue']) {
+			expect((await call('create_glossary_term', { ...input, title })).error).toContain(
+				`ID ${created.data.id}`
+			);
+		}
+		expect(
+			(await call('create_glossary_term', { ...input, title: 'Neu', topic: 'Unbekannt' })).error
+		).toContain('SOC');
+		expect(
+			(await call('create_glossary_term', { ...input, title: 'Neu', aliases: ['neu'] })).error
+		).toContain('mehrfach');
+		expect((await call('find_glossary_terms', { query: 'FATIGUE' })).data).toHaveLength(1);
+	});
+
+	it('changes only the named glossary field and keeps the live version', async () => {
+		const post = await published('SIEM', {
+			type: 'glossar',
+			tags: ['Splunk'],
+			meta: { short: 'Alt', aliases: ['Logplattform'], en_term: 'Security Information' }
+		});
+		expect((await call('update_glossary_term', { post_id: post.id, aliases: ['siem'] })).error).toContain(
+			'mehrfach'
+		);
+		expect(
+			(await call('update_glossary_term', { post_id: post.id, aliases: ['Dup', 'dup'] })).error
+		).toContain('mehrfach');
+		await call('update_glossary_term', { post_id: post.id, short: 'Neu', en_term: '' });
+		const stored = (await getPostById(post.id))!;
+		expect(stored.meta).toEqual(post.meta);
+		expect(stored.draft_revision).toMatchObject({
+			title: 'SIEM',
+			tags: ['Splunk'],
+			body_md: 'Text',
+			meta: { short: 'Neu', aliases: ['Logplattform'] }
+		});
+		expect(stored.draft_revision?.meta.en_term).toBeUndefined();
+	});
+
+	it('links posts, hints at unpublished targets and refuses invalid ones', async () => {
+		const post = await published('Quelle');
+		const live = await published('Mein Beitrag');
+		const hidden = await draft('x');
+		const linked = await call('link_posts', {
+			post_id: post.id,
+			add: ['Mein Beitrag', hidden.slug]
+		});
+		expect(linked.data.hint).toContain(hidden.slug);
+		expect(linked.data.hint).not.toContain(live.slug);
+		expect((await call('link_posts', { post_id: post.id, add: ['gibt-es-nicht'] })).error).toBeTruthy();
+		expect((await call('link_posts', { post_id: post.id, add: [post.slug] })).error).toBeTruthy();
+		await call('link_posts', { post_id: post.id, remove: [hidden.slug] });
+		const stored = (await getPostById(post.id))!;
+		expect(stored.related).toEqual([]);
+		expect(stored.draft_revision?.related).toEqual([live.slug]);
+	});
+
+	it('reuses topics and syncs new ones to Git as the token owner', async () => {
+		const post = await draft('x');
+		expect((await call('set_post_topic', { post_id: post.id, topic: 'Kochen' })).error).toContain('SOC');
+		expect((await call('create_topic', { name: 'netzwerk' })).error).toContain('„Netzwerk“');
+
+		const bodies: string[] = [];
+		vi.stubEnv('GIT_SYNC_REPO', 'test/content');
+		vi.stubEnv('GIT_SYNC_TOKEN', 'test-token');
+		vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+			if (init?.body) bodies.push(String(init.body));
+			return init?.method === 'PUT'
+				? Response.json({ content: { sha: 'a' }, commit: { html_url: 'http://localhost' } })
+				: new Response('{}', { status: 404 });
+		});
+		try {
+			await call('create_topic', { name: 'Threat Intelligence' });
+			await call('set_post_topic', { post_id: post.id, topic: 'threat intelligence' });
+		} finally {
+			vi.unstubAllGlobals();
+			vi.unstubAllEnvs();
+		}
+		expect(bodies).toHaveLength(2);
+		for (const body of bodies) expect(JSON.parse(body).message).toContain('tom');
+		expect(await getPostById(post.id)).toMatchObject({
+			topic: 'Threat Intelligence',
+			title: post.title,
+			body_md: 'x'
+		});
+	});
+
+	it('reuses tag spellings, reports new tags and refuses too many', async () => {
+		await published('Mit Tag', { tags: ['CrowdSec'] });
+		const post = await draft('x');
+		const update = (args: object) => call('update_post_tags', { post_id: post.id, ...args });
+		expect((await update({ add: ['crowdsec', 'Eigenbau'] })).data).toMatchObject({
+			tags: ['CrowdSec', 'Eigenbau'],
+			new_tags: ['Eigenbau']
+		});
+		const many = Array.from({ length: 11 }, (_, i) => `Tag ${i}`);
+		expect((await update({ add: many })).error).toContain('12');
+		await update({ remove: ['eigenbau'] });
+		expect((await getPostById(post.id))?.tags).toEqual(['CrowdSec']);
 	});
 });

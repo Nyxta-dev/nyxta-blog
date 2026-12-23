@@ -195,8 +195,12 @@ export interface SessionRecord {
 	expires_at: string;
 }
 
+export type ApiTokenScope = 'comments' | 'content';
+
 export interface ApiTokenRecord {
 	id: string;
+	/** `content` additionally allows glossary, link, topic and tag changes. */
+	scope: ApiTokenScope;
 	token_hash: string;
 	name: string;
 	author_name: string;
@@ -525,7 +529,9 @@ function readLocalStore(): LocalStoreFile {
 		uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
 		repoAssets: Array.isArray(parsed.repoAssets) ? parsed.repoAssets : [],
 		sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-		apiTokens: Array.isArray(parsed.apiTokens) ? parsed.apiTokens : [],
+		apiTokens: Array.isArray(parsed.apiTokens)
+			? parsed.apiTokens.map((t) => ({ ...t, scope: normalizeApiTokenScope(t.scope) }))
+			: [],
 		comments: Array.isArray(parsed.comments) ? parsed.comments : []
 	};
 }
@@ -713,6 +719,7 @@ async function ensureInitialized(): Promise<void> {
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 
+			ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'comments';
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'comment';
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS category TEXT;
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion TEXT;
@@ -2592,9 +2599,14 @@ export async function deleteSession(hashedId: string): Promise<void> {
 // Personal access tokens (only valid for /mcp)
 // ============================================================================
 
+export function normalizeApiTokenScope(raw: unknown): ApiTokenScope {
+	return raw === 'content' ? 'content' : 'comments';
+}
+
 function mapPgApiToken(row: Record<string, unknown>): ApiTokenRecord {
 	return {
 		id: String(row.id),
+		scope: normalizeApiTokenScope(row.scope),
 		token_hash: String(row.token_hash),
 		name: String(row.name),
 		author_name: String(row.author_name),
@@ -2619,8 +2631,8 @@ export async function createApiToken(token: ApiTokenRecord): Promise<void> {
 	const db = getPool();
 	await db.query('DELETE FROM api_tokens WHERE expires_at < NOW()');
 	await db.query(
-		`INSERT INTO api_tokens (id, token_hash, name, author_name, author_handle, created_at, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		`INSERT INTO api_tokens (id, token_hash, name, author_name, author_handle, created_at, expires_at, scope)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		[
 			token.id,
 			token.token_hash,
@@ -2628,7 +2640,8 @@ export async function createApiToken(token: ApiTokenRecord): Promise<void> {
 			token.author_name,
 			token.author_handle,
 			token.created_at,
-			token.expires_at
+			token.expires_at,
+			token.scope
 		]
 	);
 }

@@ -960,7 +960,10 @@
 		return savePost(undefined, { autosave: true });
 	}
 
+	let requestedPostId: number | null = null;
+
 	async function requestSelectPost(post: Post) {
+		requestedPostId = post.id;
 		if (post.id === selectedId) {
 			sidebarOpen = false;
 			return;
@@ -968,7 +971,21 @@
 		sidebarOpen = false;
 		const ok = await flushBeforeSwitch();
 		if (!ok) return;
-		loadPostIntoEditor(post);
+		const current = await fetchCurrentPost(post);
+		if (requestedPostId === post.id) loadPostIntoEditor(current);
+	}
+
+	/** The sidebar copy can be outdated when a colleague or the connector changed the post meanwhile. */
+	async function fetchCurrentPost(post: Post): Promise<Post> {
+		try {
+			const res = await fetch(`/api/posts/${post.id}`);
+			if (!res.ok) return post;
+			const { post: current } = (await res.json()) as { post: Post };
+			posts = posts.map((p) => (p.id === current.id ? current : p));
+			return current;
+		} catch {
+			return post;
+		}
 	}
 
 	function requestCreateNewPost(
@@ -1104,16 +1121,22 @@
 				}
 				if (collabSynced) dirty = true;
 			},
-			onSaved: ({ post: savedPost, savedBy }) => {
+			onSaved: ({ post: savedPost, savedBy, connectorFields }) => {
 				posts = posts.map((p) => (p.id === savedPost.id ? savedPost : p));
 				if (selectedId === savedPost.id) {
 					const editable = getEditablePostFields(savedPost);
 					slug = editable.slug;
 					folderId = editable.folder_id;
+					if (connectorFields?.includes('topic')) topic = editable.topic;
+					if (connectorFields?.includes('tags')) tags = normalizeTags(editable.tags);
+					if (connectorFields?.includes('related')) related = editable.related;
+					if (connectorFields?.includes('meta')) contentMeta = editable.meta;
 					lastSavedAt = hasUpdateDraft(savedPost)
 						? savedPost.draft_revision.updated_at
 						: savedPost.updated_at;
+					// A connector save does not contain local edits that are still waiting for autosave.
 					if (
+						!(connectorFields && localDirty) &&
 						bodyMd === editable.body_md &&
 						title === editable.title &&
 						excerpt === editable.excerpt &&
@@ -1125,7 +1148,9 @@
 						clearLocalDraft(savedPost.id);
 						restorableDraft = null;
 					}
-					if (savedBy !== data.session.author_name) {
+					if (connectorFields) {
+						statusNotice = `Über Konnektor geändert von ${savedBy}`;
+					} else if (savedBy !== data.session.author_name) {
 						statusNotice = hasUpdateDraft(savedPost)
 							? `Änderungsentwurf gespeichert von ${savedBy}`
 							: `Gespeichert von ${savedBy}`;
@@ -1558,6 +1583,8 @@
 		const sentCoverImage = coverImage;
 		const sentCoverCaption = coverCaption;
 		const sentSlug = slug || slugify(title);
+		const sentRelated = related;
+		const sentMeta = contentMeta;
 		const sentStatus = targetStatus ?? contentStatus;
 
 		let draftAction: 'save' | 'publish' | undefined;
@@ -1594,10 +1621,10 @@
 					reviewed_at: reviewedAt || null,
 					review_interval: reviewInterval || null,
 					license: license || defaultLicenseForType(contentType),
-					related,
+					related: sentRelated,
 					sources,
 					ai_assist: aiAssist || null,
-					meta: contentMeta,
+					meta: sentMeta,
 					autosave: Boolean(options.autosave),
 					...(draftAction ? { draft_action: draftAction } : {})
 				})
@@ -1634,6 +1661,8 @@
 					excerpt !== sentExcerpt ||
 					topic !== sentTopic ||
 					!tagsEqual(tags, sentTags) ||
+					related !== sentRelated ||
+					contentMeta !== sentMeta ||
 					folderId !== sentFolderId ||
 					coverImage !== sentCoverImage ||
 					coverCaption !== sentCoverCaption;

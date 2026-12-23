@@ -1,6 +1,9 @@
 import * as Y from 'yjs';
 import type { Post, PostComment } from './db';
 import { getEditablePostFields } from '#lib/contentModel';
+import type { ConnectorField } from '#lib/collabClient';
+
+export type { ConnectorField };
 
 export interface CollabPeerSummary {
 	clientId: number;
@@ -455,7 +458,8 @@ class CollabHub {
 		return { ok: true };
 	}
 
-	notifySaved(post: Post, savedBy: string) {
+	/** `connectorFields`: fields changed outside the editor, which open editors must take over. */
+	notifySaved(post: Post, savedBy: string, connectorFields?: ConnectorField[]) {
 		const room = this.rooms.get(post.id);
 		if (!room) return;
 		const seed = toSeedPost(post);
@@ -470,7 +474,22 @@ class CollabHub {
 			this.resetRoom(post.id, 'external_update');
 			return;
 		}
-		this.broadcast(room, 'saved', { post, savedBy });
+		if (room.seeded && connectorFields) this.writeSharedMeta(room, seed, connectorFields);
+		this.broadcast(room, 'saved', { post, savedBy, connectorFields });
+	}
+
+	/** Topic and tags also live in the shared Yjs meta map, which would otherwise restore old values. */
+	private writeSharedMeta(room: CollabRoom, seed: CollabSeedPost, fields: ConnectorField[]) {
+		if (!fields.includes('topic') && !fields.includes('tags')) return;
+		const before = Y.encodeStateVector(room.ydoc);
+		const meta = room.ydoc.getMap('meta');
+		room.ydoc.transact(() => {
+			if (fields.includes('topic')) meta.set('topic', seed.topic);
+			if (fields.includes('tags')) meta.set('tags', JSON.stringify(seed.tags));
+		});
+		this.broadcast(room, 'update', {
+			update: encodeBase64(Y.encodeStateAsUpdate(room.ydoc, before))
+		});
 	}
 
 	notifyCommentsChanged(postId: number, comments: PostComment[]) {

@@ -5,6 +5,7 @@
 	interface TokenInfo {
 		id: string;
 		name: string;
+		scope: 'comments' | 'content';
 		created_at: string;
 		expires_at: string;
 	}
@@ -13,6 +14,7 @@
 
 	let tokens = $state<TokenInfo[]>([]);
 	let newName = $state('');
+	let newScope = $state<TokenInfo['scope']>('comments');
 	let newToken = $state('');
 	let copied = $state(false);
 	let busy = $state(false);
@@ -42,7 +44,7 @@
 		const out = await request<{ token: string; record: TokenInfo }>('/api/tokens', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ name: newName })
+			body: JSON.stringify({ name: newName, scope: newScope })
 		});
 		if (!out) return;
 		tokens = [...tokens, out.record];
@@ -71,7 +73,7 @@
 		<div class="modal-body">
 			<p class="modal-desc">
 				Mit einem Token greifen Claude und andere MCP-Clients unter <code>/mcp</code> in deinem Namen
-				auf Beiträge und Kommentare zu. Gelesene Entwürfe gehen dabei an den jeweiligen KI-Anbieter.
+				auf Beiträge zu. Veröffentlichen und löschen können sie damit nichts. Gelesene Entwürfe gehen dabei an den jeweiligen KI-Anbieter.
 				Ein Token gilt 90 Tage.
 			</p>
 
@@ -80,23 +82,35 @@
 			{/if}
 
 			<form
-				class="row"
+				class="token-form"
 				onsubmit={(e) => {
 					e.preventDefault();
 					void handleCreate();
 				}}
 			>
-				<label class="sr-only" for="new-token-input">Name des neuen Tokens</label>
-				<input
-					id="new-token-input"
-					type="text"
-					maxlength="80"
-					bind:value={newName}
-					placeholder="Name, z. B. Claude Code Laptop"
-				/>
-				<button type="submit" class="btn btn--primary btn--sm" disabled={busy || !newName.trim()}>
-					Erstellen
-				</button>
+				<div class="row">
+					<label class="sr-only" for="new-token-input">Name des neuen Tokens</label>
+					<input
+						id="new-token-input"
+						type="text"
+						maxlength="80"
+						bind:value={newName}
+						placeholder="Name, z. B. Claude Code Laptop"
+					/>
+				</div>
+				<fieldset class="scope-options">
+					<legend class="sr-only">Berechtigung</legend>
+					<label><input type="radio" bind:group={newScope} value="comments" /> Nur Kommentare</label>
+					<label>
+						<input type="radio" bind:group={newScope} value="content" /> Kommentare sowie Glossar,
+						Verknüpfungen, Themen und Tags
+					</label>
+				</fieldset>
+				<div class="form-actions">
+					<button type="submit" class="btn btn--primary btn--sm" disabled={busy || !newName.trim()}>
+						Erstellen
+					</button>
+				</div>
 			</form>
 
 			{#if newToken}
@@ -126,6 +140,9 @@
 				{#each tokens as t (t.id)}
 					<li class="token-row">
 						<span class="token-name">{t.name}</span>
+						<span class="token-date">
+							{t.scope === 'content' ? 'Kommentare und Inhalte' : 'Nur Kommentare'}
+						</span>
 						<span class="token-date">gültig bis {formatDate(t.expires_at)}</span>
 						<button
 							type="button"
@@ -230,6 +247,30 @@
 		background-color: var(--bg-page);
 		font-size: 13px;
 		color: var(--ink-primary);
+	}
+
+	.token-form,
+	.scope-options {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.scope-options {
+		padding: 0;
+		margin: 0;
+		border: 0;
+		font-size: 13px;
+		color: var(--ink-secondary);
+	}
+
+	.scope-options input {
+		accent-color: var(--accent);
+	}
+
+	.form-actions {
+		display: flex;
+		justify-content: flex-end;
 	}
 
 	.btn--sm {

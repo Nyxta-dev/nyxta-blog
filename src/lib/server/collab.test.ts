@@ -378,4 +378,34 @@ describe('server collabHub', () => {
 
 		leaveTom();
 	});
+
+	it('writes connector changes to topic and tags into the open document', () => {
+		const events: Array<{ event: string; data: unknown }> = [];
+		const doc = new Y.Doc();
+		doc.getText('body').insert(0, 'Hallo Welt');
+		doc.getMap('meta').set('topic', 'Netzwerk');
+		doc.getMap('meta').set('title', 'Noch nicht gespeicherter Titel');
+		collabHub.join(SAMPLE_POST, {
+			clientId: doc.clientID,
+			sessionId: 'sess-cedric',
+			name: 'Cedric',
+			handle: 'cedric',
+			send: (event, data) => events.push({ event, data })
+		});
+		collabHub.applyClientMessage(SAMPLE_POST.id, 'sess-cedric', {
+			kind: 'seed',
+			clientId: doc.clientID,
+			update: encode(Y.encodeStateAsUpdate(doc))
+		});
+
+		collabHub.notifySaved({ ...SAMPLE_POST, topic: 'SOC', tags: ['SIEM'] }, 'Tom', ['topic']);
+
+		const [update, saved] = events.slice(-2);
+		expect([update.event, saved.event]).toEqual(['update', 'saved']);
+		Y.applyUpdate(doc, Buffer.from((update.data as { update: string }).update, 'base64'));
+		expect(doc.getMap('meta').toJSON()).toEqual({
+			topic: 'SOC',
+			title: 'Noch nicht gespeicherter Titel'
+		});
+	});
 });

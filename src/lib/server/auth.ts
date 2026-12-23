@@ -7,6 +7,7 @@ import {
 	getApiTokenByHash,
 	getSession,
 	type ApiTokenRecord,
+	type ApiTokenScope,
 	type SessionRecord
 } from './db';
 import { hasAllowedOidcGroup } from './security';
@@ -126,12 +127,14 @@ export async function clearSession(cookies: Cookies): Promise<void> {
 /** Creates a personal access token for `/mcp`. The raw token is returned once and never stored. */
 export async function issueApiToken(
 	owner: PublicSession,
-	name: string
+	name: string,
+	scope: ApiTokenScope = 'comments'
 ): Promise<{ token: string; record: ApiTokenRecord }> {
 	const token = `nyxta_${crypto.randomBytes(32).toString('base64url')}`;
 	const now = Date.now();
 	const record: ApiTokenRecord = {
 		id: crypto.randomBytes(8).toString('hex'),
+		scope,
 		token_hash: hashToken(token),
 		name,
 		author_name: owner.author_name,
