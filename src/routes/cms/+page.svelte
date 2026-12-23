@@ -6476,6 +6476,10 @@
 			font-size: 12px;
 		}
 
+		.guard-actions .mini-btn {
+			padding-inline: 8px;
+		}
+
 		.meta-sep {
 			display: none;
 		}
@@ -6498,6 +6502,26 @@
 		.doc-tag-input {
 			flex-basis: 80px;
 			min-width: 76px;
+		}
+	}
+
+	/* Keep the tree reachable in landscape and when the on-screen keyboard opens. */
+	@media (max-height: 600px) {
+		.cms-sidebar {
+			overflow-y: auto;
+			scrollbar-width: thin;
+		}
+
+		.sb-header {
+			position: sticky;
+			top: 0;
+			z-index: 1;
+			background-color: var(--bg-subtle);
+		}
+
+		.sb-scroll {
+			flex: 1 0 auto;
+			overflow: visible;
 		}
 	}
 

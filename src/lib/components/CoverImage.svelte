@@ -15,7 +15,13 @@
 </script>
 
 <div class="cover" class:drawing class:compact>
-	<img {src} {alt} fetchpriority={priority ? 'high' : 'auto'} />
+	<img
+		{src}
+		{alt}
+		fetchpriority={priority ? 'high' : 'auto'}
+		loading={priority ? 'eager' : 'lazy'}
+		decoding="async"
+	/>
 </div>
 
 <style>

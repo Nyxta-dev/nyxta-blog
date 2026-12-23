@@ -1820,7 +1820,7 @@
 	.ribbon-group {
 		display: inline-flex;
 		align-items: center;
-		gap: 2px;
+		gap: 1px;
 	}
 
 	.ribbon-right {
@@ -1894,7 +1894,6 @@
 	}
 
 	.rb-btn--draw {
-		padding: 0 8px;
 		color: var(--accent);
 	}
 
