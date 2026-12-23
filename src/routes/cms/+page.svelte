@@ -1312,6 +1312,49 @@
 		}
 	}
 
+	async function askClaude(commentId: string, body: string): Promise<boolean> {
+		if (!selectedPost) return false;
+		const postId = selectedPost.id;
+		errorNotice = '';
+		statusNotice = 'Claude antwortet …';
+		try {
+			const res = await fetch(
+				`/api/posts/${postId}/comments/${encodeURIComponent(commentId)}/claude`,
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ body })
+				}
+			);
+			const out = (await res.json().catch(() => ({}))) as {
+				comments?: PostComment[];
+				suggestion?: string | null;
+				suggestionRejected?: boolean;
+				message?: string;
+			};
+			if (selectedId === postId) {
+				if (out.comments) postComments = out.comments;
+				if (!res.ok) {
+					errorNotice = out.message || 'Claude konnte nicht antworten.';
+					statusNotice = '';
+				} else if (out.suggestionRejected) {
+					statusNotice = 'Claude hat geantwortet, der neue Vorschlag passte aber nicht zur Textstelle';
+				} else {
+					statusNotice = out.suggestion
+						? 'Claude hat einen neuen Vorschlag gemacht'
+						: 'Claude hat geantwortet';
+				}
+			}
+			return Boolean(out.comments);
+		} catch {
+			if (selectedId === postId) {
+				errorNotice = 'Verbindung unterbrochen. Bitte prüfen, ob deine Antwort schon gespeichert ist.';
+				statusNotice = '';
+			}
+			return false;
+		}
+	}
+
 	async function toggleResolveComment(commentId: string, resolved: boolean): Promise<void> {
 		if (!selectedPost) return;
 		errorNotice = '';
@@ -1424,7 +1467,7 @@
 				return;
 			}
 			await toggleResolveComment(comment.id, true);
-			statusNotice = `Korrektur übernommen: „${comment.suggestion}“`;
+			statusNotice = `Vorschlag übernommen: „${comment.suggestion}“`;
 		} finally {
 			applyingSuggestionId = null;
 		}
@@ -4093,6 +4136,7 @@
 							onJumpToQuote={jumpToCommentQuote}
 							onRunSpellcheck={runAiSpellcheck}
 							onApplySuggestion={applyCommentSuggestion}
+							onAskClaude={spellcheckStatus.configured ? askClaude : undefined}
 						/>
 					{/if}
 				</div>

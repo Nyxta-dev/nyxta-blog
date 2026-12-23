@@ -22,7 +22,8 @@
 		onDeleteComment,
 		onJumpToQuote,
 		onRunSpellcheck,
-		onApplySuggestion
+		onApplySuggestion,
+		onAskClaude
 	}: {
 		comments: PostComment[];
 		activeCommentId?: string | null;
@@ -43,6 +44,8 @@
 		onJumpToQuote: (commentId: string) => void;
 		onRunSpellcheck?: () => Promise<void>;
 		onApplySuggestion?: (comment: PostComment) => Promise<void>;
+		/** Saves the reply and lets Claude answer; true once the reply is saved. */
+		onAskClaude?: (commentId: string, body: string) => Promise<boolean>;
 	} = $props();
 
 	function categoryLabel(category: PostCommentCategory | null | undefined): string {
@@ -59,6 +62,7 @@
 	let replyOpenFor = $state<string | null>(null);
 	let replyDraft = $state('');
 	let replyBusy = $state(false);
+	let askingFor = $state<string | null>(null);
 	let confirmDeleteFor = $state<string | null>(null);
 
 	const openComments = $derived(comments.filter((c) => !c.resolved));
@@ -100,6 +104,21 @@
 			}
 		} finally {
 			replyBusy = false;
+		}
+	}
+
+	async function handleAskClaude(commentId: string) {
+		const clean = replyDraft.trim();
+		if (!clean || askingFor || !onAskClaude) return;
+		askingFor = commentId;
+		try {
+			const saved = await onAskClaude(commentId, clean);
+			if (saved && replyOpenFor === commentId) {
+				replyDraft = '';
+				replyOpenFor = null;
+			}
+		} finally {
+			askingFor = null;
 		}
 	}
 
@@ -381,9 +400,13 @@
 							</button>
 						{/if}
 
-						{#if comment.kind === 'spellcheck' && comment.suggestion}
+						{#if comment.suggestion}
 							<div class="cm-suggestion">
-								<span class="cm-suggestion-label">Vorschlag</span>
+								<span class="cm-suggestion-label">
+									{comment.replies.some((r) => r.ai && r.suggestion === comment.suggestion)
+										? 'Vorschlag von Claude (KI)'
+										: 'Vorschlag'}
+								</span>
 								<span class="cm-suggestion-text">„{comment.suggestion}“</span>
 							</div>
 						{/if}
@@ -405,6 +428,9 @@
 												aria-hidden="true"
 											></span>
 											<span class="cm-author-name">{reply.author_name}</span>
+											{#if reply.ai}
+												<span class="cm-category-pill">KI</span>
+											{/if}
 											<span class="cm-time">{formatTime(reply.created_at)}</span>
 											{#if reply.via_connector}
 												<span class="cm-time">über Konnektor</span>
@@ -417,8 +443,11 @@
 						{/if}
 
 						{#if replyOpenFor === comment.id}
+							{@const canAskClaude = Boolean(onAskClaude && comment.quote && !comment.resolved)}
+							{@const busy = replyBusy || askingFor === comment.id}
 							<form
 								class="cm-reply-form"
+								class:cm-reply-form--ask={canAskClaude}
 								onsubmit={(e) => {
 									e.preventDefault();
 									void handleReplySubmit(comment.id);
@@ -432,7 +461,7 @@
 									use:autofocus
 									bind:value={replyDraft}
 									placeholder="Antworten …"
-									disabled={replyBusy}
+									disabled={busy}
 									onkeydown={(e) => {
 										if (e.key === 'Escape') {
 											e.preventDefault();
@@ -444,14 +473,25 @@
 								<button
 									type="submit"
 									class="cm-reply-send"
-									disabled={!replyDraft.trim() || replyBusy}
+									disabled={!replyDraft.trim() || busy}
 								>
 									Senden
 								</button>
+								{#if canAskClaude}
+									<button
+										type="button"
+										class="cm-reply-send"
+										disabled={!replyDraft.trim() || replyBusy || askingFor !== null}
+										title="Antwort speichern und Claude (KI) antworten lassen"
+										onclick={() => void handleAskClaude(comment.id)}
+									>
+										{askingFor === comment.id ? 'Claude antwortet …' : 'Claude fragen'}
+									</button>
+								{/if}
 							</form>
 						{:else}
 							<div class="cm-card-foot">
-								{#if comment.kind === 'spellcheck' && comment.suggestion && !comment.resolved && onApplySuggestion}
+								{#if comment.suggestion && !comment.resolved && onApplySuggestion}
 									<button
 										type="button"
 										class="cm-apply-btn"
@@ -1093,6 +1133,14 @@
 		align-items: center;
 		gap: 6px;
 		margin-top: 2px;
+	}
+
+	.cm-reply-form--ask {
+		flex-wrap: wrap;
+	}
+
+	.cm-reply-form--ask .cm-reply-input {
+		flex-basis: 100%;
 	}
 
 	.cm-reply-input {

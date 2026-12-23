@@ -215,6 +215,10 @@ export interface PostCommentReply {
 	author_handle: string;
 	body: string;
 	via_connector?: boolean;
+	/** Written by the model, never by a person. */
+	ai?: boolean;
+	/** The wording this reply proposed; the latest one is also the comment's `suggestion`. */
+	suggestion?: string;
 	created_at: string;
 }
 
@@ -2723,6 +2727,8 @@ function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
 			author_handle: String(r.author_handle || 'editor'),
 			body: String(r.body || ''),
 			...(r.via_connector === true ? { via_connector: true } : {}),
+			...(r.ai === true ? { ai: true } : {}),
+			...(typeof r.suggestion === 'string' ? { suggestion: r.suggestion } : {}),
 			created_at: String(r.created_at || new Date().toISOString())
 		}))
 		.filter((r) => r.id && r.body);
@@ -2739,9 +2745,11 @@ function normalizeCommentCategory(raw: unknown): PostCommentCategory | null {
 	return null;
 }
 
+export const MAX_SUGGESTION_CHARS = 280;
+
 function normalizeCommentSuggestion(raw: unknown): string | null {
 	if (typeof raw !== 'string') return null;
-	const clean = raw.replace(/\s+/g, ' ').trim().slice(0, 280);
+	const clean = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_SUGGESTION_CHARS);
 	return clean ? clean : null;
 }
 
@@ -2990,18 +2998,29 @@ export async function replaceOpenSpellcheckComments(
 export async function addPostCommentReply(
 	postId: number,
 	commentId: string,
-	input: { body: string; author_name: string; author_handle: string; via_connector?: boolean }
+	input: {
+		body: string;
+		author_name: string;
+		author_handle: string;
+		via_connector?: boolean;
+		ai?: boolean;
+		/** Replaces the comment's current suggestion. */
+		suggestion?: string | null;
+	}
 ): Promise<PostComment | null> {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
 	if (!body) throw new Error('Antwort darf nicht leer sein');
 	const now = new Date().toISOString();
+	const suggestion = normalizeCommentSuggestion(input.suggestion);
 	const reply: PostCommentReply = {
 		id: crypto.randomBytes(8).toString('hex'),
 		author_name: input.author_name,
 		author_handle: input.author_handle,
 		body,
 		...(input.via_connector ? { via_connector: true } : {}),
+		...(input.ai ? { ai: true } : {}),
+		...(suggestion ? { suggestion } : {}),
 		created_at: now
 	};
 
@@ -3015,6 +3034,7 @@ export async function addPostCommentReply(
 		const updated: PostComment = {
 			...existing,
 			replies,
+			suggestion: suggestion ?? existing.suggestion,
 			updated_at: now
 		};
 		list[idx] = updated;
@@ -3023,17 +3043,15 @@ export async function addPostCommentReply(
 		return updated;
 	}
 
-	const db = getPool();
-	const existingRes = await db.query(
-		`SELECT * FROM post_comments WHERE id = $1 AND post_id = $2 LIMIT 1`,
-		[commentId, postId]
-	);
-	if (!existingRes.rows[0]) return null;
-	const existing = mapPgComment(existingRes.rows[0]);
-	const replies = [...existing.replies.slice(-99), reply];
-	const res = await db.query(
-		`UPDATE post_comments SET replies = $1::jsonb, updated_at = NOW() WHERE id = $2 AND post_id = $3 RETURNING *`,
-		[JSON.stringify(replies), commentId, postId]
+	// One statement, so replies that arrive at the same time do not overwrite each other.
+	const res = await getPool().query(
+		`UPDATE post_comments
+		 SET replies = (CASE WHEN jsonb_array_length(replies) >= 100 THEN replies - 0 ELSE replies END) || $1::jsonb,
+		     suggestion = COALESCE($2::text, suggestion),
+		     updated_at = NOW()
+		 WHERE id = $3 AND post_id = $4
+		 RETURNING *`,
+		[JSON.stringify([reply]), suggestion, commentId, postId]
 	);
 	return res.rows[0] ? mapPgComment(res.rows[0]) : null;
 }

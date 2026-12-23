@@ -41,7 +41,7 @@ const CHECK_DELAY_MS = 1000;
 const MAX_BATCH_CHARS = 20_000;
 const LEAF = '\ufffc';
 const LEADING_PUNCT = /^[("'[<«„]+/;
-const TRAILING_PUNCT = /[.,;:!?)"'\]>»“]+$/;
+const TRAILING_PUNCT = '.,;:!?)"\']>»“';
 const HOST_LABEL_RE = /^[\w-]+$/;
 const TLD_RE = /^[a-z]{2,}$/;
 
@@ -69,12 +69,13 @@ function isEmail(token: string): boolean {
 function blankUrlsAndEmails(text: string): string {
 	return text.replace(/\S+/g, (raw) => {
 		const lead = LEADING_PUNCT.exec(raw)?.[0].length ?? 0;
-		const withoutLead = raw.slice(lead);
-		const trail = TRAILING_PUNCT.exec(withoutLead)?.[0].length ?? 0;
-		const core = trail > 0 ? withoutLead.slice(0, -trail) : withoutLead;
+		// A loop, because a regex anchored at the end is quadratic on long runs of punctuation.
+		let end = raw.length;
+		while (end > lead && TRAILING_PUNCT.includes(raw[end - 1])) end--;
+		const core = raw.slice(lead, end);
 		if (!core) return raw;
 		if (/^(?:https?:\/\/|www\.)/i.test(core) || isEmail(core) || isDomainWithPath(core)) {
-			return raw.slice(0, lead) + ' '.repeat(core.length) + raw.slice(raw.length - trail);
+			return raw.slice(0, lead) + ' '.repeat(core.length) + raw.slice(end);
 		}
 		return raw;
 	});

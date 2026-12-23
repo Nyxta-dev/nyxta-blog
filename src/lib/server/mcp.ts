@@ -1,11 +1,5 @@
-import { getSchema } from '@tiptap/core';
-import Image from '@tiptap/extension-image';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
-import { TableKit } from '@tiptap/extension-table';
-import { MarkdownManager } from '@tiptap/markdown';
-import StarterKit from '@tiptap/starter-kit';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { Marked } from 'marked';
 import { z } from 'zod';
 import { countQuoteMatches } from '#lib/commentHighlights';
 import {
@@ -15,6 +9,7 @@ import {
 	hasUpdateDraft
 } from '#lib/contentModel';
 import { collabHub } from './collab';
+import { assertSuggestionFits, collapseSpaces, parseEditorDoc } from './commentQuotes';
 import { additive, postId, readOnly, requirePost, result } from './mcpShared';
 import { registerTaxonomyTools } from './mcpTaxonomy';
 import {
@@ -23,6 +18,7 @@ import {
 	createPostComment,
 	listAllPosts,
 	listPostComments,
+	MAX_SUGGESTION_CHARS,
 	setPostCommentResolved,
 	type ApiTokenRecord
 } from './db';
@@ -30,29 +26,12 @@ import {
 const MAX_QUOTE_CHARS = 280;
 const MAX_COMMENT_CHARS = 4000;
 
-// Same content nodes as NotionEditor, so quotes are searched in the text the editor shows.
-const editorExtensions = [
-	StarterKit,
-	Image,
-	TableKit,
-	TaskList,
-	TaskItem.configure({ nested: true })
-];
-const editorSchema = getSchema(editorExtensions);
-const editorMarkdown = new MarkdownManager({
-	// Own instance: the manager registers tokenizers that must not reach the public renderer.
-	marked: new Marked() as never,
-	markedOptions: { gfm: true },
-	extensions: editorExtensions
-});
-
-function assertQuoteIsUnique(bodyMd: string, quote: string): void {
+function assertQuoteIsUnique(doc: ProseMirrorNode, quote: string): void {
 	if (quote.length > MAX_QUOTE_CHARS) {
 		throw new Error(
 			`Das Zitat ist mit ${quote.length} Zeichen zu lang (maximal ${MAX_QUOTE_CHARS}). Bitte eine kürzere Textstelle wählen.`
 		);
 	}
-	const doc = editorSchema.nodeFromJSON(editorMarkdown.parse(bodyMd));
 	const matches = countQuoteMatches(doc, quote);
 	if (matches === 0) {
 		throw new Error(
@@ -167,7 +146,7 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 		'add_comment',
 		{
 			description:
-				'Legt einen Kommentar zu einer Textstelle oder, ohne quote, zum ganzen Beitrag an.',
+				'Legt einen Kommentar zu einer Textstelle oder, ohne quote, zum ganzen Beitrag an. Mit suggestion schlägt er einen Ersatztext vor. Den Beitrag ändert erst ein Mensch, der den Vorschlag im CMS übernimmt.',
 			inputSchema: {
 				post_id: postId,
 				body: commentBody.describe('Kommentartext'),
@@ -176,15 +155,29 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 					.optional()
 					.describe(
 						`Wörtlich zitierte Textstelle ohne Markdown-Zeichen, höchstens ${MAX_QUOTE_CHARS} Zeichen. Sie muss im Beitrag genau einmal vorkommen.`
+					),
+				suggestion: z
+					.string()
+					.optional()
+					.describe(
+						`Ersatztext für genau die zitierte Stelle, nur zusammen mit quote, ohne Markdown-Zeichen und höchstens ${MAX_SUGGESTION_CHARS} Zeichen. Das Zitat muss dafür innerhalb eines Absatzes liegen. Links und Formatierung im Zitat gehen beim Übernehmen verloren, deshalb möglichst Text ohne sie zitieren.`
 					)
 			},
 			annotations: additive
 		},
-		async ({ post_id, body, quote: rawQuote }) => {
+		async ({ post_id, body, quote: rawQuote, suggestion: rawSuggestion }) => {
 			const post = await requirePost(post_id);
-			const quote = (rawQuote ?? '').replace(/\s+/g, ' ').trim();
-			if (quote) assertQuoteIsUnique(getEditablePostFields(post).body_md, quote);
-			const comment = await createPostComment({ post_id, quote, body, ...author });
+			const quote = collapseSpaces(rawQuote ?? '');
+			const suggestion = rawSuggestion === undefined ? null : collapseSpaces(rawSuggestion);
+			if (suggestion !== null && !quote) {
+				throw new Error('Ein Vorschlag braucht ein Zitat (quote), das er ersetzen soll.');
+			}
+			if (quote) {
+				const doc = parseEditorDoc(getEditablePostFields(post).body_md);
+				assertQuoteIsUnique(doc, quote);
+				if (suggestion !== null) assertSuggestionFits(doc, quote, suggestion);
+			}
+			const comment = await createPostComment({ post_id, quote, body, suggestion, ...author });
 			collabHub.notifyCommentsChanged(post_id, await listPostComments(post_id));
 			return result(comment);
 		}
