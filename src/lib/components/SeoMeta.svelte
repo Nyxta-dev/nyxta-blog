@@ -11,6 +11,7 @@
 		type = 'website',
 		image,
 		imageAlt,
+		socialImagePath,
 		section,
 		byline,
 		siteUrl
@@ -22,6 +23,7 @@
 		type?: 'website' | 'article';
 		image?: string | null;
 		imageAlt?: string;
+		socialImagePath?: string;
 		section?: SectionConfig;
 		byline?: ArticleByline;
 		siteUrl?: string;
@@ -47,6 +49,7 @@
 		return `${baseUrl}${raw.startsWith('/') ? raw : `/${raw}`}`;
 	});
 
+	const socialImage = $derived(socialImagePath ? baseUrl + socialImagePath : resolvedImage);
 	const socialTitle = $derived(ogTitle || title);
 	const resolvedImageAlt = $derived(imageAlt || socialTitle);
 	const schema = $derived(pageSchema({
@@ -70,7 +73,10 @@
 	<meta property="og:url" content={canonicalUrl} />
 	<meta property="og:title" content={socialTitle} />
 	<meta property="og:description" content={description} />
-	<meta property="og:image" content={resolvedImage} />
+	<meta property="og:image" content={socialImage} />
+	{#if socialImagePath || !image}
+		<meta property="og:image:type" content="image/png" />
+	{/if}
 	<meta property="og:image:alt" content={resolvedImageAlt} />
 	{#if !image}
 		<meta property="og:image:width" content="1200" />
@@ -79,7 +85,8 @@
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content={socialTitle} />
 	<meta name="twitter:description" content={description} />
-	<meta name="twitter:image" content={resolvedImage} />
+	<meta name="twitter:image" content={socialImage} />
+	<meta name="twitter:image:alt" content={resolvedImageAlt} />
 	{#if schema}
 		{@html jsonLdScript(schema)}
 	{/if}

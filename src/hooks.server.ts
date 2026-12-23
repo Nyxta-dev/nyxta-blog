@@ -1,11 +1,11 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { resolveSession } from '#lib/server/auth';
-import { getPostBySlug, getVisibleContentTypes, listFolders, listPublishedPosts } from '#lib/server/db';
-import { buildFolderBreadcrumb } from '#lib/folders';
+import { getVisibleContentTypes, listPublishedPosts } from '#lib/server/db';
+import { serveMarkdownPost } from '#lib/server/contentPage';
+import { compressPublicResponse } from '#lib/server/compression';
 import { getDrawPublicStatus } from '#lib/server/draw';
 import {
 	formatLlmsIndex,
-	formatPostAsMarkdown,
 	markdownResponse,
 	prefersMarkdown
 } from '#lib/server/agentMarkdown';
@@ -67,6 +67,34 @@ function getCanonicalHost(): string | null {
 	}
 }
 
+// A section URL negotiates the same item and redirects as its .md endpoint.
+async function negotiatedMarkdown(url: URL, signedIn: boolean): Promise<Response | null> {
+	const detail = SECTION_DETAIL_RE.exec(url.pathname);
+	if (detail) return serveMarkdownPost(detail[2], signedIn, url);
+
+	const section = SECTION_OVERVIEW_RE.exec(url.pathname);
+	const sectionType = section && typeFromSectionSegment(section[1]);
+	const filter = url.searchParams.get('type')?.trim();
+	const type = sectionType || (isContentType(filter) ? filter : undefined);
+	const visibleTypes = await getVisibleContentTypes();
+	const hidden = type && !visibleTypes.includes(type);
+	if (sectionType && hidden && !signedIn) return null;
+
+	const posts = hidden && !sectionType ? [] : await listPublishedPosts({
+		type,
+		topic: url.searchParams.get('topic') || undefined,
+		folder: url.searchParams.get('folder') || undefined,
+		tag: url.searchParams.get('tag') || undefined,
+		mitre: url.searchParams.get('mitre') || undefined,
+		q: url.searchParams.get('q') || undefined
+	});
+	const types = hidden && sectionType ? [sectionType] : visibleTypes;
+	return markdownResponse(
+		formatLlmsIndex(posts, undefined, { sectionType: type, visibleTypes: types }),
+		hidden && sectionType ? { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } : {}
+	);
+}
+
 export const handle: Handle = async ({ event, resolve }) => {
 	// Permanent canonical redirect when `www.<site>` hits the app directly
 	const canonicalHost = getCanonicalHost();
@@ -90,93 +118,32 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	event.locals.session = await resolveSession(event.cookies);
 
-	// Content negotiation for AI agents and CLI readers sending `Accept: text/markdown`
-	if (event.request.method === 'GET' && prefersMarkdown(event.request.headers.get('accept'))) {
-		const path = event.url.pathname;
-		const visibleTypes = await getVisibleContentTypes();
-		const visibleSet = new Set(visibleTypes);
+	const { request, url } = event;
+	const path = url.pathname;
+	const read = request.method === 'GET' || request.method === 'HEAD';
+	const detail = SECTION_DETAIL_RE.test(path);
+	const negotiable = path === '/' || path === '/suche' || SECTION_OVERVIEW_RE.test(path) || detail;
+	const markdown = read && negotiable && prefersMarkdown(request.headers.get('accept'))
+		? await negotiatedMarkdown(url, Boolean(event.locals.session))
+		: null;
+	const response = applySecurityHeaders(markdown ?? await resolve(event), url, request);
 
-		if (path === '/' || path === '/suche') {
-			const rawType = event.url.searchParams.get('type')?.trim();
-			const filterType = rawType && isContentType(rawType) ? rawType : undefined;
-			const rawPosts =
-				filterType && !visibleSet.has(filterType)
-					? []
-					: await listPublishedPosts({
-							type: filterType,
-							topic: event.url.searchParams.get('topic') || undefined,
-							folder: event.url.searchParams.get('folder') || undefined,
-							tag: event.url.searchParams.get('tag') || undefined,
-							mitre: event.url.searchParams.get('mitre') || undefined,
-							q: event.url.searchParams.get('q') || undefined
-						});
-			const posts = rawPosts.filter((p) => visibleSet.has(p.type));
-			return applySecurityHeaders(
-				markdownResponse(formatLlmsIndex(posts, undefined, { sectionType: filterType, visibleTypes }), {
-					Vary: 'Accept'
-				}),
-				event.url,
-				event.request
-			);
-		}
-
-		const overviewMatch = SECTION_OVERVIEW_RE.exec(path);
-		if (overviewMatch) {
-			const sectionType = typeFromSectionSegment(overviewMatch[1]);
-			if (sectionType && (visibleSet.has(sectionType) || Boolean(event.locals.session))) {
-				const posts = await listPublishedPosts({
-					type: sectionType,
-					topic: event.url.searchParams.get('topic') || undefined,
-					folder: event.url.searchParams.get('folder') || undefined,
-					tag: event.url.searchParams.get('tag') || undefined,
-					mitre: event.url.searchParams.get('mitre') || undefined,
-					q: event.url.searchParams.get('q') || undefined
-				});
-				return applySecurityHeaders(
-					markdownResponse(formatLlmsIndex(posts, undefined, { sectionType, visibleTypes }), {
-						Vary: 'Accept',
-						...(visibleSet.has(sectionType) ? {} : { 'Cache-Control': 'private, no-store' })
-					}),
-					event.url,
-					event.request
-				);
-			}
-		}
-
-		const detailMatch = SECTION_DETAIL_RE.exec(path);
-		if (detailMatch) {
-			const includeDrafts = Boolean(event.locals.session);
-			const [post, folders] = await Promise.all([
-				getPostBySlug(detailMatch[2], includeDrafts),
-				listFolders()
-			]);
-			if (post && (visibleSet.has(post.type) || includeDrafts)) {
-				const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
-				const isPublic = post.status === 'published' && visibleSet.has(post.type);
-				return applySecurityHeaders(
-					markdownResponse(formatPostAsMarkdown(post, undefined, { folderPath }), {
-						Vary: isPublic ? 'Accept' : 'Accept, Cookie',
-						'Cache-Control': isPublic ? 'public, max-age=120' : 'private, no-store'
-					}),
-					event.url,
-					event.request
-				);
+	if (read && negotiable) {
+		response.headers.append('Vary', 'Accept');
+		if (response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')
+			&& !response.headers.get('cache-control')?.includes('private')) {
+			// A filtered list is not equivalent to the full site index.
+			if (path === '/' && !url.search) {
+				response.headers.append('Link', '</llms.txt>; rel="alternate"; type="text/markdown"');
+			} else if (detail) {
+				response.headers.append('Link', `<${path}.md>; rel="alternate"; type="text/markdown"`);
 			}
 		}
 	}
 
-	const response = applySecurityHeaders(await resolve(event), event.url, event.request);
-
-	if (event.request.method === 'GET' || event.request.method === 'HEAD') {
-		const path = event.url.pathname;
-		if (path === '/' || SECTION_OVERVIEW_RE.test(path) || path === '/suche') {
-			response.headers.set('Vary', 'Accept');
-			response.headers.append('Link', '</llms.txt>; rel="alternate"; type="text/markdown"');
-		} else if (SECTION_DETAIL_RE.test(path)) {
-			response.headers.set('Vary', 'Accept');
-			response.headers.append('Link', `<${path}.md>; rel="alternate"; type="text/markdown"`);
-		}
-	}
-
+	const publicRoute = negotiable || (path.endsWith('.md') && SECTION_DETAIL_RE.test(path.slice(0, -3)))
+		|| /^\/(?:about|kontakt|datenschutz|partnerhinweise|impressum|rss\.xml|sitemap\.xml|llms(?:-full)?\.txt)$/.test(path)
+		|| path.startsWith('/uploads/');
+	if (publicRoute && !event.locals.session) return compressPublicResponse(request, response);
 	return response;
 };

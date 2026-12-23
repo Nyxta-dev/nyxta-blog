@@ -4,6 +4,7 @@ import {
 	hasAllowedOidcGroup,
 	isAllowedUploadMime,
 	isSafeUploadId,
+	localSvgCoverId,
 	sanitizeCoverImageUrl,
 	validateImageBuffer
 } from './security';
@@ -111,6 +112,10 @@ describe('security helpers', () => {
 	});
 
 	it('validates upload IDs, MIME allowlists, and backup restore entries strictly', () => {
+		expect(localSvgCoverId('/uploads/foo.svg')).toBe('foo.svg');
+		expect(localSvgCoverId('https://example.org/uploads/foo.svg')).toBeNull();
+		expect(localSvgCoverId('/uploads/../bar.svg')).toBeNull();
+		expect(localSvgCoverId('/uploads/abc.png')).toBeNull();
 		expect(isSafeUploadId('abc123def456.png')).toBe(true);
 		expect(isSafeUploadId('../etc/passwd')).toBe(false);
 		expect(isSafeUploadId('.hidden')).toBe(false);

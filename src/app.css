@@ -3,6 +3,48 @@
  * Locked to Figma file ejlrGBHZioqPgYXujy9Pd2 and DESIGN.md.
  */
 
+/* Match the average advance and vertical metrics of the shipped Latin fonts
+   while the WOFF2 files load. Montserrat uses 968 / 251 per 1000 em. */
+@font-face {
+	font-family: 'Montserrat Fallback';
+	src: local('Arial'), local('Liberation Sans');
+	font-weight: 400;
+	size-adjust: 114%;
+	ascent-override: 84.9%;
+	descent-override: 22%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'Montserrat Fallback';
+	src: local('Arial'), local('Liberation Sans');
+	font-weight: 500;
+	size-adjust: 115.7%;
+	ascent-override: 83.66%;
+	descent-override: 21.7%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'Montserrat Fallback';
+	src: local('Arial Bold'), local('Liberation Sans Bold');
+	font-weight: 600 700;
+	size-adjust: 109.34%;
+	ascent-override: 88.53%;
+	descent-override: 22.96%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'Plex Mono Fallback';
+	src: local('Consolas');
+	font-weight: 400 500;
+	size-adjust: 109.13%;
+	ascent-override: 93.93%;
+	descent-override: 25.2%;
+	line-gap-override: 0%;
+}
+
 :root {
 	/* Light-primary Swiss print sheet */
 	--bg-page: #ffffff;
@@ -31,9 +73,9 @@
 	--shadow-popover: 0 8px 24px rgba(16, 18, 22, 0.12);
 
 	/* Typography */
-	--font-display: 'Montserrat', 'Helvetica Neue', Arial, sans-serif;
-	--font-serif: 'Montserrat', 'Helvetica Neue', Arial, sans-serif;
-	--font-mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+	--font-display: 'Montserrat', 'Montserrat Fallback', 'Helvetica Neue', Arial, sans-serif;
+	--font-serif: var(--font-display);
+	--font-mono: 'IBM Plex Mono', 'Plex Mono Fallback', ui-monospace, Consolas, monospace;
 
 	/* Spacing (4px base grid) */
 	--space-1: 4px;

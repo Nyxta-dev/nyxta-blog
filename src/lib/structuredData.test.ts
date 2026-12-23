@@ -45,6 +45,17 @@ describe('structured data for public pages', () => {
 		expect(JSON.stringify(pageSchema(article))).not.toContain('"image"');
 	});
 
+	it('uses the matching public profile without inventing a URL for unknown authors', () => {
+		const authorUrl = 'https://example.org/profile/test';
+		const byline = { ...article.byline, authorUrl };
+		expect(pageSchema({ ...article, byline })).toMatchObject({
+			'@graph': [{ author: { '@type': 'Person', name: 'Test', url: authorUrl } }, {}]
+		});
+		expect(JSON.parse(JSON.stringify(pageSchema(article)))['@graph'][0].author).toEqual({
+			'@type': 'Person', name: 'Test'
+		});
+	});
+
 	it('only adds breadcrumbs to overviews and non-blog entries', () => {
 		const overview = pageSchema({ ...article, byline: undefined, canonicalUrl: baseUrl + '/posts' });
 		expect(overview).toMatchObject({ '@type': 'BreadcrumbList' });

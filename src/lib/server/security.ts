@@ -32,6 +32,12 @@ export function isSafeUploadId(raw: unknown): raw is string {
 	return true;
 }
 
+export function localSvgCoverId(cover: string | null | undefined): string | null {
+	if (!cover?.startsWith('/uploads/')) return null;
+	const id = cover.slice('/uploads/'.length);
+	return isSafeUploadId(id) && /\.svg$/i.test(id) ? id : null;
+}
+
 function decodeXmlEntities(input: string): string {
 	return input
 		.replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {

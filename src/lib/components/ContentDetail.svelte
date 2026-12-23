@@ -20,6 +20,8 @@
 
 	interface DetailPost extends Post {
 		canonicalPath: string;
+		authorProfileUrl?: string;
+		socialImagePath?: string;
 		markdownPath: string;
 		folderLabel: string;
 		coverIsDrawing: boolean;
@@ -224,12 +226,14 @@
 	path={post.canonicalPath}
 	type="article"
 	image={ogImageUrl || null}
+	socialImagePath={post.socialImagePath}
 	imageAlt={post.cover_caption || post.title}
 	section={post.status === 'published' && !post.isUpdateDraftPreview && !sectionHidden && !activeStep
 		? section
 		: undefined}
 	byline={{
 		author: post.author_name,
+		authorUrl: post.authorProfileUrl,
 		published: post.published_at,
 		modified: showUpdatedDate ? post.updated_at : undefined
 	}}
@@ -300,7 +304,13 @@
 						{authorInitials(post.author_name)}
 					</span>
 					<div>
-						<div class="byline-name">{post.author_name}</div>
+						<div class="byline-name">
+							{#if post.authorProfileUrl}
+								<a href={post.authorProfileUrl} rel="author noreferrer">{post.author_name}</a>
+							{:else}
+								{post.author_name}
+							{/if}
+						</div>
 						<div class="byline-sub">
 							<time datetime={post.published_at || post.updated_at}>
 								{formatGermanLongDate(post.published_at || post.updated_at)}
@@ -329,7 +339,7 @@
 						href={post.markdownPath}
 						class="md-action mono"
 						title="Roh-Markdown öffnen (für LLMs & Skripte)"
-						aria-label="Roh-Markdown dieses Inhalts öffnen"
+						aria-label=".md – Roh-Markdown öffnen"
 					>
 						.md
 					</a>
@@ -955,6 +965,18 @@
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--ink-primary);
+	}
+
+	.byline-name a {
+		color: inherit;
+		text-decoration: underline;
+		text-decoration-color: var(--line-hairline);
+		text-underline-offset: 3px;
+	}
+
+	.byline-name a:hover,
+	.byline-name a:focus-visible {
+		text-decoration-color: currentColor;
 	}
 
 	.byline-sub {

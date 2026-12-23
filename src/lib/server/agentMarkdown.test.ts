@@ -41,6 +41,8 @@ function makePost(overrides: Partial<Post> = {}): Post {
 describe('agent Markdown exports and content negotiation', () => {
 	it('prefers Markdown only when text/markdown is explicitly requested at >= HTML quality', () => {
 		expect(prefersMarkdown('text/markdown')).toBe(true);
+		expect(prefersMarkdown('text/html, text/markdown')).toBe(true);
+		expect(prefersMarkdown('text/markdown;q=0')).toBe(false);
 		expect(prefersMarkdown('text/markdown, text/html;q=0.8')).toBe(true);
 		expect(prefersMarkdown('text/html,application/xhtml+xml,*/*;q=0.8')).toBe(false);
 		expect(prefersMarkdown('text/html, text/markdown;q=0.5')).toBe(false);
@@ -72,6 +74,16 @@ describe('agent Markdown exports and content negotiation', () => {
 		expect(md).toContain('rule_file: "/rules/sigma/ps-encoded.yml"');
 		expect(md).toContain('mitre_attack: ["T1059.001"]');
 		expect(md).toContain('markdown_url: "https://nyxta.dev/regeln/sigma-powershell-encoded.md"');
+	});
+
+	it('lists only visible sections in the introduction, links and grouped results', () => {
+		const posts = [makePost(), makePost({ type: 'regel', title: 'Ausgeblendet', slug: 'privat' })];
+		const md = formatLlmsIndex(posts, undefined, { visibleTypes: ['beitrag'] });
+		expect(md.split('\n')[2]).toContain('Beiträge');
+		expect(md).not.toMatch(/Regeln|Glossar|Vorlagen|Leitfäden|Use Cases|Ausgeblendet/);
+		expect(formatLlmsIndex(posts, undefined, { visibleTypes: [] })).not.toContain('/posts/');
+		expect(formatLlmsIndex(posts, undefined, { visibleTypes: ['beitrag'], sectionType: 'regel' }))
+			.not.toMatch(/Regeln|Ausgeblendet|\/regeln\//);
 	});
 
 	it('groups /llms.txt by content type, includes license per entry, and excludes draft and review items', () => {
