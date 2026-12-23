@@ -19,10 +19,22 @@
 	import { latestPeerPosition, type CollabViewState } from '#lib/collabClient';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
 	import {
+		commentRangesAt,
 		CommentHighlights,
 		replaceQuoteInEditor,
+		replaceRangeInEditor,
 		updateCommentHighlights
 	} from '#lib/commentHighlights';
+	import {
+		ignoreWord,
+		locateSpot,
+		misspellingAt,
+		rememberSpot,
+		Spelling,
+		wordAt,
+		type CheckSpelling
+	} from '#lib/spelling';
+	import SpellingMenu, { type SpellingMenuItem } from './SpellingMenu.svelte';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
 	import type { PostComment } from '#lib/server/db';
 
@@ -67,6 +79,7 @@
 		comments = [],
 		activeCommentId = null,
 		pendingCommentQuote = '',
+		spellingEnabled = false,
 		onEditorReady,
 		onchange,
 		onUploadImage,
@@ -76,7 +89,9 @@
 		onRefreshDrawing,
 		onUnlinkDrawing,
 		onRequestComment,
-		onSelectComment
+		onSelectComment,
+		onResolveComment,
+		onNotice
 	}: {
 		value: string;
 		docKey: string | number;
@@ -91,6 +106,7 @@
 		comments?: PostComment[];
 		activeCommentId?: string | null;
 		pendingCommentQuote?: string;
+		spellingEnabled?: boolean;
 		onEditorReady?: () => void;
 		onchange: (markdown: string, meta?: { isRemote?: boolean }) => void;
 		onUploadImage: (file: File) => Promise<{ url: string; filename: string } | null>;
@@ -101,6 +117,8 @@
 		onUnlinkDrawing?: (meta: DrawUploadMetaClient) => void;
 		onRequestComment?: (quote: string) => void;
 		onSelectComment?: (commentId: string) => void;
+		onResolveComment?: (commentId: string) => void;
+		onNotice?: (message: string) => void;
 	} = $props();
 
 	let rootEl: HTMLDivElement | undefined = $state();
@@ -387,6 +405,132 @@
 
 		bubblePos = { top, left };
 		bubbleOpen = true;
+	}
+
+	let spellingMenu = $state<{
+		pos: { top: number; left: number };
+		suggestions: SpellingMenuItem[];
+		actions: SpellingMenuItem[];
+		explanation: string;
+	} | null>(null);
+
+	const checkSpelling: CheckSpelling = async (texts, signal) => {
+		const res = await fetch('/api/spelling', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ texts }),
+			signal
+		});
+		if (!res.ok) throw new Error(`Rechtschreibprüfung: ${res.status}`);
+		return (await res.json()).results;
+	};
+
+	function closeSpellingMenu(refocus = true) {
+		spellingMenu = null;
+		if (refocus) editor?.commands.focus(undefined, { scrollIntoView: false });
+	}
+
+	/** Opens the menu for a marked word; returns false to leave the event to the browser. */
+	function openSpellingMenu(ed: Editor, event: MouseEvent): boolean {
+		if (event.ctrlKey || !rootEl) return false;
+		const byMouse = event.button === 2;
+		if (
+			byMouse &&
+			!(event.target as Element).closest?.(
+				'.spelling-error, .comment-highlight--spellcheck:not(.comment-highlight--resolved)'
+			)
+		) {
+			return false;
+		}
+		const pos = byMouse
+			? ed.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+			: ed.state.selection.head;
+		if (pos === undefined) return false;
+
+		const typo = misspellingAt(ed.state, pos);
+		const aiRange = commentRangesAt(ed.state, pos).find((r) =>
+			comments.some((c) => c.id === r.commentId && c.kind === 'spellcheck' && !c.resolved)
+		);
+		const aiComment = aiRange && comments.find((c) => c.id === aiRange.commentId);
+		const range = typo ?? aiRange;
+		if (!range) return false;
+
+		const word = typo?.word ?? wordAt(ed.state.doc, pos);
+		// The AI finding is done once its whole passage is corrected or accepted.
+		const resolveAi = () => aiComment && onResolveComment?.(aiComment.id);
+		const aiIsSameWord =
+			aiRange && ed.state.doc.textBetween(aiRange.from, aiRange.to).trim() === word;
+
+		const suggestion = (label: string, from: number, to: number, resolves: boolean) => {
+			const spot = rememberSpot(ed.state.doc, from, to);
+			return {
+				label,
+				run: () => {
+					closeSpellingMenu();
+					const target = locateSpot(ed.state.doc, spot);
+					if (!target || !replaceRangeInEditor(ed, target, label)) {
+						onNotice?.('Textstelle wurde bereits verändert, bitte manuell prüfen');
+					} else if (resolves) {
+						resolveAi();
+					}
+				}
+			};
+		};
+		const suggestions: SpellingMenuItem[] = [];
+		if (aiComment?.suggestion && aiRange) {
+			suggestions.push(suggestion(aiComment.suggestion, aiRange.from, aiRange.to, true));
+		}
+		for (const label of typo?.suggestions ?? []) {
+			if (suggestions.length < 5 && !suggestions.some((s) => s.label === label)) {
+				suggestions.push(suggestion(label, typo!.from, typo!.to, Boolean(aiIsSameWord)));
+			}
+		}
+
+		const actions: SpellingMenuItem[] = [
+			{
+				label: 'Ignorieren',
+				run: () => {
+					closeSpellingMenu();
+					if (typo) ignoreWord(ed, typo.word);
+					resolveAi();
+				}
+			}
+		];
+		if (word) {
+			actions.push({
+				label: `„${word}“ zum Wörterbuch hinzufügen`,
+				run: async () => {
+					closeSpellingMenu();
+					const res = await fetch('/api/spelling/dictionary', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ word })
+					}).catch(() => null);
+					if (!res?.ok) {
+						onNotice?.('Wort konnte nicht zum Wörterbuch hinzugefügt werden');
+						return;
+					}
+					if (!ed.isDestroyed) ignoreWord(ed, word);
+					if (aiIsSameWord) resolveAi();
+					onNotice?.(`„${word}“ steht jetzt im Wörterbuch`);
+				}
+			});
+		}
+
+		const coords = ed.view.coordsAtPos(range.from);
+		const rootRect = rootEl.getBoundingClientRect();
+		event.preventDefault();
+		bubbleOpen = false;
+		spellingMenu = {
+			pos: {
+				top: coords.bottom - rootRect.top + 4,
+				left: clamp(coords.left - rootRect.left, 0, Math.max(0, rootRect.width - 300))
+			},
+			suggestions,
+			actions,
+			explanation: aiComment?.body ?? ''
+		};
+		return true;
 	}
 
 	function requestCommentFromSelection() {
@@ -688,6 +832,7 @@
 			TaskList,
 			TaskItem.configure({ nested: true }),
 			CommentHighlights,
+			Spelling.configure({ check: spellingEnabled ? checkSpelling : null }),
 			...(useCollab && collabDoc && collabProvider && collabUser
 				? [
 						Collaboration.configure({
@@ -702,7 +847,7 @@
 				: [])
 		];
 
-		const ed = new Editor({
+		const ed: Editor = new Editor({
 			element: mountEl,
 			editable: useCollab ? collabReady : true,
 			extensions,
@@ -710,7 +855,6 @@
 			editorProps: {
 				attributes: {
 					class: 'notion-prose prose',
-					spellcheck: 'true',
 					'aria-label': 'Artikelinhalt'
 				},
 				handleKeyDown: (view, event) => {
@@ -750,6 +894,9 @@
 						return true;
 					}
 					return false;
+				},
+				handleDOMEvents: {
+					contextmenu: (_view, event): boolean => openSpellingMenu(ed, event)
 				},
 				handleClick: (view, _pos, event) => {
 					if (!onSelectComment || !view.state.selection.empty) return false;
@@ -1536,6 +1683,12 @@
 				{/if}
 			{/if}
 		</div>
+	{/if}
+
+	{#if spellingMenu}
+		{#key spellingMenu}
+			<SpellingMenu {...spellingMenu} onClose={closeSpellingMenu} />
+		{/key}
 	{/if}
 
 	{#if slashOpen}
@@ -2344,6 +2497,12 @@
 	.editor-mount :global(.comment-highlight--spellcheck.comment-highlight--active) {
 		background-color: color-mix(in srgb, var(--status-danger) 18%, transparent);
 		border-bottom: 2px solid var(--status-danger);
+	}
+
+	.editor-mount :global(.spelling-error) {
+		text-decoration: underline wavy var(--status-danger) 1px;
+		text-underline-offset: 3px;
+		text-decoration-skip-ink: none;
 	}
 
 	.editor-mount :global(.comment-highlight--resolved) {

@@ -73,6 +73,16 @@ docker run -p 3000:3000 \
   nyxta-blog
 ```
 
+## Rechtschreibprüfung beim Tippen (optional)
+
+Mit `LANGUAGETOOL_URL` prüft das CMS geänderte Absätze etwa eine Sekunde nach der letzten Eingabe über ein selbst gehostetes [LanguageTool](https://dev.languagetool.org/http-server). Rechtsklick, Kontextmenü-Taste oder `Umschalt+F10` auf einem markierten Wort öffnet Vorschläge, „Ignorieren“ (bis zum erneuten Öffnen des Beitrags) und das gemeinsame Wörterbuch. `Strg` + Rechtsklick öffnet immer das Browser-Menü. Ohne die Variable oder bei einem Ausfall bleibt die Prüfung des Browsers aktiv.
+
+Dafür nötig:
+
+- Ein LanguageTool-Container, zum Beispiel [`erikvl87/languagetool`](https://github.com/Erikvl87/docker-languagetool) (Port 8010), den nur das CMS erreicht. Der Dienst hat keine eigene Anmeldung.
+- `LANGUAGETOOL_URL=http://languagetool:8010` für das CMS. Die öffentliche LanguageTool-API lehnt das CMS ab, damit keine Entwürfe den eigenen Server verlassen.
+- Genug Arbeitsspeicher. Das Image startet mit höchstens 512 MB Heap (`Java_Xmx`). Ob das für Deutsch reicht, ist noch nicht getestet.
+
 ## Prüfungen
 
 ```bash

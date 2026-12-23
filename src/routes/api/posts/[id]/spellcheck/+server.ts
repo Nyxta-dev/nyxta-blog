@@ -1,7 +1,8 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getPostById, replaceOpenSpellcheckComments } from '#lib/server/db';
+import { getPostById, listSpellingWords, replaceOpenSpellcheckComments } from '#lib/server/db';
 import { collabHub } from '#lib/server/collab';
+import { createDictionary, isKnownWord } from '#lib/server/languageTool';
 import {
 	AI_SPELLCHECK_AUTHOR_HANDLE,
 	AI_SPELLCHECK_AUTHOR_NAME,
@@ -39,16 +40,19 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 	try {
 		const result = await runSpellcheck(bodyMd, { title });
+		const dictionary = createDictionary(await listSpellingWords());
 		const persisted = await replaceOpenSpellcheckComments(
 			postId,
-			result.issues.map((issue) => ({
-				quote: issue.quote,
-				body: issue.explanation,
-				category: issue.category,
-				suggestion: issue.suggestion,
-				author_name: AI_SPELLCHECK_AUTHOR_NAME,
-				author_handle: AI_SPELLCHECK_AUTHOR_HANDLE
-			}))
+			result.issues
+				.filter((issue) => !isKnownWord(dictionary, issue.quote))
+				.map((issue) => ({
+					quote: issue.quote,
+					body: issue.explanation,
+					category: issue.category,
+					suggestion: issue.suggestion,
+					author_name: AI_SPELLCHECK_AUTHOR_NAME,
+					author_handle: AI_SPELLCHECK_AUTHOR_HANDLE
+				}))
 		);
 
 		collabHub.notifyCommentsChanged(postId, persisted.comments);
