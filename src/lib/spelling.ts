@@ -40,7 +40,45 @@ const SPELLING_KEY = new PluginKey<SpellingState>('spelling');
 const CHECK_DELAY_MS = 1000;
 const MAX_BATCH_CHARS = 20_000;
 const LEAF = '\ufffc';
-const URL_RE = /(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+|[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:\/\S*)?/g;
+const LEADING_PUNCT = /^[("'[<«„]+/;
+const TRAILING_PUNCT = /[.,;:!?)"'\]>»“]+$/;
+const HOST_LABEL_RE = /^[\w-]+$/;
+const TLD_RE = /^[a-z]{2,}$/;
+
+function isDomainWithPath(token: string): boolean {
+	if (!token.includes('.')) return false;
+	const slash = token.indexOf('/');
+	const host = slash === -1 ? token : token.slice(0, slash);
+	const labels = host.split('.');
+	return (
+		labels.length >= 2 &&
+		TLD_RE.test(labels[labels.length - 1]) &&
+		labels.every((label) => HOST_LABEL_RE.test(label))
+	);
+}
+
+function isEmail(token: string): boolean {
+	const at = token.indexOf('@');
+	if (at <= 0 || at !== token.lastIndexOf('@')) return false;
+	const domain = token.slice(at + 1);
+	const dot = domain.indexOf('.');
+	return dot > 0 && dot < domain.length - 1 && !domain.includes('..');
+}
+
+/** Linear-time URL/email blanking so adversarial inputs cannot freeze the editor. */
+function blankUrlsAndEmails(text: string): string {
+	return text.replace(/\S+/g, (raw) => {
+		const lead = LEADING_PUNCT.exec(raw)?.[0].length ?? 0;
+		const withoutLead = raw.slice(lead);
+		const trail = TRAILING_PUNCT.exec(withoutLead)?.[0].length ?? 0;
+		const core = trail > 0 ? withoutLead.slice(0, -trail) : withoutLead;
+		if (!core) return raw;
+		if (/^(?:https?:\/\/|www\.)/i.test(core) || isEmail(core) || isDomainWithPath(core)) {
+			return raw.slice(0, lead) + ' '.repeat(core.length) + raw.slice(raw.length - trail);
+		}
+		return raw;
+	});
+}
 
 function blockText(block: ProseMirrorNode): string {
 	return block.textBetween(0, block.content.size, undefined, LEAF);
@@ -54,7 +92,7 @@ export function checkableText(block: ProseMirrorNode): string {
 		const skip = !node.isText || node.marks.some((m) => m.type.spec.code);
 		text += skip ? ' '.repeat(node.nodeSize) : node.text;
 	});
-	return text.replace(URL_RE, (url) => ' '.repeat(url.length));
+	return blankUrlsAndEmails(text);
 }
 
 function buildDecorations(
@@ -176,6 +214,14 @@ export const Spelling = Extension.create<{ check: CheckSpelling | null }>({
 					apply(tr, prev) {
 						const meta = tr.getMeta(SPELLING_KEY) as SpellingMeta | undefined;
 						if (!meta && !tr.docChanged) return prev;
+						if (
+							!meta &&
+							!prev.active &&
+							prev.findings.size === 0 &&
+							prev.decorations === DecorationSet.empty
+						) {
+							return prev;
+						}
 						let { findings, ignored, active } = prev;
 						if (meta?.type === 'results') {
 							findings = new Map([...findings, ...meta.results]);

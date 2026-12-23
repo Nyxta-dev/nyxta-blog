@@ -35,6 +35,29 @@ describe('checkableText', () => {
 		const code = { type: 'codeBlock', content: [text('korekt')] };
 		expect(checkableText(doc(code).firstChild!)).toBe('');
 	});
+
+	it('blanks emails and parenthesized URLs while preserving punctuation and offsets', () => {
+		const block = doc(p(text('Mail an alice@nyxta.dev, (https://nyxta.dev/a).'))).firstChild!;
+		const result = checkableText(block);
+		expect(result).toHaveLength(block.content.size);
+		expect(result).toContain(',');
+		expect(result).toContain('(');
+		expect(result).toContain(').');
+		expect(result).not.toContain('alice');
+		expect(result).not.toContain('https');
+	});
+
+	it('stays linear on adversarial long tokens without backtracking freezes', () => {
+		const longWord = 'a'.repeat(20_000);
+		const repeatedAt = 'a@'.repeat(3_000);
+		const repeatedDots = 'a.'.repeat(5_000) + '1';
+		const start = performance.now();
+		for (const sample of [longWord, repeatedAt, repeatedDots]) {
+			const result = checkableText(doc(p(text(sample))).firstChild!);
+			expect(result).toBe(sample);
+		}
+		expect(performance.now() - start).toBeLessThan(250);
+	});
 });
 
 describe('locateSpot', () => {
@@ -47,6 +70,14 @@ describe('locateSpot', () => {
 		expect(range).toEqual({ from: 36, to: 42 });
 		expect(after.textBetween(range.from, range.to)).toBe('korekt');
 		expect(locateSpot(doc(p(text('korekt und richtig'))), spot)).toBeNull();
+	});
+
+	it('picks the closest matching paragraph when duplicate paragraphs exist', () => {
+		const before = doc(p(text('korekt')), p(text('korekt')), p(text('korekt')));
+		const firstSpot = rememberSpot(before, 1, 7);
+		const lastSpot = rememberSpot(before, 17, 23);
+		expect(locateSpot(before, firstSpot)).toEqual({ from: 1, to: 7 });
+		expect(locateSpot(before, lastSpot)).toEqual({ from: 17, to: 23 });
 	});
 });
 

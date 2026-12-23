@@ -6,7 +6,7 @@ Kurzleitfaden für Ausfallszenarien, Datensicherung und vollständige Wiederhers
 
 - **Quelle der Wahrheit für Inhalte:** Git-Repository `Nyxta-dev/nyxta-blog-content` (`posts/`, `drafts/`, `topics.json`, `downloads/`, `rules/`).
 - **Quelle der Wahrheit für Code & Deployments:** `Nyxta-dev/nyxta-blog` (`main` -> `deploy`-Branch -> Flux).
-- **Zusätzliche persistente Daten:** Binäre CMS-Uploads und Drawing-Snapshots in der PostgreSQL-Tabelle `uploads` (bzw. `./data/store.json` im lokalen Modus).
+- **Zusätzliche persistente Daten:** Binäre CMS-Uploads und Drawing-Snapshots in der PostgreSQL-Tabelle `uploads` sowie das gemeinsame CMS-Wörterbuch in `spelling_words` (bzw. `./data/store.json` im lokalen Modus). Beide werden nicht per Git-Sync gesichert und gehen bei einem reinen Neuaufbau aus Git ohne Datenbank-Backup verloren.
 
 ## Zuständigkeiten & Zielwerte
 
