@@ -15,6 +15,7 @@ import {
 	getSession,
 	listApiTokens,
 	listPostComments,
+	replaceOpenSpellcheckComments,
 	savePostDraftRevision,
 	type Post
 } from './db';
@@ -185,6 +186,38 @@ describe('/mcp comment tools', () => {
 		expect(await listPostComments(post.id)).toEqual([]);
 		expect(await quote('der sensor steht')).toBeUndefined();
 		expect(await quote('zeek -i eth0')).toBeUndefined();
+	});
+
+	it('stores a suggestion without touching the text and keeps it a normal comment', async () => {
+		const post = await draft('Das **ISMS** wird jährlich auditiert.\n\nZweiter Absatz.');
+		const added = await callTool('add_comment', {
+			post_id: post.id,
+			quote: 'ISMS wird jährlich',
+			body: 'Genauer',
+			suggestion: ' ISMS wird\nalle zwölf Monate '
+		});
+		expect(added.data).toMatchObject({
+			kind: 'comment',
+			suggestion: 'ISMS wird alle zwölf Monate',
+			via_connector: true
+		});
+		expect((await getPostById(post.id))?.body_md).toBe(post.body_md);
+		await replaceOpenSpellcheckComments(post.id, []);
+		expect(await listPostComments(post.id)).toHaveLength(1);
+	});
+
+	it('rejects suggestions that could not be applied as given', async () => {
+		const post = await draft('Der Sensor läuft.  \nNeue Zeile.\n\nZweiter Absatz.');
+		const suggest = async (suggestion: string, quote?: string) =>
+			(await callTool('add_comment', { post_id: post.id, quote, body: 'x', suggestion })).error;
+
+		expect(await suggest('Neu')).toContain('braucht ein Zitat');
+		expect(await suggest('  ', 'Der Sensor')).toContain('leer');
+		expect(await suggest('x'.repeat(281), 'Der Sensor')).toContain('281 Zeichen zu lang');
+		expect(await suggest('Der  Sensor', 'Der Sensor')).toContain('gleich dem Zitat');
+		expect(await suggest('Neu', 'Zeile. Zweiter')).toContain('mehrere Absätze');
+		expect(await listPostComments(post.id)).toEqual([]);
+		expect(await suggest('x'.repeat(280), 'Der Sensor')).toBeUndefined();
 	});
 
 	it('reads and checks the update draft of a published post', async () => {

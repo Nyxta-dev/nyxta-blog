@@ -1421,7 +1421,7 @@
 				return;
 			}
 			await toggleResolveComment(comment.id, true);
-			statusNotice = `Korrektur übernommen: „${comment.suggestion}“`;
+			statusNotice = `Vorschlag übernommen: „${comment.suggestion}“`;
 		} finally {
 			applyingSuggestionId = null;
 		}
