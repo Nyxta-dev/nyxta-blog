@@ -67,6 +67,19 @@ function buildNormalizedDocIndex(doc: ProseMirrorNode): NormalizedDocIndex {
 	};
 }
 
+/** Counts matches the way `findQuoteRange` searches: exact spelling first, then ignoring case. */
+export function countQuoteMatches(doc: ProseMirrorNode, rawQuote: string): number {
+	const q = rawQuote.replace(/\s+/g, ' ').trim();
+	if (!q) return 0;
+	const index = buildNormalizedDocIndex(doc);
+	const count = (text: string, needle: string) => {
+		let matches = 0;
+		for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) matches += 1;
+		return matches;
+	};
+	return count(index.text, q) || count(index.lowerText, q.toLowerCase());
+}
+
 function findQuoteRange(
 	index: NormalizedDocIndex,
 	rawQuote: string,

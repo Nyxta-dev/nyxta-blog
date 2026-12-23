@@ -195,11 +195,26 @@ export interface SessionRecord {
 	expires_at: string;
 }
 
+export type ApiTokenScope = 'comments' | 'content';
+
+export interface ApiTokenRecord {
+	id: string;
+	/** `content` additionally allows glossary, link, topic and tag changes. */
+	scope: ApiTokenScope;
+	token_hash: string;
+	name: string;
+	author_name: string;
+	author_handle: string;
+	created_at: string;
+	expires_at: string;
+}
+
 export interface PostCommentReply {
 	id: string;
 	author_name: string;
 	author_handle: string;
 	body: string;
+	via_connector?: boolean;
 	created_at: string;
 }
 
@@ -219,6 +234,7 @@ export interface PostComment {
 	resolved: boolean;
 	resolved_by: string | null;
 	resolved_at: string | null;
+	via_connector?: boolean;
 	replies: PostCommentReply[];
 	created_at: string;
 	updated_at: string;
@@ -278,6 +294,7 @@ interface LocalStoreFile {
 		updated_at: string;
 	}>;
 	sessions: SessionRecord[];
+	apiTokens?: ApiTokenRecord[];
 	comments?: PostComment[];
 }
 
@@ -468,6 +485,7 @@ function readLocalStore(): LocalStoreFile {
 			uploads: [],
 			repoAssets: [],
 			sessions: [],
+			apiTokens: [],
 			comments: []
 		};
 		writeLocalStore(initial);
@@ -513,6 +531,9 @@ function readLocalStore(): LocalStoreFile {
 		uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
 		repoAssets: Array.isArray(parsed.repoAssets) ? parsed.repoAssets : [],
 		sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+		apiTokens: Array.isArray(parsed.apiTokens)
+			? parsed.apiTokens.map((t) => ({ ...t, scope: normalizeApiTokenScope(t.scope) }))
+			: [],
 		comments: Array.isArray(parsed.comments) ? parsed.comments : []
 	};
 }
@@ -650,6 +671,16 @@ async function ensureInitialized(): Promise<void> {
 				expires_at TIMESTAMPTZ NOT NULL
 			);
 
+			CREATE TABLE IF NOT EXISTS api_tokens (
+				id TEXT PRIMARY KEY,
+				token_hash TEXT UNIQUE NOT NULL,
+				name TEXT NOT NULL,
+				author_name TEXT NOT NULL,
+				author_handle TEXT NOT NULL,
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				expires_at TIMESTAMPTZ NOT NULL
+			);
+
 			CREATE TABLE IF NOT EXISTS post_comments (
 				id TEXT PRIMARY KEY,
 				post_id INT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -696,9 +727,11 @@ async function ensureInitialized(): Promise<void> {
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 
+			ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'comments';
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'comment';
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS category TEXT;
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion TEXT;
+			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS via_connector BOOLEAN NOT NULL DEFAULT FALSE;
 
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
 			CREATE INDEX IF NOT EXISTS idx_posts_type_status ON posts (type, status);
@@ -2571,6 +2604,104 @@ export async function deleteSession(hashedId: string): Promise<void> {
 }
 
 // ============================================================================
+// Personal access tokens (only valid for /mcp)
+// ============================================================================
+
+export function normalizeApiTokenScope(raw: unknown): ApiTokenScope {
+	return raw === 'content' ? 'content' : 'comments';
+}
+
+function mapPgApiToken(row: Record<string, unknown>): ApiTokenRecord {
+	return {
+		id: String(row.id),
+		scope: normalizeApiTokenScope(row.scope),
+		token_hash: String(row.token_hash),
+		name: String(row.name),
+		author_name: String(row.author_name),
+		author_handle: String(row.author_handle),
+		created_at: new Date(String(row.created_at)).toISOString(),
+		expires_at: new Date(String(row.expires_at)).toISOString()
+	};
+}
+
+function isUnexpired(token: ApiTokenRecord): boolean {
+	return new Date(token.expires_at).getTime() > Date.now();
+}
+
+export async function createApiToken(token: ApiTokenRecord): Promise<void> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		store.apiTokens = [...(store.apiTokens ?? []).filter(isUnexpired), token];
+		writeLocalStore(store);
+		return;
+	}
+	const db = getPool();
+	await db.query('DELETE FROM api_tokens WHERE expires_at < NOW()');
+	await db.query(
+		`INSERT INTO api_tokens (id, token_hash, name, author_name, author_handle, created_at, expires_at, scope)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		[
+			token.id,
+			token.token_hash,
+			token.name,
+			token.author_name,
+			token.author_handle,
+			token.created_at,
+			token.expires_at,
+			token.scope
+		]
+	);
+}
+
+export async function listApiTokens(authorHandle: string): Promise<ApiTokenRecord[]> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return (readLocalStore().apiTokens ?? []).filter(
+			(t) => t.author_handle === authorHandle && isUnexpired(t)
+		);
+	}
+	const res = await getPool().query(
+		`SELECT * FROM api_tokens WHERE author_handle = $1 AND expires_at > NOW() ORDER BY created_at ASC`,
+		[authorHandle]
+	);
+	return res.rows.map(mapPgApiToken);
+}
+
+export async function getApiTokenByHash(tokenHash: string): Promise<ApiTokenRecord | null> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		return (
+			(readLocalStore().apiTokens ?? []).find((t) => t.token_hash === tokenHash && isUnexpired(t)) ??
+			null
+		);
+	}
+	const res = await getPool().query(
+		`SELECT * FROM api_tokens WHERE token_hash = $1 AND expires_at > NOW() LIMIT 1`,
+		[tokenHash]
+	);
+	return res.rows[0] ? mapPgApiToken(res.rows[0]) : null;
+}
+
+export async function deleteApiToken(id: string, authorHandle: string): Promise<boolean> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		const list = store.apiTokens ?? [];
+		const next = list.filter((t) => !(t.id === id && t.author_handle === authorHandle));
+		if (next.length === list.length) return false;
+		store.apiTokens = next;
+		writeLocalStore(store);
+		return true;
+	}
+	const res = await getPool().query(
+		'DELETE FROM api_tokens WHERE id = $1 AND author_handle = $2',
+		[id, authorHandle]
+	);
+	return (res.rowCount ?? 0) > 0;
+}
+
+// ============================================================================
 // Editorial Comments
 // ============================================================================
 
@@ -2591,6 +2722,7 @@ function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
 			author_name: String(r.author_name || 'Redaktion'),
 			author_handle: String(r.author_handle || 'editor'),
 			body: String(r.body || ''),
+			...(r.via_connector === true ? { via_connector: true } : {}),
 			created_at: String(r.created_at || new Date().toISOString())
 		}))
 		.filter((r) => r.id && r.body);
@@ -2627,6 +2759,7 @@ function mapPgComment(row: Record<string, unknown>): PostComment {
 		resolved: Boolean(row.resolved),
 		resolved_by: row.resolved_by ? String(row.resolved_by) : null,
 		resolved_at: row.resolved_at ? new Date(String(row.resolved_at)).toISOString() : null,
+		via_connector: Boolean(row.via_connector),
 		replies: normalizeCommentReplies(row.replies),
 		created_at: new Date(String(row.created_at)).toISOString(),
 		updated_at: new Date(String(row.updated_at)).toISOString()
@@ -2658,6 +2791,22 @@ export async function listPostComments(postId: number): Promise<PostComment[]> {
 	return res.rows.map(mapPgComment);
 }
 
+export async function countOpenCommentsByPost(): Promise<Map<number, number>> {
+	await ensureInitialized();
+	const counts = new Map<number, number>();
+	if (getDbMode() === 'local') {
+		for (const c of readLocalStore().comments ?? []) {
+			if (!c.resolved) counts.set(c.post_id, (counts.get(c.post_id) ?? 0) + 1);
+		}
+		return counts;
+	}
+	const res = await getPool().query(
+		'SELECT post_id, COUNT(*) AS count FROM post_comments WHERE resolved = FALSE GROUP BY post_id'
+	);
+	for (const row of res.rows) counts.set(Number(row.post_id), Number(row.count));
+	return counts;
+}
+
 export async function createPostComment(input: {
 	post_id: number;
 	quote?: string;
@@ -2667,6 +2816,7 @@ export async function createPostComment(input: {
 	suggestion?: string | null;
 	author_name: string;
 	author_handle: string;
+	via_connector?: boolean;
 }): Promise<PostComment> {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
@@ -2675,6 +2825,7 @@ export async function createPostComment(input: {
 	const kind = normalizeCommentKind(input.kind);
 	const category = normalizeCommentCategory(input.category);
 	const suggestion = normalizeCommentSuggestion(input.suggestion);
+	const viaConnector = input.via_connector === true;
 	const id = crypto.randomBytes(10).toString('hex');
 	const now = new Date().toISOString();
 
@@ -2690,6 +2841,7 @@ export async function createPostComment(input: {
 			suggestion,
 			author_name: input.author_name,
 			author_handle: input.author_handle,
+			via_connector: viaConnector,
 			resolved: false,
 			resolved_by: null,
 			resolved_at: null,
@@ -2703,10 +2855,21 @@ export async function createPostComment(input: {
 	}
 
 	const res = await getPool().query(
-		`INSERT INTO post_comments (id, post_id, quote, body, kind, category, suggestion, author_name, author_handle)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`INSERT INTO post_comments (id, post_id, quote, body, kind, category, suggestion, author_name, author_handle, via_connector)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 RETURNING *`,
-		[id, input.post_id, quote, body, kind, category, suggestion, input.author_name, input.author_handle]
+		[
+			id,
+			input.post_id,
+			quote,
+			body,
+			kind,
+			category,
+			suggestion,
+			input.author_name,
+			input.author_handle,
+			viaConnector
+		]
 	);
 	return mapPgComment(res.rows[0]);
 }
@@ -2827,7 +2990,7 @@ export async function replaceOpenSpellcheckComments(
 export async function addPostCommentReply(
 	postId: number,
 	commentId: string,
-	input: { body: string; author_name: string; author_handle: string }
+	input: { body: string; author_name: string; author_handle: string; via_connector?: boolean }
 ): Promise<PostComment | null> {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
@@ -2838,6 +3001,7 @@ export async function addPostCommentReply(
 		author_name: input.author_name,
 		author_handle: input.author_handle,
 		body,
+		...(input.via_connector ? { via_connector: true } : {}),
 		created_at: now
 	};
 

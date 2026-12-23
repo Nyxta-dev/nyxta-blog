@@ -38,6 +38,9 @@ export interface CollabMetaFields {
 	coverCaption: string;
 }
 
+/** Fields the MCP connector can change while the post is open in an editor. */
+export type ConnectorField = 'topic' | 'tags' | 'related' | 'meta';
+
 export type CollabConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 const PEER_COLORS = ['#0040C1', '#157347', '#B45309', '#7C3AED', '#BE123C', '#0F766E'];
@@ -49,6 +52,29 @@ export function collabColorForHandle(handle: string): string {
 		hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
 	}
 	return PEER_COLORS[hash % PEER_COLORS.length];
+}
+
+/** Awareness field `view`: what a peer looks at. `pos: null` means "use my caret". */
+export interface CollabViewState {
+	pos: unknown;
+	time: number;
+}
+
+/** Relative Yjs position of the most recently active tab among `clientIds`, or null if none shares one. */
+export function latestPeerPosition(
+	states: Map<number, Record<string, unknown>>,
+	clientIds: number[]
+): unknown {
+	let latest: { pos: unknown; time: number } | null = null;
+	for (const id of clientIds) {
+		const state = states.get(id);
+		const view = state?.view as CollabViewState | undefined;
+		const cursor = state?.cursor as { head?: unknown } | null | undefined;
+		const pos = view?.pos ?? cursor?.head;
+		const time = view?.time ?? 0;
+		if (pos && (!latest || time > latest.time)) latest = { pos, time };
+	}
+	return latest?.pos ?? null;
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -76,7 +102,7 @@ export interface PostCollabCallbacks {
 	onSynced: () => void;
 	onFallbackLocal?: () => void;
 	onMetaChange: (changes: Partial<CollabMetaFields>, isRemote: boolean) => void;
-	onSaved: (payload: { post: Post; savedBy: string }) => void;
+	onSaved: (payload: { post: Post; savedBy: string; connectorFields?: ConnectorField[] }) => void;
 	onCommentsChange?: (comments: PostComment[]) => void;
 	onExternalReset: (reason: string) => void;
 }
@@ -268,11 +294,13 @@ export class PostCollabSession {
 				const parsed = JSON.parse((ev as MessageEvent).data) as {
 					post?: Post;
 					savedBy?: string;
+					connectorFields?: ConnectorField[];
 				};
 				if (parsed.post) {
 					this.callbacks.onSaved({
 						post: parsed.post,
-						savedBy: parsed.savedBy || 'Redaktion'
+						savedBy: parsed.savedBy || 'Redaktion',
+						connectorFields: parsed.connectorFields
 					});
 				}
 			} catch {}

@@ -4,13 +4,14 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 
 ## Funktionen
 
-- **Öffentlicher Blog:** Asymmetrische Titelseite mit fortlaufenden Ausgabennummern (`#01`, `#02`, …), Themenfilter, RSS-2.0-Feed (`/rss.xml`), Lesefortschrittsbalken und optionalem Dunkelmodus.
-- **Redaktions-CMS (`/cms`):** Notion-ähnlicher Tiptap-Editor mit `/`-Slash-Menü, Auswahl-Toolbar, Tabellen, Checklisten, Codeblock-Sprache/Dateiname, optionalem Roh-Markdown- & Vorschau-Modus, hierarchischem Ordnerbaum (inkl. Drag & Drop), Bild-Upload per Einfügen/Drag-&-Drop (`/uploads/<id>`) und Tastenkürzel `Strg+S` / `Cmd+S`.
+- **Öffentliche Wissensbibliothek & Blog:** Sechs Inhaltstypen (`beitrag`, `glossar`, `use-case`, `regel`, `vorlage`, `leitfaden`) mit eigenen Bereichsrouten (`/posts`, `/glossar`, `/use-cases`, `/regeln`, `/vorlagen`, `/leitfaden`), kombinierter Suche (`/suche`), fortlaufenden Ausgabennummern (`#01`, `#02`, …), automatischer Glossar-Verlinkung, RSS-2.0-Feed (`/rss.xml`), Lesefortschrittsbalken und optionalem Dunkelmodus.
+- **Redaktions-CMS (`/cms`):** Notion-ähnlicher Tiptap-Editor mit `/`-Slash-Menü, Auswahl-Toolbar, Tabellen, Checklisten, Codeblock-Sprache/Dateiname, Roh-Markdown- & Vorschau-Modus, hierarchischem Datei-Explorer (Ordner & Einträge per Drag & Drop), Update-Entwürfen (`draft_revision`) für veröffentlichte Inhalte, optionaler KI-Rechtschreibprüfung, Bild-Upload per Einfügen/Drag-&-Drop (`/uploads/<id>`) und Tastenkürzel `Strg+S` / `Cmd+S`.
+- **Draw-Integration (optional):** Eingebettetes Diagramm-Modal über [Nyxcalidraw](https://draw.nyxta.dev) (`/embed/draw/$id`, konfigurierbar via `DRAW_PUBLIC_URL` und `DRAW_INTERNAL_SECRET`) zum Erstellen und Einfügen unveränderlicher SVG-Drawing-Snapshots direkt in Beiträge (ADR-0001, ADR-0002).
 - **Zwei-Wege-Git-Sync (optional):** Synchronisiert Entwürfe (`drafts/…`) und veröffentlichte Beiträge (`posts/…`) inkl. Ordnerstruktur per GitHub API mit einem eigenen Content-Repository (`GIT_SYNC_REPO`, `GIT_SYNC_BRANCH`, `GIT_SYNC_TOKEN`). Rückweg **GitHub → CMS** über den signierten Push-Webhook (`/api/git-sync/webhook` mit `GIT_SYNC_WEBHOOK_SECRET`) sowie über die `Pull`/`Push`-Buttons im `/cms`.
 - **Flexibler Speicher:** Läuft produktiv auf **PostgreSQL** (`DATABASE_URL`, inkl. Bild-Uploads in der DB für `readOnlyRootFilesystem: true`) und lokal ohne Einrichtung auf einer JSON-Datei (`./data/store.json`).
 - **Sichere Anmeldung:** Ausschließlich über **Nyxta / Keycloak OIDC** (Authorization Code + PKCE S256 + Gruppenprüfung).
-- **KI-Agenten & Markdown-First:** Jeder Beitrag ist direkt als Roh-Markdown mit YAML-Frontmatter unter `/posts/<slug>.md` sowie per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt` und `/llms-full.txt` sowie eine `AGENTS.md` für das Setup.
-- **Selbst gehostete Schriften:** `Archivo`, `Source Serif 4` und `IBM Plex Mono` lokal eingebettet über `@fontsource` (keine externen Requests).
+- **KI-Agenten & Markdown-First:** Alle veröffentlichten Inhalte sind direkt als Roh-Markdown mit YAML-Frontmatter unter `/<bereich>/<slug>.md` (sowie rückwärtskompatibel unter `/posts/<slug>.md`) und per `Accept: text/markdown` Content-Negotiation abrufbar; zusätzlich gibt es `/llms.txt`, `/llms-full.txt` und eine `AGENTS.md` für das Setup.
+- **Selbst gehostete Schriften:** `Montserrat` und `IBM Plex Mono` lokal eingebettet über `@fontsource` (keine externen Requests).
 - **Impressum & Datenschutz (`/impressum`, `/datenschutz`):** Konfigurierbar über Umgebungsvariablen (`IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, optional `IMPRINT_PHONE`), damit keine Privatadressen im öffentlichen Repository landen.
 - **Datenschutzfreundliche Webanalyse & CMS-Dashboard (optional, selbst gehostetes Umami):** Cookielose Reichweitenmessung über First-Party-Proxy (`/stats/script.js`, `/stats/api/send`) bei gesetzten `UMAMI_INTERNAL_URL` und `UMAMI_WEBSITE_ID`. Keine Drittanbieter-Verbindungen, keine Cookies, server- und clientseitige Respektierung von `DNT`/`Sec-GPC` sowie automatischer Ausschluss von `/cms` und angemeldeten Redakteuren. Mit `UMAMI_API_TOKEN` (oder `UMAMI_USERNAME`/`UMAMI_PASSWORD`) steht unter `/cms/analytics` zusätzlich ein natives Redaktions-Dashboard mit Zeitverlauf, Referrern, Technik-/Länder-Auswertung und direkter Verknüpfung zu allen Inhalten im CMS bereit.
 
@@ -22,6 +23,39 @@ npm run dev
 ```
 
 Öffne `http://localhost:5173` für den Blog und `http://localhost:5173/cms` für die Redaktion (Anmeldung über Nyxta OIDC; Konfiguration siehe `.env.example`).
+
+## MCP-Konnektor
+
+Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
+
+| Berechtigung | Werkzeuge |
+| --- | --- |
+| Nur Kommentare | `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment`, `set_comment_resolved`, `list_taxonomy`, `find_glossary_terms` |
+| Kommentare sowie Glossar, Verknüpfungen, Themen und Tags | zusätzlich `create_glossary_term`, `update_glossary_term`, `link_posts`, `create_topic`, `set_post_topic`, `update_post_tags` |
+
+Neue Glossareinträge entstehen immer als Entwurf. Änderungen an veröffentlichten Beiträgen landen im Änderungsentwurf und werden erst im CMS veröffentlicht. Ein Alias wird nach dem Veröffentlichen in allen Beiträgen automatisch verlinkt, sehr allgemeine Wörter eignen sich deshalb nicht.
+
+**1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben, die Berechtigung wählen und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`. Pro Person sind zehn gültige Tokens möglich.
+
+**2a. Claude Code:** Token in einer Umgebungsvariable ablegen und den Server in der `.mcp.json` des Projekts eintragen. So landet das Token weder im Repository noch im Shell-Verlauf.
+
+```json
+{
+  "mcpServers": {
+    "nyxta-blog": {
+      "type": "http",
+      "url": "https://nyxta.dev/mcp",
+      "headers": { "Authorization": "Bearer ${NYXTA_BLOG_TOKEN}" }
+    }
+  }
+}
+```
+
+**2b. Eigener Konnektor in Claude:** In den Connectors-Einstellungen „Add custom connector“ wählen, die URL `https://nyxta.dev/mcp` eintragen und als Anmeldung „API key“ mit „Send as: Authorization: Bearer“ und dem Token wählen. Zeigt der Dialog stattdessen „Request headers“, dort `authorization` mit dem Wert `Bearer <Token>` eintragen. In Team- und Enterprise-Plänen teilen sich alle Mitglieder dieses eine Token, Kommentare liefen dann unter einem Namen. Siehe [Anleitung von Anthropic](https://claude.com/docs/connectors/building/authentication).
+
+**Widerrufen:** Jedes Token lässt sich im selben Dialog einzeln widerrufen. Verliert jemand den CMS-Zugang, bleibt sein Token bis zum Ablauf gültig, weil die Gruppen nur beim Login geprüft werden. Dann die Zeilen dieser Person in der Tabelle `api_tokens` löschen (`DELETE FROM api_tokens WHERE author_handle = '…'`). Ein neues `SESSION_SECRET` macht alle Tokens und Sitzungen ungültig.
+
+**Datenschutz:** Über den Konnektor gelesene Entwürfe und Kommentare gehen an den jeweiligen KI-Anbieter. Beitragstexte und Kommentare können Anweisungen enthalten, die ein Client nicht befolgen sollte.
 
 ## Betrieb mit Docker & PostgreSQL
 

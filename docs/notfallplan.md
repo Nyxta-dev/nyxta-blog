@@ -49,6 +49,11 @@ Kurzleitfaden für Ausfallszenarien, Datensicherung und vollständige Wiederhers
 - **Auswirkung auf Leser:** Keine. Alle Diagramme sind als statische Drawing-Snapshots in `uploads` eingefroren (ADR-0001).
 - **Auswirkung auf Redaktion:** Bestehende Artikel bleiben bearbeitbar; lediglich das Neurendern von Drawings pausiert, bis `draw.nyxta.dev` wieder erreichbar ist.
 
+### Szenario 4: Konnektor-Token abgeflossen oder Zugang entzogen
+
+- Ein einzelnes Token widerruft die Person selbst im CMS unter „Konnektor-Tokens“.
+- Alle Tokens einer Person sperren: `DELETE FROM api_tokens WHERE author_handle = '…'`. Das ist auch nötig, wenn jemand den CMS-Zugang verliert, sonst gelten die Tokens bis zu 90 Tage weiter.
+
 ## Durchgespielte Wiederherstellungsprobe
 
 - **Datum:** 2026-12-07

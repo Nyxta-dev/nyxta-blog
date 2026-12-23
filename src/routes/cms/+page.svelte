@@ -31,6 +31,7 @@
 	import CmsExplorerTree from '#lib/components/CmsExplorerTree.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
+	import CmsTokensModal from '#lib/components/CmsTokensModal.svelte';
 	import CmsTopicsModal from '#lib/components/CmsTopicsModal.svelte';
 	import CmsSectionsModal from '#lib/components/CmsSectionsModal.svelte';
 	import CmsTemplatesModal from '#lib/components/CmsTemplatesModal.svelte';
@@ -133,6 +134,7 @@
 	let templates = $state<CmsTemplateRecord[]>(initialData.templates);
 	let topicsModalOpen = $state(false);
 	let sectionsModalOpen = $state(false);
+	let tokensModalOpen = $state(false);
 	let templatesModalOpen = $state(false);
 	let newPostModalState = $state<{
 		open: boolean;
@@ -177,6 +179,7 @@
 		applyExternalMarkdown: (markdown: string) => void;
 		getCurrentMarkdown: () => string;
 		focusCommentHighlight: (commentId: string) => boolean;
+		focusPeerPosition: (clientIds: number[], color: string) => boolean;
 		replaceCommentQuote: (quote: string, suggestion: string) => boolean;
 	} | null>(null);
 
@@ -209,6 +212,28 @@
 		}
 		return out;
 	});
+
+	let peerNotice = $state('');
+	let peerNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+	async function jumpToPeer(peer: CollabPeerInfo) {
+		if (editorMode !== 'editor') {
+			switchMode('editor');
+			await tick();
+		}
+		const clientIds = collabPeers
+			.filter(
+				(p) =>
+					p.clientId !== collabSession?.clientId &&
+					p.handle.toLowerCase() === peer.handle.toLowerCase() &&
+					p.name === peer.name
+			)
+			.map((p) => p.clientId);
+		const found = notionEditorRef?.focusPeerPosition(clientIds, peer.color) ?? false;
+		clearTimeout(peerNoticeTimer);
+		peerNotice = found ? '' : `Position von ${peer.name} ist nicht verfügbar`;
+		if (!found) peerNoticeTimer = setTimeout(() => (peerNotice = ''), 4000);
+	}
 
 	function syncCollabMeta<K extends keyof CollabMetaFields>(key: K, value: CollabMetaFields[K]) {
 		collabSession?.setMetaField(key, value);
@@ -935,7 +960,10 @@
 		return savePost(undefined, { autosave: true });
 	}
 
+	let requestedPostId: number | null = null;
+
 	async function requestSelectPost(post: Post) {
+		requestedPostId = post.id;
 		if (post.id === selectedId) {
 			sidebarOpen = false;
 			return;
@@ -943,7 +971,21 @@
 		sidebarOpen = false;
 		const ok = await flushBeforeSwitch();
 		if (!ok) return;
-		loadPostIntoEditor(post);
+		const current = await fetchCurrentPost(post);
+		if (requestedPostId === post.id) loadPostIntoEditor(current);
+	}
+
+	/** The sidebar copy can be outdated when a colleague or the connector changed the post meanwhile. */
+	async function fetchCurrentPost(post: Post): Promise<Post> {
+		try {
+			const res = await fetch(`/api/posts/${post.id}`);
+			if (!res.ok) return post;
+			const { post: current } = (await res.json()) as { post: Post };
+			posts = posts.map((p) => (p.id === current.id ? current : p));
+			return current;
+		} catch {
+			return post;
+		}
 	}
 
 	function requestCreateNewPost(
@@ -1079,16 +1121,22 @@
 				}
 				if (collabSynced) dirty = true;
 			},
-			onSaved: ({ post: savedPost, savedBy }) => {
+			onSaved: ({ post: savedPost, savedBy, connectorFields }) => {
 				posts = posts.map((p) => (p.id === savedPost.id ? savedPost : p));
 				if (selectedId === savedPost.id) {
 					const editable = getEditablePostFields(savedPost);
 					slug = editable.slug;
 					folderId = editable.folder_id;
+					if (connectorFields?.includes('topic')) topic = editable.topic;
+					if (connectorFields?.includes('tags')) tags = normalizeTags(editable.tags);
+					if (connectorFields?.includes('related')) related = editable.related;
+					if (connectorFields?.includes('meta')) contentMeta = editable.meta;
 					lastSavedAt = hasUpdateDraft(savedPost)
 						? savedPost.draft_revision.updated_at
 						: savedPost.updated_at;
+					// A connector save does not contain local edits that are still waiting for autosave.
 					if (
+						!(connectorFields && localDirty) &&
 						bodyMd === editable.body_md &&
 						title === editable.title &&
 						excerpt === editable.excerpt &&
@@ -1100,7 +1148,9 @@
 						clearLocalDraft(savedPost.id);
 						restorableDraft = null;
 					}
-					if (savedBy !== data.session.author_name) {
+					if (connectorFields) {
+						statusNotice = `Über Konnektor geändert von ${savedBy}`;
+					} else if (savedBy !== data.session.author_name) {
 						statusNotice = hasUpdateDraft(savedPost)
 							? `Änderungsentwurf gespeichert von ${savedBy}`
 							: `Gespeichert von ${savedBy}`;
@@ -1533,6 +1583,8 @@
 		const sentCoverImage = coverImage;
 		const sentCoverCaption = coverCaption;
 		const sentSlug = slug || slugify(title);
+		const sentRelated = related;
+		const sentMeta = contentMeta;
 		const sentStatus = targetStatus ?? contentStatus;
 
 		let draftAction: 'save' | 'publish' | undefined;
@@ -1569,10 +1621,10 @@
 					reviewed_at: reviewedAt || null,
 					review_interval: reviewInterval || null,
 					license: license || defaultLicenseForType(contentType),
-					related,
+					related: sentRelated,
 					sources,
 					ai_assist: aiAssist || null,
-					meta: contentMeta,
+					meta: sentMeta,
 					autosave: Boolean(options.autosave),
 					...(draftAction ? { draft_action: draftAction } : {})
 				})
@@ -1609,6 +1661,8 @@
 					excerpt !== sentExcerpt ||
 					topic !== sentTopic ||
 					!tagsEqual(tags, sentTags) ||
+					related !== sentRelated ||
+					contentMeta !== sentMeta ||
 					folderId !== sentFolderId ||
 					coverImage !== sentCoverImage ||
 					coverCaption !== sentCoverCaption;
@@ -2888,6 +2942,14 @@
 						<span>Themen</span>
 						<span class="tabular sb-cfg-badge">{configuredTopics.length}</span>
 					</button>
+					<button
+						type="button"
+						class="sb-cfg-btn sb-cfg-btn--wide"
+						onclick={() => (tokensModalOpen = true)}
+						title="Zugriffstokens für Claude und andere MCP-Clients verwalten"
+					>
+						<span>Konnektor-Tokens</span>
+					</button>
 				</div>
 				<div class="git-strip" aria-label="Git-Synchronisation">
 					<button
@@ -3064,7 +3126,9 @@
 						</span>
 
 						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
-							{#if saving}
+							{#if peerNotice}
+								<span class="notice-muted">{peerNotice}</span>
+							{:else if saving}
 								<span class="notice-muted">Speichert …</span>
 							{:else if dirty}
 								<span class="notice-dirty">Ungespeichert</span>
@@ -3115,7 +3179,7 @@
 						{#if otherCollabPeers.length > 0 || collabStatus === 'connected' || collabStatus === 'reconnecting'}
 							<div
 								class="collab-presence"
-								role="status"
+								role={otherCollabPeers.length > 0 ? 'group' : 'status'}
 								aria-label={otherCollabPeers.length > 0
 									? `Live mit ${otherCollabPeers.map((p) => p.name).join(', ')}`
 									: collabStatus === 'reconnecting'
@@ -3124,9 +3188,12 @@
 							>
 								{#if otherCollabPeers.length > 0}
 									{#each otherCollabPeers as peer (peer.clientId)}
-										<span
+										<button
+											type="button"
 											class="collab-peer-pill"
-											title="{peer.name} bearbeitet diesen Beitrag gerade live"
+											aria-label="Zur Position von {peer.name} springen"
+											title="Zur Position von {peer.name} springen"
+											onclick={() => void jumpToPeer(peer)}
 										>
 											<span
 												class="collab-peer-dot"
@@ -3134,7 +3201,7 @@
 												aria-hidden="true"
 											></span>
 											<span class="collab-peer-name">{peer.name}</span>
-										</span>
+										</button>
 									{/each}
 								{:else if collabStatus === 'reconnecting'}
 									<span class="collab-state-pill collab-state-pill--warn">Verbindet …</span>
@@ -4107,6 +4174,10 @@
 	/>
 {/if}
 
+{#if tokensModalOpen}
+	<CmsTokensModal onClose={() => (tokensModalOpen = false)} />
+{/if}
+
 {#if templatesModalOpen}
 	<CmsTemplatesModal
 		{templates}
@@ -4952,6 +5023,10 @@
 		font-weight: 500;
 		color: var(--ink-secondary);
 		cursor: pointer;
+	}
+
+	.sb-cfg-btn--wide {
+		grid-column: 1 / -1;
 	}
 
 	.sb-cfg-btn:hover {
@@ -6128,6 +6203,11 @@
 		border-color: var(--line-control);
 		background-color: var(--bg-page);
 		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.collab-peer-pill:hover {
+		background-color: var(--bg-subtle);
 	}
 
 	.collab-peer-dot,

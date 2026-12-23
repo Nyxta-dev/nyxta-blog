@@ -306,6 +306,9 @@
 									<span class="cm-category-pill">{categoryLabel(comment.category)}</span>
 								{:else}
 									<span class="cm-time">{formatTime(comment.created_at)}</span>
+									{#if comment.via_connector}
+										<span class="cm-time">über Konnektor</span>
+									{/if}
 								{/if}
 							</div>
 							<div class="cm-card-icons">
@@ -403,6 +406,9 @@
 											></span>
 											<span class="cm-author-name">{reply.author_name}</span>
 											<span class="cm-time">{formatTime(reply.created_at)}</span>
+											{#if reply.via_connector}
+												<span class="cm-time">über Konnektor</span>
+											{/if}
 										</div>
 										<p class="cm-reply-body">{reply.body}</p>
 									</div>
@@ -825,6 +831,7 @@
 
 	.cm-author {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
@@ -1021,6 +1028,7 @@
 
 	.cm-reply-head {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 5px;
 	}

@@ -1,11 +1,21 @@
 import crypto from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
-import { createSession, deleteSession, getSession, type SessionRecord } from './db';
+import {
+	createApiToken,
+	createSession,
+	deleteSession,
+	getApiTokenByHash,
+	getSession,
+	type ApiTokenRecord,
+	type ApiTokenScope,
+	type SessionRecord
+} from './db';
 import { hasAllowedOidcGroup } from './security';
 
 const SESSION_COOKIE = 'nyxta_blog_session';
 const OIDC_STATE_COOKIE = 'nyxta_blog_oidc';
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const API_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const OIDC_CLOCK_SKEW_SECONDS = 60;
 
 export interface PublicSession {
@@ -112,6 +122,33 @@ export async function clearSession(cookies: Cookies): Promise<void> {
 		await deleteSession(hashToken(raw));
 	}
 	cookies.delete(SESSION_COOKIE, { path: '/' });
+}
+
+/** Creates a personal access token for `/mcp`. The raw token is returned once and never stored. */
+export async function issueApiToken(
+	owner: PublicSession,
+	name: string,
+	scope: ApiTokenScope = 'comments'
+): Promise<{ token: string; record: ApiTokenRecord }> {
+	const token = `nyxta_${crypto.randomBytes(32).toString('base64url')}`;
+	const now = Date.now();
+	const record: ApiTokenRecord = {
+		id: crypto.randomBytes(8).toString('hex'),
+		scope,
+		token_hash: hashToken(token),
+		name,
+		author_name: owner.author_name,
+		author_handle: owner.author_handle,
+		created_at: new Date(now).toISOString(),
+		expires_at: new Date(now + API_TOKEN_TTL_MS).toISOString()
+	};
+	await createApiToken(record);
+	return { token, record };
+}
+
+export async function resolveApiToken(request: Request): Promise<ApiTokenRecord | null> {
+	const match = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '');
+	return match ? getApiTokenByHash(hashToken(match[1])) : null;
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
