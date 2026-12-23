@@ -24,6 +24,32 @@ npm run dev
 
 Öffne `http://localhost:5173` für den Blog und `http://localhost:5173/cms` für die Redaktion (Anmeldung über Nyxta OIDC; Konfiguration siehe `.env.example`).
 
+## MCP-Konnektor
+
+Unter `https://<deine-domain>/mcp` lesen und schreiben Claude und andere MCP-Clients Redaktions-Kommentare. Der Endpunkt spricht Streamable HTTP und bietet sechs Werkzeuge: `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment` und `set_comment_resolved`. Beiträge ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
+
+**1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`. Pro Person sind zehn gültige Tokens möglich.
+
+**2a. Claude Code:** Token in einer Umgebungsvariable ablegen und den Server in der `.mcp.json` des Projekts eintragen. So landet das Token weder im Repository noch im Shell-Verlauf.
+
+```json
+{
+  "mcpServers": {
+    "nyxta-blog": {
+      "type": "http",
+      "url": "https://nyxta.dev/mcp",
+      "headers": { "Authorization": "Bearer ${NYXTA_BLOG_TOKEN}" }
+    }
+  }
+}
+```
+
+**2b. Eigener Konnektor in Claude:** In den Connectors-Einstellungen „Add custom connector“ wählen, die URL `https://nyxta.dev/mcp` eintragen und als Anmeldung „API key“ mit „Send as: Authorization: Bearer“ und dem Token wählen. Zeigt der Dialog stattdessen „Request headers“, dort `authorization` mit dem Wert `Bearer <Token>` eintragen. In Team- und Enterprise-Plänen teilen sich alle Mitglieder dieses eine Token, Kommentare liefen dann unter einem Namen. Siehe [Anleitung von Anthropic](https://claude.com/docs/connectors/building/authentication).
+
+**Widerrufen:** Jedes Token lässt sich im selben Dialog einzeln widerrufen. Verliert jemand den CMS-Zugang, bleibt sein Token bis zum Ablauf gültig, weil die Gruppen nur beim Login geprüft werden. Dann die Zeilen dieser Person in der Tabelle `api_tokens` löschen (`DELETE FROM api_tokens WHERE author_handle = '…'`). Ein neues `SESSION_SECRET` macht alle Tokens und Sitzungen ungültig.
+
+**Datenschutz:** Über den Konnektor gelesene Entwürfe und Kommentare gehen an den jeweiligen KI-Anbieter. Beitragstexte und Kommentare können Anweisungen enthalten, die ein Client nicht befolgen sollte.
+
 ## Betrieb mit Docker & PostgreSQL
 
 ```bash
