@@ -177,6 +177,7 @@
 		applyExternalMarkdown: (markdown: string) => void;
 		getCurrentMarkdown: () => string;
 		focusCommentHighlight: (commentId: string) => boolean;
+		focusPeerPosition: (clientIds: number[], color: string) => boolean;
 		replaceCommentQuote: (quote: string, suggestion: string) => boolean;
 	} | null>(null);
 
@@ -209,6 +210,28 @@
 		}
 		return out;
 	});
+
+	let peerNotice = $state('');
+	let peerNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+	async function jumpToPeer(peer: CollabPeerInfo) {
+		if (editorMode !== 'editor') {
+			switchMode('editor');
+			await tick();
+		}
+		const clientIds = collabPeers
+			.filter(
+				(p) =>
+					p.clientId !== collabSession?.clientId &&
+					p.handle.toLowerCase() === peer.handle.toLowerCase() &&
+					p.name === peer.name
+			)
+			.map((p) => p.clientId);
+		const found = notionEditorRef?.focusPeerPosition(clientIds, peer.color) ?? false;
+		clearTimeout(peerNoticeTimer);
+		peerNotice = found ? '' : `Position von ${peer.name} ist nicht verfügbar`;
+		if (!found) peerNoticeTimer = setTimeout(() => (peerNotice = ''), 4000);
+	}
 
 	function syncCollabMeta<K extends keyof CollabMetaFields>(key: K, value: CollabMetaFields[K]) {
 		collabSession?.setMetaField(key, value);
@@ -3064,7 +3087,9 @@
 						</span>
 
 						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
-							{#if saving}
+							{#if peerNotice}
+								<span class="notice-muted">{peerNotice}</span>
+							{:else if saving}
 								<span class="notice-muted">Speichert …</span>
 							{:else if dirty}
 								<span class="notice-dirty">Ungespeichert</span>
@@ -3115,7 +3140,7 @@
 						{#if otherCollabPeers.length > 0 || collabStatus === 'connected' || collabStatus === 'reconnecting'}
 							<div
 								class="collab-presence"
-								role="status"
+								role={otherCollabPeers.length > 0 ? 'group' : 'status'}
 								aria-label={otherCollabPeers.length > 0
 									? `Live mit ${otherCollabPeers.map((p) => p.name).join(', ')}`
 									: collabStatus === 'reconnecting'
@@ -3124,9 +3149,12 @@
 							>
 								{#if otherCollabPeers.length > 0}
 									{#each otherCollabPeers as peer (peer.clientId)}
-										<span
+										<button
+											type="button"
 											class="collab-peer-pill"
-											title="{peer.name} bearbeitet diesen Beitrag gerade live"
+											aria-label="Zur Position von {peer.name} springen"
+											title="Zur Position von {peer.name} springen"
+											onclick={() => void jumpToPeer(peer)}
 										>
 											<span
 												class="collab-peer-dot"
@@ -3134,7 +3162,7 @@
 												aria-hidden="true"
 											></span>
 											<span class="collab-peer-name">{peer.name}</span>
-										</span>
+										</button>
 									{/each}
 								{:else if collabStatus === 'reconnecting'}
 									<span class="collab-state-pill collab-state-pill--warn">Verbindet …</span>
@@ -6125,6 +6153,11 @@
 		border-color: var(--line-control);
 		background-color: var(--bg-page);
 		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.collab-peer-pill:hover {
+		background-color: var(--bg-subtle);
 	}
 
 	.collab-peer-dot,

@@ -51,6 +51,29 @@ export function collabColorForHandle(handle: string): string {
 	return PEER_COLORS[hash % PEER_COLORS.length];
 }
 
+/** Awareness field `view`: what a peer looks at. `pos: null` means "use my caret". */
+export interface CollabViewState {
+	pos: unknown;
+	time: number;
+}
+
+/** Relative Yjs position of the most recently active tab among `clientIds`, or null if none shares one. */
+export function latestPeerPosition(
+	states: Map<number, Record<string, unknown>>,
+	clientIds: number[]
+): unknown {
+	let latest: { pos: unknown; time: number } | null = null;
+	for (const id of clientIds) {
+		const state = states.get(id);
+		const view = state?.view as CollabViewState | undefined;
+		const cursor = state?.cursor as { head?: unknown } | null | undefined;
+		const pos = view?.pos ?? cursor?.head;
+		const time = view?.time ?? 0;
+		if (pos && (!latest || time > latest.time)) latest = { pos, time };
+	}
+	return latest?.pos ?? null;
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
 	const chunkSize = 0x8000;
 	const parts: string[] = [];
