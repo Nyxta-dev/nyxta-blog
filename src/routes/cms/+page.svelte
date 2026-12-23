@@ -213,6 +213,9 @@
 		return out;
 	});
 
+	const visiblePeers = $derived(otherCollabPeers.slice(0, otherCollabPeers.length > 5 ? 4 : 5));
+	const morePeers = $derived(otherCollabPeers.slice(visiblePeers.length));
+
 	let peerNotice = $state('');
 	let peerNoticeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -3095,212 +3098,332 @@
 		<main id="main-content" class="cms-workspace" aria-label="Redaktions-Editor">
 			<h1 class="sr-only">Redaktion</h1>
 			{#if selectedPost}
-				<header class="toolbar">
-					<div class="tb-left">
-						<button
-							type="button"
-							class="icon-btn tb-sidebar-toggle"
-							aria-expanded={sidebarOpen || !sidebarCollapsed}
-							aria-label="Seitenleiste ein- oder ausblenden"
-							title="Seitenleiste umschalten (Strg+\)"
-							onclick={toggleSidebar}
-						>
-							<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-								<path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4" />
-							</svg>
-						</button>
-
-						<span
-							class="status-pill"
-							class:status-pill--live={selectedPost.status === 'published' && !hasPendingUpdateDraft && !dirty}
-							class:status-pill--update={selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
-							class:status-pill--draft={selectedPost.status !== 'published'}
-						>
-							<span class="status-pill-dot" aria-hidden="true"></span>
-							{#if selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
-								Live · Entwurf
-							{:else}
-								{statusLabel(selectedPost.status)}
-							{/if}
-						</span>
-
-						<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
-							{#if peerNotice}
-								<span class="notice-muted">{peerNotice}</span>
-							{:else if saving}
-								<span class="notice-muted">Speichert …</span>
-							{:else if dirty}
-								<span class="notice-dirty">Ungespeichert</span>
-							{:else if statusNotice}
-								<span class="notice-muted">{statusNotice}</span>
-							{:else if lastSavedAt}
-								<span class="notice-muted tabular">Gespeichert · {formatSyncTime(lastSavedAt)}</span>
-							{/if}
-						</div>
-					</div>
-
-					<div class="tb-center">
-						<div class="mode-toggle" role="group" aria-label="Editor-Modus">
+				<div class="toolbar-box">
+					<header class="toolbar">
+						<div class="tb-left">
 							<button
 								type="button"
-								class="mode-btn"
-								class:mode-btn--active={editorMode === 'editor'}
-								aria-pressed={editorMode === 'editor'}
-								title="Visueller Editor (Alt+1)"
-								onclick={() => switchMode('editor')}
+								class="icon-btn tb-sidebar-toggle"
+								aria-expanded={sidebarOpen || !sidebarCollapsed}
+								aria-label="Seitenleiste ein- oder ausblenden"
+								title="Seitenleiste umschalten (Strg+\)"
+								onclick={toggleSidebar}
 							>
-								Editor
+								<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+									<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" />
+									<path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4" />
+								</svg>
 							</button>
-							<button
-								type="button"
-								class="mode-btn"
-								class:mode-btn--active={editorMode === 'markdown'}
-								aria-pressed={editorMode === 'markdown'}
-								title="Markdown-Quelltext (Alt+2)"
-								onclick={() => switchMode('markdown')}
-							>
-								Markdown
-							</button>
-							<button
-								type="button"
-								class="mode-btn"
-								class:mode-btn--active={editorMode === 'preview'}
-								aria-pressed={editorMode === 'preview'}
-								title="Live-Vorschau (Alt+3)"
-								onclick={() => switchMode('preview')}
-							>
-								Vorschau
-							</button>
-						</div>
-					</div>
 
-					<div class="tb-right">
-						{#if otherCollabPeers.length > 0 || collabStatus === 'connected' || collabStatus === 'reconnecting'}
-							<div
-								class="collab-presence"
-								role={otherCollabPeers.length > 0 ? 'group' : 'status'}
-								aria-label={otherCollabPeers.length > 0
-									? `Live mit ${otherCollabPeers.map((p) => p.name).join(', ')}`
-									: collabStatus === 'reconnecting'
-										? 'Verbindung wird wiederhergestellt'
-										: 'Live-Synchronisation aktiv'}
+							<span
+								class="status-pill"
+								class:status-pill--live={selectedPost.status === 'published' && !hasPendingUpdateDraft && !dirty}
+								class:status-pill--update={selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
+								class:status-pill--draft={selectedPost.status !== 'published'}
 							>
-								{#if otherCollabPeers.length > 0}
-									{#each otherCollabPeers as peer (peer.clientId)}
-										<button
-											type="button"
-											class="collab-peer-pill"
-											aria-label="Zur Position von {peer.name} springen"
-											title="Zur Position von {peer.name} springen"
-											onclick={() => void jumpToPeer(peer)}
-										>
-											<span
-												class="collab-peer-dot"
-												style="background-color: {peer.color};"
-												aria-hidden="true"
-											></span>
-											<span class="collab-peer-name">{peer.name}</span>
-										</button>
-									{/each}
-								{:else if collabStatus === 'reconnecting'}
-									<span class="collab-state-pill collab-state-pill--warn">Verbindet …</span>
+								<span class="status-pill-dot" aria-hidden="true"></span>
+								{#if selectedPost.status === 'published' && (hasPendingUpdateDraft || dirty)}
+									Live · Entwurf
 								{:else}
-									<span class="collab-state-pill" title="Echtzeit-Synchronisation aktiv">
-										<span class="collab-live-dot" aria-hidden="true"></span>
-										Live
-									</span>
+									{statusLabel(selectedPost.status)}
+								{/if}
+							</span>
+
+							<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
+								{#if peerNotice}
+									<span class="notice-muted">{peerNotice}</span>
+								{:else if saving}
+									<span class="notice-muted">Speichert …</span>
+								{:else if dirty}
+									<span class="notice-dirty">Ungespeichert</span>
+								{:else if statusNotice}
+									<span class="notice-muted">{statusNotice}</span>
+								{:else if lastSavedAt}
+									<span class="notice-muted tabular">Gespeichert · {formatSyncTime(lastSavedAt)}</span>
 								{/if}
 							</div>
-						{/if}
+						</div>
 
-						<button
-							type="button"
-							class="tb-btn"
-							class:tb-btn--active={spellcheckRunning}
-							disabled={!spellcheckStatus.configured || spellcheckRunning || !bodyMd.trim()}
-							onclick={() => void runAiSpellcheck()}
-							title={spellcheckStatus.configured
-								? `KI-Prüfung für Rechtschreibung & Grammatik starten (${spellcheckStatus.model})`
-								: 'KI-Prüfung nicht konfiguriert (OPENROUTER_API_KEY fehlt)'}
-						>
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<path
-									d="M2.5 11.5L5.2 4h.6l2.7 7.5M3.4 9.2h4.2M9.5 11.5l1.6 1.6 3.2-3.6"
-									stroke="currentColor"
-									stroke-width="1.35"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-								/>
-							</svg>
-							<span class="tb-btn-label">{spellcheckRunning ? 'Prüft …' : 'KI-Prüfung'}</span>
-						</button>
+						<div class="tb-center">
+							<div class="mode-toggle" role="group" aria-label="Editor-Modus">
+								<button
+									type="button"
+									class="mode-btn"
+									class:mode-btn--active={editorMode === 'editor'}
+									aria-pressed={editorMode === 'editor'}
+									title="Visueller Editor (Alt+1)"
+									onclick={() => switchMode('editor')}
+								>
+									Editor
+								</button>
+								<button
+									type="button"
+									class="mode-btn"
+									class:mode-btn--active={editorMode === 'markdown'}
+									aria-pressed={editorMode === 'markdown'}
+									title="Markdown-Quelltext (Alt+2)"
+									onclick={() => switchMode('markdown')}
+								>
+									Markdown
+								</button>
+								<button
+									type="button"
+									class="mode-btn"
+									class:mode-btn--active={editorMode === 'preview'}
+									aria-pressed={editorMode === 'preview'}
+									title="Live-Vorschau (Alt+3)"
+									onclick={() => switchMode('preview')}
+								>
+									Vorschau
+								</button>
+							</div>
+						</div>
 
-						<button
-							type="button"
-							class="tb-btn"
-							class:tb-btn--active={commentsOpen}
-							aria-expanded={commentsOpen}
-							onclick={toggleCommentsPanel}
-							title="Interne Redaktionskommentare öffnen oder schließen"
-						>
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<path
-									d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.5V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"
-									stroke="currentColor"
-									stroke-width="1.35"
-									stroke-linejoin="round"
-								/>
-							</svg>
-							<span class="tb-btn-label">Kommentare</span>
-							{#if openCommentCount > 0}
-								<span class="comments-count-badge" aria-label="{openCommentCount} offene Kommentare">
-									{openCommentCount}
-								</span>
+						<div class="tb-right">
+							{#if otherCollabPeers.length > 0 || collabStatus === 'connected' || collabStatus === 'reconnecting'}
+								<div
+									class="collab-presence"
+									role={otherCollabPeers.length > 0 ? 'group' : 'status'}
+									aria-label={otherCollabPeers.length > 0
+										? `Live mit ${otherCollabPeers.map((p) => p.name).join(', ')}`
+										: collabStatus === 'reconnecting'
+											? 'Verbindung wird wiederhergestellt'
+											: 'Live-Synchronisation aktiv'}
+								>
+									{#if otherCollabPeers.length > 0}
+										{#each visiblePeers as peer (peer.clientId)}
+											<button
+												type="button"
+												class="collab-peer"
+												style="background-color: {peer.color};"
+												aria-label="Zur Position von {peer.name} springen"
+												title="Zur Position von {peer.name} springen"
+												onclick={() => void jumpToPeer(peer)}
+											>
+												{authorInitials(peer.name)}
+											</button>
+										{/each}
+										{#if morePeers.length > 0}
+											<button
+												type="button"
+												class="collab-peer collab-peer--more"
+												popovertarget="more-peers"
+												aria-label="{morePeers.length} weitere Personen anzeigen"
+												title={morePeers.map((p) => p.name).join(', ')}
+											>
+												+{morePeers.length}
+											</button>
+											<div id="more-peers" class="more-peers" popover="auto">
+												{#each morePeers as peer (peer.clientId)}
+													<button
+														type="button"
+														class="more-peers-item"
+														popovertarget="more-peers"
+														popovertargetaction="hide"
+														title="Zur Position von {peer.name} springen"
+														onclick={() => void jumpToPeer(peer)}
+													>
+														{peer.name}
+													</button>
+												{/each}
+											</div>
+										{/if}
+									{:else if collabStatus === 'reconnecting'}
+										<span class="collab-state-pill collab-state-pill--warn">Verbindet …</span>
+									{:else}
+										<span class="collab-state-pill" title="Echtzeit-Synchronisation aktiv">
+											<span class="collab-live-dot" aria-hidden="true"></span>
+											Live
+										</span>
+									{/if}
+								</div>
 							{/if}
-						</button>
 
-						<button
-							type="button"
-							class="tb-btn"
-							class:tb-btn--active={detailsOpen}
-							aria-expanded={detailsOpen}
-							onclick={toggleDetailsPanel}
-							title="Beitragsdetails öffnen oder schließen"
-						>
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-								<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-								<path d="M10 2.5v11" stroke="currentColor" stroke-width="1.4" />
-							</svg>
-							<span class="tb-btn-label">Details</span>
-							{#if detailsHasWarning}
-								<span class="details-warn-dot" aria-label="Hinweis in Details"></span>
-							{/if}
-						</button>
+							<div class="tb-tools">
+								<button
+									type="button"
+									class="tb-btn"
+									class:tb-btn--active={spellcheckRunning}
+									disabled={!spellcheckStatus.configured || spellcheckRunning || !bodyMd.trim()}
+									onclick={() => void runAiSpellcheck()}
+									title={spellcheckStatus.configured
+										? `KI-Prüfung für Rechtschreibung & Grammatik starten (${spellcheckStatus.model})`
+										: 'KI-Prüfung nicht konfiguriert (OPENROUTER_API_KEY fehlt)'}
+								>
+									<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+										<path
+											d="M2.5 11.5L5.2 4h.6l2.7 7.5M3.4 9.2h4.2M9.5 11.5l1.6 1.6 3.2-3.6"
+											stroke="currentColor"
+											stroke-width="1.35"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+										/>
+									</svg>
+									<span class="tb-btn-label">{spellcheckRunning ? 'Prüft …' : 'KI-Prüfung'}</span>
+								</button>
 
-						{#if selectedPost.status === 'published'}
-							<a
-								href={selectedLiveUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="tb-btn"
-								title="Aktuell veröffentlichte Version in neuem Tab öffnen"
-							>
-								<span class="tb-btn-label">Ansehen</span>
-								<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-									<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M6.5 4h-3a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1H11a1 1 0 0 0 1-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-								</svg>
-							</a>
-							<button
-								type="button"
-								class="tb-btn"
-								onclick={() => savePost()}
-								disabled={saving || !dirty}
-								title="Änderungsentwurf speichern ohne zu veröffentlichen (Strg+S)"
-							>
-								{saving ? 'Speichert …' : 'Entwurf speichern'}
-							</button>
-							{#if hasPendingUpdateDraft || dirty}
+								<button
+									type="button"
+									class="tb-btn"
+									class:tb-btn--active={commentsOpen}
+									aria-expanded={commentsOpen}
+									onclick={toggleCommentsPanel}
+									title="Interne Redaktionskommentare öffnen oder schließen"
+								>
+									<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+										<path
+											d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.5V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"
+											stroke="currentColor"
+											stroke-width="1.35"
+											stroke-linejoin="round"
+										/>
+									</svg>
+									<span class="tb-btn-label">Kommentare</span>
+									{#if openCommentCount > 0}
+										<span class="comments-count-badge" aria-label="{openCommentCount} offene Kommentare">
+											{openCommentCount}
+										</span>
+									{/if}
+								</button>
+
+								<button
+									type="button"
+									class="tb-btn"
+									class:tb-btn--active={detailsOpen}
+									aria-expanded={detailsOpen}
+									onclick={toggleDetailsPanel}
+									title="Beitragsdetails öffnen oder schließen"
+								>
+									<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+										<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" />
+										<path d="M10 2.5v11" stroke="currentColor" stroke-width="1.4" />
+									</svg>
+									<span class="tb-btn-label">Details</span>
+									{#if detailsHasWarning}
+										<span class="details-warn-dot" aria-label="Hinweis in Details"></span>
+									{/if}
+								</button>
+
+								{#if selectedPost.status === 'published'}
+									<a
+										href={selectedLiveUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="tb-btn"
+										title="Aktuell veröffentlichte Version in neuem Tab öffnen"
+									>
+										<span class="tb-btn-label">Ansehen</span>
+										<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M6.5 4h-3a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1H11a1 1 0 0 0 1-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+										</svg>
+									</a>
+								{/if}
+
+								<button
+									type="button"
+									class="tb-btn"
+									onclick={() => savePost()}
+									disabled={saving || !dirty}
+									title={selectedPost.status === 'published'
+										? 'Änderungsentwurf speichern ohne zu veröffentlichen (Strg+S)'
+										: 'Entwurf speichern (Strg+S)'}
+								>
+									<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+										<path
+											d="M3 2.5h8L13.5 5v8a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5ZM5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"
+											stroke="currentColor"
+											stroke-width="1.35"
+											stroke-linejoin="round"
+										/>
+									</svg>
+									<span class="tb-btn-label">
+										{saving ? 'Speichert …' : selectedPost.status === 'published' ? 'Entwurf speichern' : 'Speichern'}
+									</span>
+								</button>
+							</div>
+
+							{#if selectedPost.status === 'published'}
+								{#if hasPendingUpdateDraft || dirty}
+									<div class="publish-anchor">
+										<button
+											type="button"
+											class="tb-btn tb-btn--primary"
+											aria-expanded={publishMenuOpen}
+											aria-haspopup="dialog"
+											onclick={() => (publishMenuOpen = !publishMenuOpen)}
+											disabled={saving}
+										>
+											<span class="tb-publish-long">Änderungen veröffentlichen</span>
+											<span class="tb-publish-short">Veröffentlichen</span>
+										</button>
+
+										{#if publishMenuOpen}
+											<div
+												class="publish-popover"
+												role="dialog"
+												aria-label="Änderungen vor Veröffentlichung prüfen"
+											>
+												<div class="pub-head">
+													<span class="pub-title">Änderungen veröffentlichen</span>
+													<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
+												</div>
+												<ul class="pub-checks">
+													<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
+														<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle ? '✓' : '!'}</span>
+														<span>{publishReadiness.hasTitle ? 'Titel gesetzt' : 'Titel fehlt oder ist noch „Neuer Entwurf“'}</span>
+													</li>
+													<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt} class:pub-check--warn={!publishReadiness.hasExcerpt}>
+														<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt ? '✓' : '!'}</span>
+														<span>{publishReadiness.hasExcerpt ? 'Kurzbeschreibung vorhanden' : 'Kurzbeschreibung für Startseite & RSS fehlt'}</span>
+													</li>
+													<li class="pub-check" class:pub-check--ok={publishReadiness.hasBody} class:pub-check--err={!publishReadiness.hasBody}>
+														<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
+														<span>{publishReadiness.hasBody ? `Artikeltext (${wordCount} Wörter)` : 'Artikeltext ist leer'}</span>
+													</li>
+													<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk} class:pub-check--err={!publishReadiness.slugOk}>
+														<span class="pub-mark" aria-hidden="true">{publishReadiness.slugOk ? '✓' : '×'}</span>
+														<span>{publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
+													</li>
+													{#if !publishReadiness.noOpenComments}
+														<li class="pub-check pub-check--warn">
+															<span class="pub-mark" aria-hidden="true">!</span>
+															<span>{openCommentCount} {openCommentCount === 1 ? 'offener Kommentar' : 'offene Kommentare'}</span>
+															<button
+																type="button"
+																class="pub-fix-btn"
+																onclick={() => {
+																	publishMenuOpen = false;
+																	commentsOpen = true;
+																	detailsOpen = false;
+																}}
+															>
+																Prüfen
+															</button>
+														</li>
+													{/if}
+												</ul>
+												<div class="pub-actions">
+													<button
+														type="button"
+														class="mini-btn mini-btn--primary"
+														disabled={!publishReadiness.canPublish || saving}
+														onclick={() => void savePost('published', { publishDraft: true })}
+													>
+														{saving ? 'Veröffentlicht …' : 'Jetzt live schalten'}
+													</button>
+													<button
+														type="button"
+														class="mini-btn"
+														onclick={() => (publishMenuOpen = false)}
+													>
+														Abbrechen
+													</button>
+												</div>
+											</div>
+										{/if}
+									</div>
+								{/if}
+							{:else}
 								<div class="publish-anchor">
 									<button
 										type="button"
@@ -3310,17 +3433,17 @@
 										onclick={() => (publishMenuOpen = !publishMenuOpen)}
 										disabled={saving}
 									>
-										Änderungen veröffentlichen
+										Veröffentlichen
 									</button>
 
 									{#if publishMenuOpen}
 										<div
 											class="publish-popover"
 											role="dialog"
-											aria-label="Änderungen vor Veröffentlichung prüfen"
+											aria-label="Vor Veröffentlichung prüfen"
 										>
 											<div class="pub-head">
-												<span class="pub-title">Änderungen veröffentlichen</span>
+												<span class="pub-title">Vor Veröffentlichung prüfen</span>
 												<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
 											</div>
 											<ul class="pub-checks">
@@ -3339,6 +3462,19 @@
 												<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk} class:pub-check--err={!publishReadiness.slugOk}>
 													<span class="pub-mark" aria-hidden="true">{publishReadiness.slugOk ? '✓' : '×'}</span>
 													<span>{publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
+													{#if !publishReadiness.slugOk}
+														<button
+															type="button"
+															class="pub-fix-btn"
+															onclick={() => {
+																publishMenuOpen = false;
+																detailsOpen = true;
+																commentsOpen = false;
+															}}
+														>
+															Details
+														</button>
+													{/if}
 												</li>
 												{#if !publishReadiness.noOpenComments}
 													<li class="pub-check pub-check--warn">
@@ -3363,9 +3499,9 @@
 													type="button"
 													class="mini-btn mini-btn--primary"
 													disabled={!publishReadiness.canPublish || saving}
-													onclick={() => void savePost('published', { publishDraft: true })}
+													onclick={() => void savePost('published')}
 												>
-													{saving ? 'Veröffentlicht …' : 'Jetzt live schalten'}
+													{saving ? 'Veröffentlicht …' : 'Jetzt veröffentlichen'}
 												</button>
 												<button
 													type="button"
@@ -3379,109 +3515,9 @@
 									{/if}
 								</div>
 							{/if}
-						{:else}
-							<button
-								type="button"
-								class="tb-btn"
-								onclick={() => savePost()}
-								disabled={saving || !dirty}
-								title="Entwurf speichern (Strg+S)"
-							>
-								{saving ? 'Speichert …' : 'Speichern'}
-							</button>
-							<div class="publish-anchor">
-								<button
-									type="button"
-									class="tb-btn tb-btn--primary"
-									aria-expanded={publishMenuOpen}
-									aria-haspopup="dialog"
-									onclick={() => (publishMenuOpen = !publishMenuOpen)}
-									disabled={saving}
-								>
-									Veröffentlichen
-								</button>
-
-								{#if publishMenuOpen}
-									<div
-										class="publish-popover"
-										role="dialog"
-										aria-label="Vor Veröffentlichung prüfen"
-									>
-										<div class="pub-head">
-											<span class="pub-title">Vor Veröffentlichung prüfen</span>
-											<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
-										</div>
-										<ul class="pub-checks">
-											<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle ? '✓' : '!'}</span>
-												<span>{publishReadiness.hasTitle ? 'Titel gesetzt' : 'Titel fehlt oder ist noch „Neuer Entwurf“'}</span>
-											</li>
-											<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt} class:pub-check--warn={!publishReadiness.hasExcerpt}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt ? '✓' : '!'}</span>
-												<span>{publishReadiness.hasExcerpt ? 'Kurzbeschreibung vorhanden' : 'Kurzbeschreibung für Startseite & RSS fehlt'}</span>
-											</li>
-											<li class="pub-check" class:pub-check--ok={publishReadiness.hasBody} class:pub-check--err={!publishReadiness.hasBody}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
-												<span>{publishReadiness.hasBody ? `Artikeltext (${wordCount} Wörter)` : 'Artikeltext ist leer'}</span>
-											</li>
-											<li class="pub-check" class:pub-check--ok={publishReadiness.slugOk} class:pub-check--err={!publishReadiness.slugOk}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.slugOk ? '✓' : '×'}</span>
-												<span>{publishReadiness.slugOk ? 'URL-Slug gültig' : 'URL-Slug ungültig'}</span>
-												{#if !publishReadiness.slugOk}
-													<button
-														type="button"
-														class="pub-fix-btn"
-														onclick={() => {
-															publishMenuOpen = false;
-															detailsOpen = true;
-															commentsOpen = false;
-														}}
-													>
-														Details
-													</button>
-												{/if}
-											</li>
-											{#if !publishReadiness.noOpenComments}
-												<li class="pub-check pub-check--warn">
-													<span class="pub-mark" aria-hidden="true">!</span>
-													<span>{openCommentCount} {openCommentCount === 1 ? 'offener Kommentar' : 'offene Kommentare'}</span>
-													<button
-														type="button"
-														class="pub-fix-btn"
-														onclick={() => {
-															publishMenuOpen = false;
-															commentsOpen = true;
-															detailsOpen = false;
-														}}
-													>
-														Prüfen
-													</button>
-												</li>
-											{/if}
-										</ul>
-										<div class="pub-actions">
-											<button
-												type="button"
-												class="mini-btn mini-btn--primary"
-												disabled={!publishReadiness.canPublish || saving}
-												onclick={() => void savePost('published')}
-											>
-												{saving ? 'Veröffentlicht …' : 'Jetzt veröffentlichen'}
-											</button>
-											<button
-												type="button"
-												class="mini-btn"
-												onclick={() => (publishMenuOpen = false)}
-											>
-												Abbrechen
-											</button>
-										</div>
-									</div>
-								{/if}
-							</div>
-						{/if}
-					</div>
-				</header>
+						</div>
+					</header>
+				</div>
 
 				{#if errorNotice}
 					<div class="guard-banner guard-banner--danger" role="alert">
@@ -5242,6 +5278,15 @@
 		background-color: var(--bg-page);
 	}
 
+	/* The toolbar adapts to its own width, which depends on the window and on the sidebar.
+	   Not set on the workspace: some browsers would then stack its side panels below the backdrop. */
+	.toolbar-box {
+		flex: none;
+		position: relative;
+		z-index: 40;
+		container: toolbar / inline-size;
+	}
+
 	.toolbar {
 		flex: none;
 		min-height: 48px;
@@ -5266,12 +5311,135 @@
 		justify-content: center;
 	}
 
-	.tb-right {
+	.tb-right,
+	.tb-tools {
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
 		gap: 8px;
 		min-width: 0;
+	}
+
+	.tb-publish-short {
+		display: none;
+	}
+
+	/* Icons only; the hidden label stays the accessible name, `title` is the tooltip. */
+	@container toolbar (max-width: 1559.98px) {
+		.toolbar .tb-btn {
+			position: relative;
+		}
+
+		.tb-btn-label {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+
+		.tb-tools {
+			gap: 6px;
+		}
+
+		.tb-tools .tb-btn {
+			padding: 0 9px;
+		}
+
+		.toolbar .mode-btn {
+			padding: 0 8px;
+		}
+
+		.tb-publish-long {
+			display: none;
+		}
+
+		.tb-publish-short {
+			display: inline;
+		}
+	}
+
+	/* Two rows: state and publishing on top, tools below. */
+	@container toolbar (max-width: 999.98px) {
+		.toolbar {
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			gap: 8px 12px;
+			padding: 8px 12px;
+		}
+
+		.tb-right {
+			display: contents;
+		}
+
+		.tb-left {
+			grid-area: 1 / 1 / auto / 3;
+		}
+
+		.toolbar .publish-anchor {
+			grid-area: 1 / 3;
+			justify-self: end;
+		}
+
+		.tb-center {
+			grid-area: 2 / 1;
+		}
+
+		.collab-presence {
+			grid-area: 2 / 2;
+			justify-self: end;
+		}
+
+		.tb-tools {
+			grid-area: 2 / 3;
+		}
+	}
+
+	/* Phone: three rows, notices move below the status. */
+	@container toolbar (max-width: 619.98px) {
+		.toolbar {
+			grid-template-columns: minmax(0, 1fr) auto auto;
+			gap: 8px;
+		}
+
+		.tb-left {
+			display: grid;
+			grid-area: 1 / 1;
+			grid-template-columns: auto minmax(0, 1fr);
+			column-gap: 8px;
+			row-gap: 0;
+			min-height: 40px;
+			align-content: center;
+		}
+
+		.tb-sidebar-toggle {
+			grid-row: 1 / 3;
+		}
+
+		.status-pill {
+			justify-self: start;
+		}
+
+		.tb-status-live {
+			grid-column: 2;
+			line-height: 16px;
+		}
+
+		.toolbar .publish-anchor {
+			grid-area: 1 / 2 / auto / 4;
+		}
+
+		.tb-center {
+			grid-area: 2 / 1 / auto / 3;
+		}
+
+		.collab-presence {
+			grid-area: 2 / 3;
+		}
+
+		.tb-tools {
+			grid-area: 3 / 1 / auto / 4;
+			justify-content: flex-start;
+		}
 	}
 
 	.status-pill {
@@ -6095,12 +6263,6 @@
 		outline-offset: 2px;
 	}
 
-	@media (max-width: 1280px) {
-		.tb-btn-label {
-			display: none;
-		}
-	}
-
 	@media (max-width: 1180px) {
 		.drawer-backdrop--inspector {
 			display: block;
@@ -6153,21 +6315,6 @@
 			transform: translateX(0);
 		}
 
-		.toolbar {
-			grid-template-columns: auto 1fr;
-			padding: 8px 12px;
-		}
-
-		.tb-center {
-			order: 3;
-			grid-column: 1 / -1;
-			justify-content: flex-start;
-		}
-
-		.tb-btn-label {
-			display: none;
-		}
-
 		.canvas-scroll {
 			padding: 20px 16px 64px;
 		}
@@ -6180,10 +6327,80 @@
 	.collab-presence {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
 	}
 
-	.collab-peer-pill,
+	.collab-peer {
+		position: relative;
+		flex: none;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		border: 2px solid var(--bg-page);
+		border-radius: 999px;
+		font-size: 10.5px;
+		font-weight: 600;
+		line-height: 1;
+		color: #ffffff;
+		cursor: pointer;
+	}
+
+	.collab-peer + .collab-peer {
+		margin-left: -4px;
+	}
+
+	@container toolbar (max-width: 359.98px) {
+		.collab-peer + .collab-peer {
+			margin-left: -12px;
+		}
+
+		.toolbar .mode-btn {
+			padding: 0 6px;
+		}
+	}
+
+	.collab-peer:hover,
+	.collab-peer:focus-visible {
+		z-index: 1;
+	}
+
+	.collab-peer--more {
+		background-color: var(--bg-raised);
+		color: var(--ink-primary);
+	}
+
+	.more-peers {
+		margin: auto;
+		padding: 8px;
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-md);
+		background-color: var(--bg-page);
+		box-shadow: var(--shadow-popover);
+	}
+
+	@supports (position-area: bottom) {
+		.more-peers {
+			margin: 8px 0;
+			position-area: bottom span-left;
+		}
+	}
+
+	.more-peers-item {
+		display: block;
+		width: 100%;
+		padding: 8px 12px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		font-size: 13px;
+		text-align: left;
+		color: var(--ink-primary);
+		cursor: pointer;
+	}
+
+	.more-peers-item:hover {
+		background-color: var(--bg-subtle);
+	}
+
 	.collab-state-pill {
 		display: inline-flex;
 		align-items: center;
@@ -6199,18 +6416,6 @@
 		white-space: nowrap;
 	}
 
-	.collab-peer-pill {
-		border-color: var(--line-control);
-		background-color: var(--bg-page);
-		color: var(--ink-primary);
-		cursor: pointer;
-	}
-
-	.collab-peer-pill:hover {
-		background-color: var(--bg-subtle);
-	}
-
-	.collab-peer-dot,
 	.collab-live-dot {
 		width: 7px;
 		height: 7px;
@@ -6224,12 +6429,6 @@
 
 	.collab-state-pill--warn {
 		color: var(--status-draft);
-	}
-
-	.collab-peer-name {
-		max-width: 110px;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 
 	.doc-tags-row {
