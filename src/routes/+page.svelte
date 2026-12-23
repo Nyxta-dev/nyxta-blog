@@ -67,8 +67,8 @@
 		? `${data.activeTag} — nyxta.dev`
 		: data.activeTopic
 			? `${data.activeTopic} — nyxta.dev`
-			: 'nyxta.dev — Wissenssammlung für Security-Spezialisten'}
-	description="Wissenssammlung für Security-Spezialisten von Cedric und Tom: SIEM-Regeln, Ingest-Pipelines, Use Cases, Security-Tipps, Sicherheitsprozesse und Vorlagen."
+			: 'nyxta.dev — SOC und SIEM in der Praxis'}
+	description="Was ist ein SIEM? Wie prüft ein SOC-Team eine verdächtige Anmeldung? Cedric und Tom erklären die Aufgaben im SOC und laden zur Tabletop-Übung ein."
 	path="/"
 	siteUrl={data.site.url}
 />
@@ -80,9 +80,9 @@
 		<div class="intro-main">
 			<h1 id="front-heading" class="intro-title">Wissenssammlung für Security-Spezialisten</h1>
 			<p class="intro-deck">
-				Gute Security lebt vom Austausch. Auf nyxta.dev teilen wir unser Wissen zu SIEM, SOC,
-				Erkennungsregeln und Sicherheitsprozessen – offen für Teams und Unternehmen, die an
-				denselben Fragen arbeiten.
+				Ein SIEM sammelt und verknüpft Ereignisse aus verschiedenen Systemen. Das SOC-Team
+				prüft, ob hinter einem Alarm ein Sicherheitsvorfall steckt. Wir zeigen, wie beides
+				im Alltag zusammenspielt.
 			</p>
 			<div class="intro-facts">
 				<a href="/suche" class="intro-link">Suche &amp; Filter</a>
@@ -94,7 +94,7 @@
 		</div>
 
 		<div class="intro-scope">
-			<h2 class="scope-heading">Bereiche der Bibliothek</h2>
+			<h2 class="scope-heading">Direkt einsteigen</h2>
 			<ul class="section-dir-list">
 				{#each data.sections as sec (sec.type)}
 					<li class="section-dir-item">
@@ -104,6 +104,20 @@
 						</a>
 					</li>
 				{/each}
+				{#each data.socLinks as link}
+					<li class="section-dir-item">
+						<a href={link.href} class="section-dir-link">
+							<span class="section-dir-label">{link.label}</span>
+							<span class="entry-arrow" aria-hidden="true">→</span>
+						</a>
+					</li>
+				{/each}
+				<li class="section-dir-item">
+					<a href="/tabletop-uebung" class="section-dir-link exercise-link">
+						<span class="section-dir-label">Tabletop-Übung fürs SOC</span>
+						<span class="section-dir-count">15 Min.</span>
+					</a>
+				</li>
 			</ul>
 		</div>
 	</section>
@@ -563,11 +577,14 @@
 		color: var(--ink-primary);
 	}
 
+	.exercise-link .section-dir-label,
+	.entry-arrow,
 	.section-dir-link:hover .section-dir-label {
 		color: var(--accent);
 	}
 
 	.section-dir-count {
+		white-space: nowrap;
 		font-family: var(--font-mono);
 		font-size: 12px;
 		color: var(--ink-muted);

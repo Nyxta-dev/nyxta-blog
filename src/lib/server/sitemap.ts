@@ -52,6 +52,7 @@ export function buildSitemapXml(
 			priority: '0.8'
 		})),
 		{ loc: `${base}/suche`, changefreq: 'weekly', priority: '0.7' },
+		{ loc: `${base}/tabletop-uebung`, changefreq: 'monthly', priority: '0.7' },
 		{ loc: `${base}/about`, changefreq: 'monthly', priority: '0.6' },
 		{ loc: `${base}/kontakt`, changefreq: 'monthly', priority: '0.6' },
 		{ loc: `${base}/partnerhinweise`, changefreq: 'yearly', priority: '0.3' },

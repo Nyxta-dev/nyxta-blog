@@ -1,7 +1,12 @@
 import type { PageServerLoad } from './$types';
 import { getVisibleContentTypes, isDrawingUploadUrl, listPublishedPosts } from '#lib/server/db';
-import { estimateReadingMinutes } from '#lib/server/markdown';
+import { estimateReadingMinutes, renderMarkdownWithHeadings } from '#lib/server/markdown';
 import { SECTION_CONFIGS, contentUrlForItem, type ContentType } from '#lib/contentModel';
+
+const socSections = [
+	{ id: 'team-charter-und-rollen', label: 'Welche Aufgaben hat ein SOC-Team?' },
+	{ id: 'werkzeuge-und-ki', label: 'Was ist ein SIEM?' }
+];
 
 export const load: PageServerLoad = async ({ url }) => {
 	const activeTopic = url.searchParams.get('topic')?.trim() || '';
@@ -49,7 +54,19 @@ export const load: PageServerLoad = async ({ url }) => {
 		readingMinutes: estimateReadingMinutes(p.body_md)
 	}));
 
+	// Deep links are only useful while the target and its headings are public.
+	const soc = !hasFilter && !initialQuery
+		? enriched.find((p) => p.type === 'beitrag' && p.slug === 'was-ist-ein-security-operation-center')
+		: undefined;
+	const headings = soc ? renderMarkdownWithHeadings(soc.body_md).headings : [];
+	const socLinks = soc
+		? socSections
+				.filter(({ id }) => headings.some((heading) => heading.id === id))
+				.map(({ id, label }) => ({ label, href: soc.url + '#' + id }))
+		: [];
+
 	return {
+		socLinks,
 		activeTopic,
 		activeTag,
 		initialQuery,

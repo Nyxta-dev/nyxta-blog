@@ -142,7 +142,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	const publicRoute = negotiable || (path.endsWith('.md') && SECTION_DETAIL_RE.test(path.slice(0, -3)))
-		|| /^\/(?:about|kontakt|datenschutz|partnerhinweise|impressum|rss\.xml|sitemap\.xml|llms(?:-full)?\.txt)$/.test(path)
+		|| /^\/(?:about|kontakt|tabletop-uebung|datenschutz|partnerhinweise|impressum|rss\.xml|sitemap\.xml|llms(?:-full)?\.txt)$/.test(path)
 		|| path.startsWith('/uploads/');
 	if (publicRoute && !event.locals.session) return compressPublicResponse(request, response);
 	return response;

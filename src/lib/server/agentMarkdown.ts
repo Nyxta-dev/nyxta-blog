@@ -157,6 +157,7 @@ export function formatLlmsIndex(
 		`- [RSS-2.0-Feed](${siteUrl}/rss.xml)`,
 		`- [XML-Sitemap](${siteUrl}/sitemap.xml)`,
 		`- [Suche & Filter](${siteUrl}/suche)`,
+		...(!options.sectionType ? [`- [Tabletop-Übung fürs SOC](${siteUrl}/tabletop-uebung)`] : []),
 		`- [Quellcode des Blog-CMS](https://github.com/Nyxta-dev/nyxta-blog)`,
 		''
 	];

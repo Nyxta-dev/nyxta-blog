@@ -46,6 +46,27 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 
+	it('links only to present SOC headings on the public, unfiltered front page', async () => {
+		const front = (query = '') => loadFront({
+			url: new URL('https://example.org/' + query)
+		} as Parameters<typeof loadFront>[0]);
+		const slug = 'was-ist-ein-security-operation-center';
+		expect(await front()).toMatchObject({ socLinks: [] });
+		await createPost({
+			slug, title: 'Test der Navigation', topic: 'Test', excerpt: 'Beispiel',
+			author_name: 'Test', author_handle: 'test', status: 'published',
+			body_md: '## Werkzeuge und KI\n\nTestinhalt\n\n## Neue Überschrift'
+		});
+		expect(await front()).toMatchObject({
+			socLinks: [{ href: '/posts/' + slug + '#werkzeuge-und-ki', label: 'Was ist ein SIEM?' }]
+		});
+		for (const search of ['?topic=Test', '?tag=andere', '?q=Test']) {
+			expect(await front(search)).toMatchObject({ socLinks: [] });
+		}
+		await setSectionVisibility('beitrag', false);
+		expect(await front()).toMatchObject({ socLinks: [] });
+	});
+
 	it('frames only Draw covers, including unlinked snapshots and filtered front pages', async () => {
 		const front = (query = '') => loadFront({
 			url: new URL('https://nyxta.dev/' + query)

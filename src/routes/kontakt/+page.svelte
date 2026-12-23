@@ -24,8 +24,8 @@
 </script>
 
 <SeoMeta
-	title="Kontakt — nyxta.dev"
-	description="Kontakt zu Cedric und Tom auf nyxta.dev: fachlicher Austausch zu SIEM, SOC, Erkennungsregeln, Ingest-Pipelines und Sicherheitsprozessen für Teams und Unternehmen."
+	title="Kontakt für Fragen zu SIEM und Detection Engineering — nyxta.dev"
+	description="Schreibt Cedric und Tom zu euren SIEM-Use-Cases, zu Erkennungsregeln in Elastic oder zur Tabletop-Übung für euer SOC-Team."
 	path="/kontakt"
 	siteUrl={data.site.url}
 />
@@ -37,40 +37,14 @@
 		<header class="contact-head">
 			<h1>Kontakt</h1>
 			<p class="contact-deck">
-				Gute Security lebt vom Austausch. Wer an ähnlichen Fragen arbeitet, Feedback zu einem
-				Beitrag hat oder sich im Unternehmen zu SIEM, SOC, Erkennungsregeln und
-				Sicherheitsprozessen austauschen möchte, erreicht uns direkt.
+				Welche Meldung kostet euch im SOC am meisten Zeit? Schreibt uns, was eure Regel
+				erkennen soll und wann sie einen Fehlalarm auslöst. Wir sind Cedric und Tom und freuen
+				uns auch über Fragen und Korrekturen zu unseren Beiträgen.
 			</p>
 		</header>
 
-		<section class="contact-section" aria-labelledby="topics-heading">
-			<h2 id="topics-heading">Wozu man uns schreiben kann</h2>
-			<dl class="topic-dl">
-				<div class="topic-item">
-					<dt>SIEM, SOC &amp; Detection Engineering</dt>
-					<dd>
-						Erkennungsregeln, Ingest-Pipelines und dokumentierte Use Cases für Elastic (ECE),
-						Keycloak und Proxmox
-					</dd>
-				</div>
-				<div class="topic-item">
-					<dt>Sicherheitsprozesse &amp; Tabletop-Übungen</dt>
-					<dd>
-						Austausch mit Teams und Unternehmen zu Abläufen im Security-Alltag, Policy-Vorlagen und
-						Incident-Übungen
-					</dd>
-				</div>
-				<div class="topic-item">
-					<dt>Beiträge &amp; Ergänzungen</dt>
-					<dd>
-						Fragen, Korrekturen oder eigene Erfahrungen aus dem Betrieb zu veröffentlichten Artikeln
-					</dd>
-				</div>
-			</dl>
-		</section>
-
 		<section class="contact-section" aria-labelledby="channels-heading">
-			<h2 id="channels-heading">Direkte Wege</h2>
+			<h2 id="channels-heading">So erreicht ihr uns</h2>
 
 			{#if data.contact.email}
 				<div class="channel-block">
@@ -102,6 +76,35 @@
 					{/each}
 				</ul>
 			</div>
+		</section>
+
+		<section class="contact-section" aria-labelledby="topics-heading">
+			<h2 id="topics-heading">Fragen aus der Praxis</h2>
+			<dl class="topic-dl">
+				<div class="topic-item">
+					<dt>SIEM-Use-Cases und Detection Engineering</dt>
+					<dd>
+						Welche Ereignisse aus Keycloak oder Proxmox helfen euch, eine auffällige Anmeldung
+						in Elastic SIEM einzuordnen? Wir tauschen uns gern über Logquellen, Ingest-Pipelines
+						und Erkennungsregeln aus.
+					</dd>
+				</div>
+				<div class="topic-item">
+					<dt>Tabletop-Übung fürs SOC-Team</dt>
+					<dd>
+						Wer darf ein Konto sperren, wenn die zuständige Person fehlt? Spielt den Fall
+						im Team durch und erzählt uns, wo ihr euch mehr Klarheit gewünscht hättet.
+						<a href="/tabletop-uebung">Tabletop-Übung starten (15 Min.)</a>
+					</dd>
+				</div>
+				<div class="topic-item">
+					<dt>Feedback zu einem Beitrag</dt>
+					<dd>
+						Schickt uns den Link und nennt die Stelle, um die es geht. Ein anonymisiertes
+						Beispiel reicht. Lasst bitte Namen, Zugangsdaten und interne Logs weg.
+					</dd>
+				</div>
+			</dl>
 		</section>
 
 		<p class="contact-note">
@@ -297,12 +300,23 @@
 		color: var(--ink-muted);
 	}
 
+	.topic-item a {
+		display: flex;
+		align-items: center;
+		width: fit-content;
+		min-height: 44px;
+		margin-bottom: -8px;
+		font-weight: 500;
+	}
+
+	.topic-item a,
 	.contact-note a {
 		color: var(--accent);
 		text-decoration: underline;
 		text-underline-offset: 3px;
 	}
 
+	.topic-item a:hover,
 	.contact-note a:hover {
 		color: var(--accent-hover);
 	}

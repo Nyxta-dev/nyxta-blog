@@ -15,6 +15,12 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 - **Impressum & Datenschutz (`/impressum`, `/datenschutz`):** Konfigurierbar über Umgebungsvariablen (`IMPRINT_NAME`, `IMPRINT_STREET`, `IMPRINT_CITY`, `IMPRINT_COUNTRY`, `IMPRINT_EMAIL`, optional `IMPRINT_PHONE`), damit keine Privatadressen im öffentlichen Repository landen.
 - **Datenschutzfreundliche Webanalyse & CMS-Dashboard (optional, selbst gehostetes Umami):** Cookielose Reichweitenmessung über First-Party-Proxy (`/stats/script.js`, `/stats/api/send`) bei gesetzten `UMAMI_INTERNAL_URL` und `UMAMI_WEBSITE_ID`. Keine Drittanbieter-Verbindungen, keine Cookies, server- und clientseitige Respektierung von `DNT`/`Sec-GPC` sowie automatischer Ausschluss von `/cms` und angemeldeten Redakteuren. Mit `UMAMI_API_TOKEN` (oder `UMAMI_USERNAME`/`UMAMI_PASSWORD`) steht unter `/cms/analytics` zusätzlich ein natives Redaktions-Dashboard mit Zeitverlauf, Referrern, Technik-/Länder-Auswertung und direkter Verknüpfung zu allen Inhalten im CMS bereit.
 
+## Tabletop-Übung und Themenlinks
+
+Unter `/tabletop-uebung` spielt ein Team in drei Runden eine auffällige Anmeldung durch. Die Auswahl und die optionale Vereinbarung bleiben im Arbeitsspeicher der Seite. Am Ende lässt sich das Protokoll im Browser kopieren oder als Textdatei herunterladen. Ohne JavaScript ist der Ablauf als Gesprächsleitfaden lesbar. Die Übung ist eine eigenständige Funktion außerhalb des CMS und hat keinen Eintrag im Beitragsarchiv.
+
+Die ungefilterte Startseite verlinkt auf vorhandene Abschnitte des öffentlichen SOC-Beitrags. Ist die Rubrik ausgeblendet, der Beitrag unveröffentlicht oder ein Abschnitt umbenannt, entfällt der jeweilige Link.
+
 ## Arbeiten in der Redaktion
 
 In der oberen Zeile stehen der Veröffentlichungsstatus, der Speicherstand und die Aktionen zum Speichern und Veröffentlichen. Darunter wechselst du zwischen Editor, Markdown und Vorschau oder öffnest Kommentare und Details. Auf kleinen Bildschirmen sind die Werkzeuge als Symbole erreichbar.

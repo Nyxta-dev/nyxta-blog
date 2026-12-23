@@ -123,6 +123,8 @@ describe('agent Markdown exports and content negotiation', () => {
 
 		const index = formatLlmsIndex(posts, 'https://nyxta.dev');
 		expect(index).toContain('## Beiträge');
+		expect(index).toContain('[Tabletop-Übung fürs SOC](https://nyxta.dev/tabletop-uebung)');
+		expect(formatLlmsIndex(posts, 'https://nyxta.dev', { sectionType: 'beitrag' })).not.toContain('tabletop-uebung');
 		expect(index).toContain('## Glossar');
 		expect(index).toContain('## Regeln');
 		expect(index).toContain('https://nyxta.dev/posts/crowdsec-waf-hetzner-proxy-wireguard.md');
