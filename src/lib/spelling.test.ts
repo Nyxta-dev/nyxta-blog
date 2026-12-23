@@ -51,8 +51,9 @@ describe('checkableText', () => {
 		const longWord = 'a'.repeat(20_000);
 		const repeatedAt = 'a@'.repeat(3_000);
 		const repeatedDots = 'a.'.repeat(5_000) + '1';
+		const innerPunctuation = 'a' + '.'.repeat(40_000) + '1';
 		const start = performance.now();
-		for (const sample of [longWord, repeatedAt, repeatedDots]) {
+		for (const sample of [longWord, repeatedAt, repeatedDots, innerPunctuation]) {
 			const result = checkableText(doc(p(text(sample))).firstChild!);
 			expect(result).toBe(sample);
 		}
