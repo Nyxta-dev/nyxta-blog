@@ -1,14 +1,7 @@
-import { getSchema } from '@tiptap/core';
-import Image from '@tiptap/extension-image';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
-import { TableKit } from '@tiptap/extension-table';
-import { MarkdownManager } from '@tiptap/markdown';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import StarterKit from '@tiptap/starter-kit';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { Marked } from 'marked';
 import { z } from 'zod';
-import { canReplaceQuote, countQuoteMatches } from '#lib/commentHighlights';
+import { countQuoteMatches } from '#lib/commentHighlights';
 import {
 	CONTENT_STATUSES,
 	contentUrlForItem,
@@ -16,6 +9,7 @@ import {
 	hasUpdateDraft
 } from '#lib/contentModel';
 import { collabHub } from './collab';
+import { assertSuggestionFits, collapseSpaces, parseEditorDoc } from './commentQuotes';
 import { additive, postId, readOnly, requirePost, result } from './mcpShared';
 import { registerTaxonomyTools } from './mcpTaxonomy';
 import {
@@ -32,24 +26,6 @@ import {
 const MAX_QUOTE_CHARS = 280;
 const MAX_COMMENT_CHARS = 4000;
 
-// Same content nodes as NotionEditor, so quotes are searched in the text the editor shows.
-const editorExtensions = [
-	StarterKit,
-	Image,
-	TableKit,
-	TaskList,
-	TaskItem.configure({ nested: true })
-];
-const editorSchema = getSchema(editorExtensions);
-const editorMarkdown = new MarkdownManager({
-	// Own instance: the manager registers tokenizers that must not reach the public renderer.
-	marked: new Marked() as never,
-	markedOptions: { gfm: true },
-	extensions: editorExtensions
-});
-
-const collapseSpaces = (text: string) => text.replace(/\s+/g, ' ').trim();
-
 function assertQuoteIsUnique(doc: ProseMirrorNode, quote: string): void {
 	if (quote.length > MAX_QUOTE_CHARS) {
 		throw new Error(
@@ -65,26 +41,6 @@ function assertQuoteIsUnique(doc: ProseMirrorNode, quote: string): void {
 	if (matches > 1) {
 		throw new Error(
 			`Das Zitat kommt im Beitrag ${matches}-mal vor. Bitte mehr umgebenden Text zitieren, damit die Stelle eindeutig ist.`
-		);
-	}
-}
-
-/** An editor applies the suggestion with one click, so it must fit the passage exactly as stored. */
-function assertSuggestionFits(doc: ProseMirrorNode, quote: string, suggestion: string): void {
-	if (!suggestion) {
-		throw new Error('Der Vorschlag ist leer. Bitte einen Ersatztext angeben oder suggestion weglassen.');
-	}
-	if (suggestion.length > MAX_SUGGESTION_CHARS) {
-		throw new Error(
-			`Der Vorschlag ist mit ${suggestion.length} Zeichen zu lang (maximal ${MAX_SUGGESTION_CHARS}). Bitte eine kürzere Textstelle wählen.`
-		);
-	}
-	if (suggestion === quote) {
-		throw new Error('Der Vorschlag ist gleich dem Zitat und würde nichts ändern.');
-	}
-	if (!canReplaceQuote(doc, quote)) {
-		throw new Error(
-			'Das Zitat reicht über mehrere Absätze oder enthält einen Umbruch oder ein Bild und lässt sich so nicht ersetzen. Bitte je Absatz einen eigenen Vorschlag anlegen.'
 		);
 	}
 }
@@ -217,9 +173,7 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 				throw new Error('Ein Vorschlag braucht ein Zitat (quote), das er ersetzen soll.');
 			}
 			if (quote) {
-				const doc = editorSchema.nodeFromJSON(
-					editorMarkdown.parse(getEditablePostFields(post).body_md)
-				);
+				const doc = parseEditorDoc(getEditablePostFields(post).body_md);
 				assertQuoteIsUnique(doc, quote);
 				if (suggestion !== null) assertSuggestionFits(doc, quote, suggestion);
 			}
