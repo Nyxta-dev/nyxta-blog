@@ -86,6 +86,13 @@ describe('/mcp authentication', () => {
 		expect((await send(`Basic ${token}`)).status).toBe(401);
 		expect((await send(undefined, {}, `http://localhost/mcp?token=${token}`)).status).toBe(401);
 		expect((await send(`Bearer ${token}`, {}, undefined, 'GET')).status).toBe(405);
+		expect((await send(`Bearer ${token}`, {}, undefined, 'DELETE')).status).toBe(405);
+		const cookieReq = new Request('http://localhost/mcp', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Cookie: `nyxta_blog_session=${token}` },
+			body: '{}'
+		});
+		expect((await fallback({ request: cookieReq } as Parameters<typeof fallback>[0])).status).toBe(401);
 	});
 
 	it('stores only a hash and never accepts the token as a CMS session', async () => {
@@ -159,6 +166,9 @@ describe('/mcp comment tools', () => {
 		expect(stored.replies[0]).toMatchObject({ ...tom, via_connector: true, body: 'Seit 2024.' });
 		expect(stored).toMatchObject({ resolved: true, resolved_by: 'Tom' });
 		expect((await callTool('list_comments', { post_id: post.id, only_open: true })).data).toEqual([]);
+		expect(
+			(await callTool('reply_to_comment', { post_id: 999999, comment_id: 'x', body: 'Hi' })).error
+		).toContain('Beitrag 999999 nicht gefunden');
 	});
 
 	it('rejects quotes that are missing, too long or ambiguous', async () => {

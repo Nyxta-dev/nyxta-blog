@@ -209,6 +209,7 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 			annotations: additive
 		},
 		async ({ post_id, comment_id, body }) => {
+			await requirePost(post_id);
 			const comment = await addPostCommentReply(post_id, comment_id, { body, ...author });
 			if (!comment) throw new Error('Kommentar nicht gefunden.');
 			collabHub.notifyCommentsChanged(post_id, await listPostComments(post_id));
@@ -228,6 +229,7 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 			annotations: { ...additive, idempotentHint: true }
 		},
 		async ({ post_id, comment_id, resolved }) => {
+			await requirePost(post_id);
 			const comment = await setPostCommentResolved(
 				post_id,
 				comment_id,

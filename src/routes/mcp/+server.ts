@@ -16,12 +16,24 @@ export const fallback: RequestHandler = async ({ request }) => {
 	if (request.method !== 'POST') {
 		return new Response(null, { status: 405, headers: { Allow: 'POST' } });
 	}
+	const server = createMcpServer(token);
 	const transport = new WebStandardStreamableHTTPServerTransport({
 		sessionIdGenerator: undefined,
 		enableJsonResponse: true
 	});
-	await createMcpServer(token).connect(transport);
-	const response = await transport.handleRequest(request);
-	response.headers.set('Cache-Control', 'no-store');
-	return response;
+	try {
+		await server.connect(transport);
+		const response = await transport.handleRequest(request);
+		response.headers.set('Cache-Control', 'no-store');
+		return response;
+	} catch (err) {
+		console.warn('MCP-Anfrage fehlgeschlagen:', err instanceof Error ? err.message : err);
+		return Response.json(
+			{ jsonrpc: '2.0', error: { code: -32603, message: 'Interner Serverfehler' }, id: null },
+			{ status: 500, headers: { 'Cache-Control': 'no-store' } }
+		);
+	} finally {
+		await transport.close().catch(() => {});
+		await server.close().catch(() => {});
+	}
 };

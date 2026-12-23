@@ -23,7 +23,7 @@
 		errorMsg = '';
 		try {
 			const res = await fetch(url, init);
-			const data = await res.json();
+			const data = (await res.json().catch(() => ({}))) as { message?: string };
 			if (!res.ok) throw new Error(data.message || 'Anfrage fehlgeschlagen');
 			return data as T;
 		} catch (err) {
