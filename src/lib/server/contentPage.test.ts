@@ -17,6 +17,7 @@ import { buildFolderBreadcrumb } from '#lib/folders';
 import { load as loadFront } from '../../routes/+page.server';
 import { GET as getDownload } from '../../routes/downloads/[...path]/+server';
 import { handle } from '../../hooks.server';
+import { issueSession } from './auth';
 import { GET as getSocialImage } from '../../routes/social/[slug].png/+server';
 import { GET as getRule } from '../../routes/rules/[...path]/+server';
 
@@ -82,7 +83,8 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		await createPost({ ...common, slug: 'testgrafik', status: 'published' });
 		await createPost({ ...common, slug: 'privat', status: 'draft' });
 		await createPost({ ...common, slug: 'extern', status: 'published', cover_image: 'https://example.org/a.svg' });
-		for (const slug of ['privat', 'extern', 'unbekannt']) {
+		await createPost({ ...common, slug: 'raster', status: 'published', cover_image: '/uploads/image.png' });
+		for (const slug of ['privat', 'extern', 'unbekannt', 'raster']) {
 			await expect(readImage(slug)).rejects.toMatchObject({ status: 404 });
 		}
 		const page = await loadContentDetail({
@@ -346,6 +348,33 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		for (const url of ['/posts', '/?tag=A', '/suche?q=B']) {
 			expect((await fetchPage(url)).headers.has('Link')).toBe(false);
 		}
+	});
+
+	it('negotiates encoding for anonymous HEAD but skips compression for an authenticated request', async () => {
+		const url = new URL('https://example.org/');
+		const jar = new Map<string, string>();
+		const cookies = {
+			get: (key: string) => jar.get(key),
+			set: (key: string, value: string) => jar.set(key, value)
+		} as unknown as Parameters<typeof issueSession>[0];
+		const read = (method: string) => handle({
+			event: {
+				request: new Request(url, { method, headers: { 'Accept-Encoding': 'gzip' } }),
+				url, cookies, locals: {}
+			} as Parameters<typeof handle>[0]['event'],
+			resolve: async () => new Response(method === 'HEAD' ? null : 'Test', {
+				headers: { 'Content-Type': 'text/html' }
+			})
+		});
+		const head = await read('HEAD');
+		expect(head.body).toBeNull();
+		expect(head.headers.get('Content-Encoding')).toBe('gzip');
+		expect(head.headers.get('Vary')).toBe('Accept, Accept-Encoding');
+		expect(head.headers.get('Link')).toContain('</llms.txt>');
+		await issueSession(cookies, url, { handle: 'test', name: 'Test', email: 'test@example.org', source: 'oidc' });
+		const signedIn = await read('GET');
+		expect(signedIn.headers.has('Content-Encoding')).toBe(false);
+		expect(await signedIn.text()).toBe('Test');
 	});
 
 	it('does not disclose hidden sections or drafts through Markdown aliases', async () => {

@@ -7,7 +7,12 @@ import { normalizeBaseMime, validateImageBuffer } from './security';
 
 const resolve = createRequire(import.meta.url).resolve;
 let ready: Promise<Uint8Array> | undefined;
-const previews = new Map<string, Promise<Uint8Array | null>>();
+const MAX_CACHE_BYTES = 12 * 1024 * 1024;
+const MAX_ENTRIES = 32;
+const MAX_RENDERS = 2;
+const inFlight = new Map<string, Promise<Uint8Array | null>>();
+const previews = new Map<string, { png: Uint8Array | null; retryAt: number }>();
+let cachedBytes = 0;
 
 async function initRenderer() {
 	const [, font] = await Promise.all([
@@ -64,15 +69,35 @@ async function renderPreview(id: string): Promise<Uint8Array | null> {
 	}
 }
 
-// Upload IDs identify immutable snapshots. Share in-flight renders, keeping
-// only a few recent PNGs. The route checks publication before each lookup.
+// IDs identify immutable snapshots. Keep a bounded LRU by byte size and entry
+// count. Recheck publication in the route even for previously rendered covers.
 export async function socialImage(id: string): Promise<Uint8Array | null> {
-	const existing = previews.get(id);
-	if (existing) return existing;
-	if (previews.size >= 4) previews.delete(previews.keys().next().value!);
-	const pending = renderPreview(id).catch(() => null);
-	previews.set(id, pending);
-	const png = await pending;
-	if (!png && previews.get(id) === pending) previews.delete(id);
-	return png;
+	const cached = previews.get(id);
+	if (cached) {
+		previews.delete(id);
+		if (cached.png || Date.now() < cached.retryAt) {
+			previews.set(id, cached);
+			return cached.png;
+		}
+	}
+
+	const pending = inFlight.get(id);
+	if (pending) return pending;
+	// Fall back to the default card during a burst instead of queuing unbounded work.
+	if (inFlight.size >= MAX_RENDERS) return null;
+	const task = renderPreview(id).catch(() => null);
+	inFlight.set(id, task);
+	try {
+		const png = await task;
+		previews.set(id, { png, retryAt: Date.now() + 60_000 });
+		cachedBytes += png?.byteLength ?? 0;
+		while (previews.size > MAX_ENTRIES || cachedBytes > MAX_CACHE_BYTES) {
+			const oldest = previews.keys().next().value!;
+			cachedBytes -= previews.get(oldest)?.png?.byteLength ?? 0;
+			previews.delete(oldest);
+		}
+		return png;
+	} finally {
+		inFlight.delete(id);
+	}
 }

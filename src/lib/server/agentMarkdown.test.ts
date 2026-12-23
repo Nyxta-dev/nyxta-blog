@@ -41,6 +41,8 @@ function makePost(overrides: Partial<Post> = {}): Post {
 describe('agent Markdown exports and content negotiation', () => {
 	it('prefers Markdown only when text/markdown is explicitly requested at >= HTML quality', () => {
 		expect(prefersMarkdown('text/markdown')).toBe(true);
+		expect(prefersMarkdown('text/html, text/markdown')).toBe(true);
+		expect(prefersMarkdown('text/markdown;q=0')).toBe(false);
 		expect(prefersMarkdown('text/markdown, text/html;q=0.8')).toBe(true);
 		expect(prefersMarkdown('text/html,application/xhtml+xml,*/*;q=0.8')).toBe(false);
 		expect(prefersMarkdown('text/html, text/markdown;q=0.5')).toBe(false);
