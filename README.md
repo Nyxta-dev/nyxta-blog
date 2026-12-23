@@ -24,6 +24,12 @@ npm run dev
 
 Öffne `http://localhost:5173` für den Blog und `http://localhost:5173/cms` für die Redaktion (Anmeldung über Nyxta OIDC; Konfiguration siehe `.env.example`).
 
+## Claude in Kommentaren
+
+Mit `OPENROUTER_API_KEY` gibt es beim Antworten auf einen Kommentar mit Textstelle neben „Senden“ den Knopf „Claude fragen“. Er speichert die Antwort und lässt Claude im selben Kommentar antworten, auf Wunsch mit einem neuen Vorschlag. Den Text ändert erst ein Klick auf „Vorschlag übernehmen“. Das Modell steht in `OPENROUTER_CLAUDE_MODEL` (Standard: `anthropic/claude-sonnet-5.6`), die KI-Rechtschreibprüfung nutzt weiter `OPENROUTER_MODEL`.
+
+**Kosten und Datenschutz:** Jede Frage ist eine bezahlte Anfrage, möglich sind 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen die Textstelle, je rund 600 Zeichen davor und danach, der aktuelle Vorschlag und der Verlauf dieses Kommentars. Bei kurzen Beiträgen kann das der ganze Text sein. Autorennamen werden nicht mitgeschickt, Namen im Kommentartext schon.
+
 ## MCP-Konnektor
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.

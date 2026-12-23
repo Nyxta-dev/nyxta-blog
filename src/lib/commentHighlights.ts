@@ -107,6 +107,21 @@ function findQuoteRange(
 	return { from, to };
 }
 
+/** Text around the first match of the quote, or null if the document no longer contains it. */
+export function quoteContext(
+	doc: ProseMirrorNode,
+	rawQuote: string,
+	chars: number
+): { before: string; after: string } | null {
+	const range = findQuoteRange(buildNormalizedDocIndex(doc), rawQuote, doc.content.size);
+	if (!range) return null;
+	const text = (from: number, to: number) => doc.textBetween(from, to, '\n', ' ').trim();
+	return {
+		before: text(Math.max(0, range.from - chars), range.from),
+		after: text(range.to, Math.min(doc.content.size, range.to + chars))
+	};
+}
+
 function buildDecorations(doc: ProseMirrorNode, state: CommentHighlightMeta): DecorationSet {
 	const visibleComments = state.comments.filter(
 		(c) => c.quote.trim().length > 0 && (!c.resolved || c.id === state.activeCommentId)

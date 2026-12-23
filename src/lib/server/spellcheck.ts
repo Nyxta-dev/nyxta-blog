@@ -186,7 +186,7 @@ function stripOuterMarkdown(raw: string): string {
 		.trim();
 }
 
-function extractJsonPayload(rawContent: string): unknown {
+export function extractJsonPayload(rawContent: string): unknown {
 	const trimmed = rawContent.trim();
 	if (!trimmed) return null;
 
@@ -369,22 +369,79 @@ function extractMessageContent(payload: OpenRouterChatResponse): string {
 	return '';
 }
 
-async function callOpenRouter(
+const isTimeout = (err: unknown) =>
+	err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+const TIMEOUT_MESSAGE = 'Zeitüberschreitung bei der OpenRouter-Anfrage.';
+
+/** Sends one chat request. The caller picks the parameters, because models accept different ones. */
+export async function callOpenRouter(
+	config: SpellcheckConfig,
+	body: Record<string, unknown>,
+	fetchImpl: typeof fetch
+): Promise<Response> {
+	try {
+		return await fetchImpl(`${config.baseUrl}/chat/completions`, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${config.apiKey}`,
+				'Content-Type': 'application/json',
+				'HTTP-Referer': config.siteUrl,
+				'X-Title': 'nyxta.dev CMS Lektorat'
+			},
+			body: JSON.stringify({ model: config.model, ...body }),
+			signal: AbortSignal.timeout(config.timeoutMs)
+		});
+	} catch (err) {
+		if (isTimeout(err)) throw new SpellcheckError(TIMEOUT_MESSAGE, 504);
+		throw new SpellcheckError('Verbindung zu OpenRouter fehlgeschlagen.', 502);
+	}
+}
+
+/** Returns the answer text or throws a SpellcheckError. */
+export async function readOpenRouterAnswer(res: Response): Promise<string> {
+	let payload: OpenRouterChatResponse | null = null;
+	try {
+		payload = (await res.json()) as OpenRouterChatResponse;
+	} catch (err) {
+		if (isTimeout(err)) throw new SpellcheckError(TIMEOUT_MESSAGE, 504);
+	}
+
+	if (!res.ok) {
+		const upstreamMsg = payload?.error?.message?.trim();
+		if (res.status === 401 || res.status === 403) {
+			throw new SpellcheckError(
+				'OpenRouter API-Key ungültig oder nicht berechtigt.',
+				502
+			);
+		}
+		if (res.status === 429) {
+			throw new SpellcheckError(
+				'OpenRouter Rate-Limit erreicht. Bitte kurz warten und erneut versuchen.',
+				429
+			);
+		}
+		throw new SpellcheckError(
+			upstreamMsg
+				? `OpenRouter-Fehler: ${upstreamMsg}`
+				: `OpenRouter antwortete mit HTTP ${res.status}.`,
+			502
+		);
+	}
+
+	return payload ? extractMessageContent(payload) : '';
+}
+
+function spellcheckRequestBody(
 	config: SpellcheckConfig,
 	promptText: string,
 	title: string | undefined,
-	useOptionalParams: boolean,
-	fetchImpl: typeof fetch
-): Promise<Response> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), config.timeoutMs);
-
+	useOptionalParams: boolean
+): Record<string, unknown> {
 	const userMessage = title?.trim()
 		? `Beitragstitel (nur Kontext, nicht in issues aufnehmen): ${title.trim()}\n\nZu prüfender Artikeltext:\n\n${promptText}`
 		: `Zu prüfender Artikeltext:\n\n${promptText}`;
 
 	const body: Record<string, unknown> = {
-		model: config.model,
 		temperature: 0.1,
 		messages: [
 			{ role: 'system', content: SYSTEM_PROMPT },
@@ -399,26 +456,7 @@ async function callOpenRouter(
 				: { effort: config.reasoningEffort };
 	}
 
-	try {
-		return await fetchImpl(`${config.baseUrl}/chat/completions`, {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${config.apiKey}`,
-				'Content-Type': 'application/json',
-				'HTTP-Referer': config.siteUrl,
-				'X-Title': 'nyxta.dev CMS Lektorat'
-			},
-			body: JSON.stringify(body),
-			signal: controller.signal
-		});
-	} catch (err) {
-		if (err instanceof Error && err.name === 'AbortError') {
-			throw new SpellcheckError('Zeitüberschreitung bei der OpenRouter-Anfrage.', 504);
-		}
-		throw new SpellcheckError('Verbindung zu OpenRouter fehlgeschlagen.', 502);
-	} finally {
-		clearTimeout(timer);
-	}
+	return body;
 }
 
 export async function runSpellcheck(
@@ -450,54 +488,17 @@ export async function runSpellcheck(
 	}
 
 	const fetchImpl = options.fetchImpl ?? fetch;
-	let res = await callOpenRouter(config, prepared.promptText, options.title, true, fetchImpl);
-
-	// Some OpenRouter models reject response_format=json_object with HTTP 400; retry cleanly once without it.
-	if (res.status === 400) {
-		const retryRes = await callOpenRouter(
+	const request = (useOptionalParams: boolean) =>
+		callOpenRouter(
 			config,
-			prepared.promptText,
-			options.title,
-			false,
+			spellcheckRequestBody(config, prepared.promptText, options.title, useOptionalParams),
 			fetchImpl
 		);
-		if (retryRes.ok) {
-			res = retryRes;
-		} else {
-			res = retryRes;
-		}
-	}
+	let res = await request(true);
+	// Some OpenRouter models reject response_format=json_object with HTTP 400; retry cleanly once without it.
+	if (res.status === 400) res = await request(false);
 
-	let payload: OpenRouterChatResponse | null = null;
-	try {
-		payload = (await res.json()) as OpenRouterChatResponse;
-	} catch {
-		payload = null;
-	}
-
-	if (!res.ok) {
-		const upstreamMsg = payload?.error?.message?.trim();
-		if (res.status === 401 || res.status === 403) {
-			throw new SpellcheckError(
-				'OpenRouter API-Key ungültig oder nicht berechtigt.',
-				502
-			);
-		}
-		if (res.status === 429) {
-			throw new SpellcheckError(
-				'OpenRouter Rate-Limit erreicht. Bitte kurz warten und erneut versuchen.',
-				429
-			);
-		}
-		throw new SpellcheckError(
-			upstreamMsg
-				? `OpenRouter-Fehler: ${upstreamMsg}`
-				: `OpenRouter antwortete mit HTTP ${res.status}.`,
-			502
-		);
-	}
-
-	const content = payload ? extractMessageContent(payload) : '';
+	const content = await readOpenRouterAnswer(res);
 	const issues = parseAndValidateSpellcheckOutput(content, prepared.searchablePlainText);
 
 	return {

@@ -1,0 +1,102 @@
+import { error, json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { quoteContext } from '#lib/commentHighlights';
+import { getEditablePostFields } from '#lib/contentModel';
+import { collabHub } from '#lib/server/collab';
+import {
+	askClaude,
+	claimRequest,
+	CLAUDE_AUTHOR,
+	getClaudeConfig,
+	MAX_TASK_CHARS,
+	releaseRequest
+} from '#lib/server/commentAssistant';
+import { assertSuggestionFits, collapseSpaces, parseEditorDoc } from '#lib/server/commentQuotes';
+import { addPostCommentReply, getPostById, listPostComments } from '#lib/server/db';
+import { SpellcheckError } from '#lib/server/spellcheck';
+
+const CONTEXT_CHARS = 600;
+
+function failureMessage(err: unknown): string {
+	const status = err instanceof SpellcheckError ? err.status : 502;
+	if (status === 504) return 'Claude hat nicht rechtzeitig geantwortet.';
+	if (status === 429) return 'Claude ist gerade überlastet. Bitte später erneut versuchen.';
+	return 'Claude konnte nicht antworten.';
+}
+
+/** Saves the editor's reply, asks Claude and saves the answer. Never changes the post itself. */
+export const POST: RequestHandler = async ({ params, request, locals }) => {
+	if (!locals.session) error(401, 'Nicht angemeldet.');
+	const config = getClaudeConfig();
+	if (!config) error(503, 'Claude ist nicht eingerichtet (OPENROUTER_API_KEY fehlt).');
+
+	const payload = (await request.json().catch(() => null)) as { body?: unknown } | null;
+	const task = typeof payload?.body === 'string' ? payload.body.trim() : '';
+	if (!task) error(400, 'Antwort darf nicht leer sein.');
+	if (task.length > MAX_TASK_CHARS) {
+		error(400, `Fragen an Claude dürfen höchstens ${MAX_TASK_CHARS} Zeichen lang sein.`);
+	}
+
+	const postId = Number(params.id);
+	const post = Number.isInteger(postId) && postId > 0 ? await getPostById(postId) : null;
+	if (!post) error(404, 'Beitrag nicht gefunden.');
+	const comment = (await listPostComments(postId)).find((c) => c.id === params.commentId);
+	if (!comment) error(404, 'Kommentar nicht gefunden.');
+	if (comment.resolved) error(409, 'Der Kommentar ist schon erledigt.');
+	if (!comment.quote) error(400, 'Claude braucht einen Kommentar mit Textstelle.');
+
+	const doc = parseEditorDoc(getEditablePostFields(post).body_md);
+	const context = quoteContext(doc, comment.quote, CONTEXT_CHARS);
+	if (!context) error(409, 'Die Textstelle steht nicht mehr im gespeicherten Text.');
+
+	const refused = claimRequest(comment.id, locals.session.author_handle);
+	if (refused) error(refused.status, refused.message);
+	try {
+		const publish = async () => {
+			const comments = await listPostComments(postId);
+			collabHub.notifyCommentsChanged(postId, comments);
+			return comments;
+		};
+		const asked = await addPostCommentReply(postId, comment.id, {
+			body: task,
+			author_name: locals.session.author_name,
+			author_handle: locals.session.author_handle
+		});
+		if (!asked) error(404, 'Kommentar nicht gefunden.');
+		const comments = await publish();
+
+		let answer: Awaited<ReturnType<typeof askClaude>>;
+		try {
+			answer = await askClaude(config, {
+				task,
+				comment: asked,
+				history: asked.replies.slice(0, -1),
+				context
+			});
+		} catch (err) {
+			console.warn('Claude im Kommentar:', err instanceof Error ? err.message : err);
+			const message = `${failureMessage(err)} Deine Antwort ist gespeichert.`;
+			return json({ message, comments }, { status: 502 });
+		}
+
+		let suggestion = answer.suggestion === null ? null : collapseSpaces(answer.suggestion);
+		let suggestionRejected = false;
+		if (suggestion !== null) {
+			try {
+				assertSuggestionFits(doc, comment.quote, suggestion);
+			} catch {
+				suggestion = null;
+				suggestionRejected = true;
+			}
+		}
+		const answered = await addPostCommentReply(postId, comment.id, {
+			body: answer.reply,
+			suggestion,
+			...CLAUDE_AUTHOR
+		});
+		if (!answered) error(404, 'Der Kommentar wurde inzwischen gelöscht.');
+		return json({ comments: await publish(), suggestion, suggestionRejected });
+	} finally {
+		releaseRequest(comment.id);
+	}
+};
