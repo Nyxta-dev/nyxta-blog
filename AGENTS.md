@@ -49,3 +49,9 @@ npm run build   # Production @sveltejs/adapter-node build
 ## Deployment
 
 Pushing to `main` triggers `.github/workflows/docker.yml`, which verifies, builds `ghcr.io/nyxta-dev/nyxta-blog`, and updates the `deploy` branch with an immutable `@sha256` digest consumed automatically by Flux.
+
+## CMDB & Documentation Policy
+
+- **CMDB manifest:** Any PR that adds, changes, or removes a public endpoint, integration, or deployable service metadata MUST update `.nyxta/cmdb.yaml` in the same PR. Private cluster, DNS, and auth bindings live exclusively in private `c3dn/nyxta-cloud` (`services.yaml`).
+- **Keep docs current:** Operational or user-facing changes MUST update `README.md`, `AGENTS.md`, or `docs/` (such as `docs/notfallplan.md` and `docs/adr/`) in the same PR, and—when applicable—internal operator/user documentation in private `c3dn/nyxta-cloud`.
+- **Public-repo guardrail:** This repository is **public**. NEVER commit private IP addresses, internal or home-network hostnames, internal-only URLs, personal email addresses, or identity-provider realm internals in `AGENTS.md`, `.nyxta/cmdb.yaml`, or documentation.

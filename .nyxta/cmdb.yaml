@@ -1,0 +1,24 @@
+schema_version: 1
+repo: Nyxta-dev/nyxta-blog
+visibility: public
+kind: platform
+owner: nyxta-core
+description: Minimal Swiss-editorial blog, cybersecurity knowledge library, and Markdown CMS for nyxta.dev.
+private_bindings: c3dn/nyxta-cloud:services.yaml
+runbook: docs/notfallplan.md
+services:
+  - id: blog
+    name: Blog und CMS
+    category: platform
+    status: active
+    environment: prod
+    criticality: P1-Prod
+    hosting: self-hosted
+    auth: Public+Keycloak
+    endpoints:
+      - https://nyxta.dev
+    runbook: docs/notfallplan.md
+    depends_on:
+      - draw
+      - postgresql
+    tech_stack: SvelteKit 5, TypeScript, Tiptap, PostgreSQL
