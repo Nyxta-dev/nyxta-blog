@@ -28,6 +28,8 @@ npm run dev
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
 
+Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztext für die in `quote` zitierte Stelle vor (höchstens 280 Zeichen, innerhalb eines Absatzes). Im CMS erscheint dazu „Vorschlag übernehmen“. Erst dieser Klick ändert den Text.
+
 | Berechtigung | Werkzeuge |
 | --- | --- |
 | Nur Kommentare | `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment`, `set_comment_resolved`, `list_taxonomy`, `find_glossary_terms` |

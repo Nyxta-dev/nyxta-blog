@@ -3,11 +3,12 @@ import Image from '@tiptap/extension-image';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { TableKit } from '@tiptap/extension-table';
 import { MarkdownManager } from '@tiptap/markdown';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Marked } from 'marked';
 import { z } from 'zod';
-import { countQuoteMatches } from '#lib/commentHighlights';
+import { canReplaceQuote, countQuoteMatches } from '#lib/commentHighlights';
 import {
 	CONTENT_STATUSES,
 	contentUrlForItem,
@@ -23,6 +24,7 @@ import {
 	createPostComment,
 	listAllPosts,
 	listPostComments,
+	MAX_SUGGESTION_CHARS,
 	setPostCommentResolved,
 	type ApiTokenRecord
 } from './db';
@@ -46,13 +48,14 @@ const editorMarkdown = new MarkdownManager({
 	extensions: editorExtensions
 });
 
-function assertQuoteIsUnique(bodyMd: string, quote: string): void {
+const collapseSpaces = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+function assertQuoteIsUnique(doc: ProseMirrorNode, quote: string): void {
 	if (quote.length > MAX_QUOTE_CHARS) {
 		throw new Error(
 			`Das Zitat ist mit ${quote.length} Zeichen zu lang (maximal ${MAX_QUOTE_CHARS}). Bitte eine kürzere Textstelle wählen.`
 		);
 	}
-	const doc = editorSchema.nodeFromJSON(editorMarkdown.parse(bodyMd));
 	const matches = countQuoteMatches(doc, quote);
 	if (matches === 0) {
 		throw new Error(
@@ -62,6 +65,26 @@ function assertQuoteIsUnique(bodyMd: string, quote: string): void {
 	if (matches > 1) {
 		throw new Error(
 			`Das Zitat kommt im Beitrag ${matches}-mal vor. Bitte mehr umgebenden Text zitieren, damit die Stelle eindeutig ist.`
+		);
+	}
+}
+
+/** An editor applies the suggestion with one click, so it must fit the passage exactly as stored. */
+function assertSuggestionFits(doc: ProseMirrorNode, quote: string, suggestion: string): void {
+	if (!suggestion) {
+		throw new Error('Der Vorschlag ist leer. Bitte einen Ersatztext angeben oder suggestion weglassen.');
+	}
+	if (suggestion.length > MAX_SUGGESTION_CHARS) {
+		throw new Error(
+			`Der Vorschlag ist mit ${suggestion.length} Zeichen zu lang (maximal ${MAX_SUGGESTION_CHARS}). Bitte eine kürzere Textstelle wählen.`
+		);
+	}
+	if (suggestion === quote) {
+		throw new Error('Der Vorschlag ist gleich dem Zitat und würde nichts ändern.');
+	}
+	if (!canReplaceQuote(doc, quote)) {
+		throw new Error(
+			'Das Zitat reicht über mehrere Absätze oder enthält einen Umbruch oder ein Bild und lässt sich so nicht ersetzen. Bitte je Absatz einen eigenen Vorschlag anlegen.'
 		);
 	}
 }
@@ -167,7 +190,7 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 		'add_comment',
 		{
 			description:
-				'Legt einen Kommentar zu einer Textstelle oder, ohne quote, zum ganzen Beitrag an.',
+				'Legt einen Kommentar zu einer Textstelle oder, ohne quote, zum ganzen Beitrag an. Mit suggestion schlägt er einen Ersatztext vor. Den Beitrag ändert erst ein Mensch, der den Vorschlag im CMS übernimmt.',
 			inputSchema: {
 				post_id: postId,
 				body: commentBody.describe('Kommentartext'),
@@ -176,15 +199,31 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 					.optional()
 					.describe(
 						`Wörtlich zitierte Textstelle ohne Markdown-Zeichen, höchstens ${MAX_QUOTE_CHARS} Zeichen. Sie muss im Beitrag genau einmal vorkommen.`
+					),
+				suggestion: z
+					.string()
+					.optional()
+					.describe(
+						`Ersatztext für genau die zitierte Stelle, nur zusammen mit quote, ohne Markdown-Zeichen und höchstens ${MAX_SUGGESTION_CHARS} Zeichen. Das Zitat muss dafür innerhalb eines Absatzes liegen. Links und Formatierung im Zitat gehen beim Übernehmen verloren, deshalb möglichst Text ohne sie zitieren.`
 					)
 			},
 			annotations: additive
 		},
-		async ({ post_id, body, quote: rawQuote }) => {
+		async ({ post_id, body, quote: rawQuote, suggestion: rawSuggestion }) => {
 			const post = await requirePost(post_id);
-			const quote = (rawQuote ?? '').replace(/\s+/g, ' ').trim();
-			if (quote) assertQuoteIsUnique(getEditablePostFields(post).body_md, quote);
-			const comment = await createPostComment({ post_id, quote, body, ...author });
+			const quote = collapseSpaces(rawQuote ?? '');
+			const suggestion = rawSuggestion === undefined ? null : collapseSpaces(rawSuggestion);
+			if (suggestion !== null && !quote) {
+				throw new Error('Ein Vorschlag braucht ein Zitat (quote), das er ersetzen soll.');
+			}
+			if (quote) {
+				const doc = editorSchema.nodeFromJSON(
+					editorMarkdown.parse(getEditablePostFields(post).body_md)
+				);
+				assertQuoteIsUnique(doc, quote);
+				if (suggestion !== null) assertSuggestionFits(doc, quote, suggestion);
+			}
+			const comment = await createPostComment({ post_id, quote, body, suggestion, ...author });
 			collabHub.notifyCommentsChanged(post_id, await listPostComments(post_id));
 			return result(comment);
 		}

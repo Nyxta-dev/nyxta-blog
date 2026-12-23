@@ -2739,9 +2739,11 @@ function normalizeCommentCategory(raw: unknown): PostCommentCategory | null {
 	return null;
 }
 
+export const MAX_SUGGESTION_CHARS = 280;
+
 function normalizeCommentSuggestion(raw: unknown): string | null {
 	if (typeof raw !== 'string') return null;
-	const clean = raw.replace(/\s+/g, ' ').trim().slice(0, 280);
+	const clean = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_SUGGESTION_CHARS);
 	return clean ? clean : null;
 }
 

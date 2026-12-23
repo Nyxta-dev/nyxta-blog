@@ -381,7 +381,7 @@
 							</button>
 						{/if}
 
-						{#if comment.kind === 'spellcheck' && comment.suggestion}
+						{#if comment.suggestion}
 							<div class="cm-suggestion">
 								<span class="cm-suggestion-label">Vorschlag</span>
 								<span class="cm-suggestion-text">„{comment.suggestion}“</span>
@@ -451,7 +451,7 @@
 							</form>
 						{:else}
 							<div class="cm-card-foot">
-								{#if comment.kind === 'spellcheck' && comment.suggestion && !comment.resolved && onApplySuggestion}
+								{#if comment.suggestion && !comment.resolved && onApplySuggestion}
 									<button
 										type="button"
 										class="cm-apply-btn"

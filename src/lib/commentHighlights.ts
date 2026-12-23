@@ -239,6 +239,26 @@ export function replaceQuoteInEditor(
 	return range ? replaceRangeInEditor(editor, range, replacement) : false;
 }
 
+/** True if the passage is plain text within one textblock, so a suggestion can replace it. */
+function canReplaceRange(doc: ProseMirrorNode, range: { from: number; to: number }): boolean {
+	if (!doc.resolve(range.from).sameParent(doc.resolve(range.to))) return false;
+
+	let hasNonTextLeaf = false;
+	doc.nodesBetween(range.from, range.to, (node) => {
+		if (node.isLeaf && !node.isText) {
+			hasNonTextLeaf = true;
+			return false;
+		}
+		return true;
+	});
+	return !hasNonTextLeaf;
+}
+
+export function canReplaceQuote(doc: ProseMirrorNode, rawQuote: string): boolean {
+	const range = findQuoteRange(buildNormalizedDocIndex(doc), rawQuote, doc.content.size);
+	return range !== null && canReplaceRange(doc, range);
+}
+
 /**
  * Replaces a passage inside a single textblock.
  * Preserves inline marks, Undo history, and Yjs collaboration sync.
@@ -249,24 +269,7 @@ export function replaceRangeInEditor(
 	replacement: string
 ): boolean {
 	const nextText = replacement.replace(/\s+/g, ' ').trim();
-	if (!nextText) return false;
-
-	const { doc } = editor.state;
-	const $from = doc.resolve(range.from);
-	const $to = doc.resolve(range.to);
-	if (!$from.sameParent($to)) {
-		return false;
-	}
-
-	let hasNonTextLeaf = false;
-	doc.nodesBetween(range.from, range.to, (node) => {
-		if (node.isLeaf && !node.isText) {
-			hasNonTextLeaf = true;
-			return false;
-		}
-		return true;
-	});
-	if (hasNonTextLeaf) return false;
+	if (!nextText || !canReplaceRange(editor.state.doc, range)) return false;
 
 	const tr = editor.state.tr.insertText(nextText, range.from, range.to);
 	editor.view.dispatch(tr);
