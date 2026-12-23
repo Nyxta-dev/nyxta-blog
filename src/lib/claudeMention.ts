@@ -29,7 +29,7 @@ export function openTask(comment: PostComment): string | null {
 /** True if Markdown outside of code still contains a mention with an instruction. */
 export function hasMentionInText(markdown: string): boolean {
 	const text = markdown.replace(/^(```|~~~)[\s\S]*?^\1/gm, '').replace(/`[^`\n]*`/g, '');
-	return /(?:^|\s)@claude[ \t]+\S/i.test(text);
+	return /(?:^|\s)@claude[ \t:,]+[^\s:,]/i.test(text);
 }
 
 /** Start of a mention that typing `text` at `pos` completes; not in code, links or addresses. */
@@ -37,7 +37,7 @@ export function completedMention(state: EditorState, pos: number, text: string):
 	const $pos = state.doc.resolve(pos);
 	if (!$pos.parent.isTextblock || $pos.parent.type.spec.code) return null;
 	const before = $pos.parent.textBetween(0, $pos.parentOffset, undefined, '\n');
-	if (!/(?:^|\s)@claude\s$/i.test(before + text)) return null;
+	if (!/(?:^|\s)@claude[:,]?\s$/i.test(before + text)) return null;
 	const start = $pos.start() + (before + text).lastIndexOf('@');
 	const { code, link } = state.schema.marks;
 	if (start >= pos) return pos;

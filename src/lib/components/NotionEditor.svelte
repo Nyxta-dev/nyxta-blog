@@ -5,6 +5,7 @@
 	import { Markdown } from '@tiptap/markdown';
 	import Placeholder from '@tiptap/extension-placeholder';
 	import Image from '@tiptap/extension-image';
+	import { TextSelection } from '@tiptap/pm/state';
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
@@ -558,11 +559,28 @@
 		quote: string;
 		problem: string;
 		typed: boolean;
+		/** Where the mention was typed, also after edits by others. */
+		at: () => number;
 		pos: { top: number; left: number };
 	} | null>(null);
 	let taskDraft = $state('');
 	let taskBusy = $state(false);
 	let taskAnnouncement = $state('');
+
+	function trackPosition(ed: Editor, pos: number): () => number {
+		const shared = ySyncPluginKey.getState(ed.state);
+		const relative = shared?.binding
+			? absolutePositionToRelativePosition(pos, shared.type, shared.binding.mapping)
+			: null;
+		return () => {
+			const now = ySyncPluginKey.getState(ed.state);
+			const current =
+				relative && now?.binding
+					? relativePositionToAbsolutePosition(now.doc, now.type, relative, now.binding.mapping)
+					: pos;
+			return Math.min(current ?? ed.state.selection.to, ed.state.doc.content.size);
+		};
+	}
 
 	function openTaskForm(ed: Editor, typed: boolean) {
 		if (!rootEl || taskForm) return;
@@ -581,6 +599,7 @@
 			quote,
 			problem: passageProblem(doc, quote),
 			typed,
+			at: trackPosition(ed, selection.to),
 			pos: {
 				top: coords.bottom - rootRect.top + 6,
 				left: clamp(coords.left - rootRect.left, 0, Math.max(0, rootRect.width - 320))
@@ -591,9 +610,14 @@
 	/** Closes the form; what was typed in the text goes back there as ordinary text. */
 	function cancelTask() {
 		if (!editor || !taskForm || taskBusy) return;
-		const text = taskForm.typed ? `${CLAUDE_MENTION} ${taskDraft}` : '';
+		const { typed, at } = taskForm;
 		taskForm = null;
-		if (text) editor.view.dispatch(editor.state.tr.insertText(text, editor.state.selection.to));
+		if (typed) {
+			const pos = at();
+			const text = `${CLAUDE_MENTION} ${taskDraft}`;
+			const tr = editor.state.tr.insertText(text, pos);
+			editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + text.length)));
+		}
 		editor.commands.focus();
 	}
 
@@ -1101,6 +1125,7 @@
 		if (!ed || collabDoc) return;
 
 		if (nextKey !== loadedDocKey || nextVal !== lastEmittedMd) {
+			if (nextKey !== loadedDocKey) taskForm = null;
 			loadedDocKey = nextKey;
 			lastEmittedMd = nextVal;
 			ed.commands.setContent(nextVal, { contentType: 'markdown', emitUpdate: false });

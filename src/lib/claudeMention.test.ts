@@ -23,6 +23,8 @@ describe('hasMentionInText', () => {
 	it('finds leftover instructions, but not code, addresses or links', () => {
 		expect(hasMentionInText('Ein Satz. @claude kürzer')).toBe(true);
 		expect(hasMentionInText('- Punkt\n- @claude kürzer')).toBe(true);
+		expect(hasMentionInText('@claude: kürzer')).toBe(true);
+		expect(hasMentionInText('@claude,kürzer')).toBe(true);
 		for (const text of [
 			'Mail an x@claude.ai bitte',
 			'`@claude kürzer`',
@@ -48,6 +50,7 @@ describe('completedMention', () => {
 	it('fires at the start of a line or after a space', () => {
 		expect(typeSpace('Ein Satz. @claude')).toBe('@claude');
 		expect(typeSpace('@Claude')).toBe('@Claude');
+		expect(typeSpace('@claude:')).toBe('@claude:');
 		expect(typeSpace('Zeile  \n@claude')).toBe('@claude');
 	});
 
