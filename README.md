@@ -26,9 +26,16 @@ npm run dev
 
 ## MCP-Konnektor
 
-Unter `https://<deine-domain>/mcp` lesen und schreiben Claude und andere MCP-Clients Redaktions-Kommentare. Der Endpunkt spricht Streamable HTTP und bietet sechs Werkzeuge: `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment` und `set_comment_resolved`. Beiträge ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
+Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
 
-**1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`. Pro Person sind zehn gültige Tokens möglich.
+| Berechtigung | Werkzeuge |
+| --- | --- |
+| Nur Kommentare | `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment`, `set_comment_resolved`, `list_taxonomy`, `find_glossary_terms` |
+| Kommentare sowie Glossar, Verknüpfungen, Themen und Tags | zusätzlich `create_glossary_term`, `update_glossary_term`, `link_posts`, `create_topic`, `set_post_topic`, `update_post_tags` |
+
+Neue Glossareinträge entstehen immer als Entwurf. Änderungen an veröffentlichten Beiträgen landen im Änderungsentwurf und werden erst im CMS veröffentlicht. Ein Alias wird nach dem Veröffentlichen in allen Beiträgen automatisch verlinkt, sehr allgemeine Wörter eignen sich deshalb nicht.
+
+**1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben, die Berechtigung wählen und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`. Pro Person sind zehn gültige Tokens möglich.
 
 **2a. Claude Code:** Token in einer Umgebungsvariable ablegen und den Server in der `.mcp.json` des Projekts eintragen. So landet das Token weder im Repository noch im Shell-Verlauf.
 

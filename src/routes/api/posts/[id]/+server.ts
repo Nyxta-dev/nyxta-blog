@@ -5,12 +5,10 @@ import {
 	discardPostDraftRevision,
 	getPostById,
 	listFolders,
-	publishPostDraftRevision,
-	savePostDraftRevision,
-	updatePost,
 	type PostInput
 } from '#lib/server/db';
 import { collabHub } from '#lib/server/collab';
+import { savePostChanges } from '#lib/server/postSave';
 import { sanitizeCoverImageUrl, sanitizeDownloadUrl } from '#lib/server/security';
 import { normalizeTags } from '#lib/tags';
 import {
@@ -26,7 +24,6 @@ import {
 } from '#lib/contentModel';
 import {
 	buildGitDraftRevisionPath,
-	buildGitPostPath,
 	deletePostFromGit,
 	getGitSyncStatus,
 	syncPostToGit
@@ -65,8 +62,6 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 
 	const [before, folders] = await Promise.all([getPostById(id), listFolders()]);
 	if (!before) error(404, 'Beitrag nicht gefunden');
-	const previousPath = buildGitPostPath(before, folders);
-	const previousDraftPath = buildGitDraftRevisionPath(before, folders);
 
 	const draftAction =
 		body.draft_action === 'save' ||
@@ -76,6 +71,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 			: undefined;
 
 	if (draftAction === 'discard') {
+		const previousDraftPath = buildGitDraftRevisionPath(before, folders);
 		const updated = await discardPostDraftRevision(id);
 		if (!updated) error(404, 'Beitrag nicht gefunden');
 
@@ -108,7 +104,6 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 		);
 	}
 
-	const requestedStatus = isContentStatus(body.status) ? body.status : undefined;
 	const patchInput: Partial<PostInput> = {
 		slug: typeof body.slug === 'string' ? body.slug : undefined,
 		title: typeof body.title === 'string' ? body.title : undefined,
@@ -123,7 +118,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 			body.cover_caption === null || typeof body.cover_caption === 'string'
 				? body.cover_caption
 				: undefined,
-		status: requestedStatus,
+		status: isContentStatus(body.status) ? body.status : undefined,
 		reviewed_at: 'reviewed_at' in body ? normalizeReviewedAt(body.reviewed_at) : undefined,
 		review_interval:
 			'review_interval' in body
@@ -136,67 +131,15 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 		meta: nextMeta
 	};
 
-	const isAutosave = body.autosave === true;
-	const isDirectUpdate = body.direct === true;
-	const unpublishing =
-		before.status === 'published' &&
-		requestedStatus !== undefined &&
-		requestedStatus !== 'published' &&
-		draftAction !== 'save' &&
-		draftAction !== 'publish';
+	const saved = await savePostChanges(before, folders, patchInput, {
+		actor: locals.session,
+		draftAction,
+		autosave: body.autosave === true,
+		direct: body.direct === true
+	});
+	if (!saved) error(404, 'Beitrag nicht gefunden');
 
-	// Fail-safe: edits to a published post go into `draft_revision` unless explicitly published,
-	// unpublished to draft/review, or marked as a direct structural update (e.g. sidebar folder drag).
-	const shouldSaveAsDraftRevision =
-		before.status === 'published' &&
-		draftAction !== 'publish' &&
-		!unpublishing &&
-		!isDirectUpdate &&
-		(draftAction === 'save' || requestedStatus === undefined || requestedStatus === 'published');
-
-	if (shouldSaveAsDraftRevision) {
-		const updated = await savePostDraftRevision(id, patchInput, locals.session.author_handle);
-		if (!updated) error(404, 'Beitrag nicht gefunden');
-
-		const gitSync = isAutosave
-			? { skipped: true, reason: 'autosave' }
-			: await syncPostToGit(updated, folders, {
-					draftRevisionOnly: true,
-					previousDraftPath,
-					actor: locals.session.author_handle
-				});
-		collabHub.notifySaved(updated, locals.session.author_name);
-
-		return json({ post: updated, gitSync, gitSyncStatus: getGitSyncStatus() });
-	}
-
-	if (draftAction === 'publish' && before.status === 'published') {
-		const updated = await publishPostDraftRevision(id, patchInput);
-		if (!updated) error(404, 'Beitrag nicht gefunden');
-
-		const gitSync = await syncPostToGit(updated, folders, {
-			previousPath,
-			previousDraftPath,
-			actor: locals.session.author_handle
-		});
-		collabHub.notifySaved(updated, locals.session.author_name);
-
-		return json({ post: updated, gitSync, gitSyncStatus: getGitSyncStatus() });
-	}
-
-	const updated = await updatePost(id, patchInput);
-	if (!updated) error(404, 'Beitrag nicht gefunden');
-
-	const gitSync = isAutosave
-		? { skipped: true, reason: 'autosave' }
-		: await syncPostToGit(updated, folders, {
-				previousPath,
-				previousDraftPath,
-				actor: locals.session.author_handle
-			});
-	collabHub.notifySaved(updated, locals.session.author_name);
-
-	return json({ post: updated, gitSync, gitSyncStatus: getGitSyncStatus() });
+	return json({ ...saved, gitSyncStatus: getGitSyncStatus() });
 };
 
 export const DELETE: RequestHandler = async ({ locals, params }) => {

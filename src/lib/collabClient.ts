@@ -38,6 +38,9 @@ export interface CollabMetaFields {
 	coverCaption: string;
 }
 
+/** Fields the MCP connector can change while the post is open in an editor. */
+export type ConnectorField = 'topic' | 'tags' | 'related' | 'meta';
+
 export type CollabConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 const PEER_COLORS = ['#0040C1', '#157347', '#B45309', '#7C3AED', '#BE123C', '#0F766E'];
@@ -99,7 +102,7 @@ export interface PostCollabCallbacks {
 	onSynced: () => void;
 	onFallbackLocal?: () => void;
 	onMetaChange: (changes: Partial<CollabMetaFields>, isRemote: boolean) => void;
-	onSaved: (payload: { post: Post; savedBy: string }) => void;
+	onSaved: (payload: { post: Post; savedBy: string; connectorFields?: ConnectorField[] }) => void;
 	onCommentsChange?: (comments: PostComment[]) => void;
 	onExternalReset: (reason: string) => void;
 }
@@ -291,11 +294,13 @@ export class PostCollabSession {
 				const parsed = JSON.parse((ev as MessageEvent).data) as {
 					post?: Post;
 					savedBy?: string;
+					connectorFields?: ConnectorField[];
 				};
 				if (parsed.post) {
 					this.callbacks.onSaved({
 						post: parsed.post,
-						savedBy: parsed.savedBy || 'Redaktion'
+						savedBy: parsed.savedBy || 'Redaktion',
+						connectorFields: parsed.connectorFields
 					});
 				}
 			} catch {}
