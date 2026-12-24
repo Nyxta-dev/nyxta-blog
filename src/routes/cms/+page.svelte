@@ -58,7 +58,12 @@
 		type CollabSeedPost
 	} from '#lib/collabClient';
 	import { attachCodeCopy } from '#lib/copyCode';
-	import { isPlaceholderSlug } from '#lib/metadataRules';
+	import {
+		excerptHints,
+		isPlaceholderSlug,
+		isPlaceholderTitle,
+		titleHints
+	} from '#lib/metadataRules';
 	import type { MetadataSuggestions } from '#lib/metadataSuggestions';
 	import { formatIssueNumber, isValidSlug, slugify } from '#lib/slug';
 	import {
@@ -508,6 +513,7 @@
 	});
 
 	const selectedPost = $derived(posts.find((p) => p.id === selectedId) ?? null);
+	const knownSlugs = $derived(new Set(posts.flatMap((p) => [p.slug, ...(p.old_slugs ?? [])])));
 	const hasPendingUpdateDraft = $derived(selectedPost ? hasUpdateDraft(selectedPost) : false);
 	const selectedLiveUrl = $derived(selectedPost ? contentUrlForItem(selectedPost) : '/');
 	const selectedArticleStats = $derived(
@@ -668,8 +674,7 @@
 
 	const effectiveSlug = $derived((slug || slugify(title)).trim());
 	const publishReadiness = $derived.by(() => {
-		const trimmedTitle = title.trim();
-		const hasTitle = Boolean(trimmedTitle) && trimmedTitle.toLowerCase() !== 'neuer entwurf';
+		const hasTitle = Boolean(title.trim()) && !isPlaceholderTitle(title);
 		const hasExcerpt = Boolean(excerpt.trim());
 		const hasBody = wordCount > 0;
 		const slugOk = slugValid && Boolean(effectiveSlug);
@@ -677,7 +682,9 @@
 		const noOpenComments = openCommentCount === 0;
 		return {
 			hasTitle,
+			titleHint: titleHints(title)[0] ?? '',
 			hasExcerpt,
+			excerptHint: excerptHints(excerpt)[0] ?? '',
 			hasBody,
 			slugOk,
 			slugIsPlaceholder,
@@ -1508,6 +1515,12 @@
 		}
 	}
 
+	function setExcerptValue(next: string) {
+		excerpt = next;
+		syncCollabMeta('excerpt', next);
+		markLocalEdit();
+	}
+
 	async function suggestMetadata(): Promise<void> {
 		if (!selectedPost || suggestingMetadataIds.includes(selectedPost.id)) return;
 		const postId = selectedPost.id;
@@ -1531,7 +1544,10 @@
 					type: contentType,
 					slug,
 					topic,
-					tags
+					tags,
+					related,
+					sources,
+					meta: contentMeta
 				})
 			});
 			const out = (await res.json().catch(() => ({}))) as MetadataSuggestions & {
@@ -1539,9 +1555,17 @@
 			};
 			if (!res.ok) throw new Error(out.message || 'Claude konnte nicht antworten.');
 			metadataSuggestions = { ...metadataSuggestions, [postId]: out };
+			const fields = [
+				out.excerpt && 'Kurzbeschreibung',
+				out.topic && 'Thema',
+				out.tags.length > 0 && 'Tags',
+				out.slug && 'Slug',
+				out.related.length > 0 && 'Verwandte Slugs',
+				out.sources.length > 0 && 'Quellen'
+			].filter(Boolean);
 			notice =
-				out.slug || out.topic || out.tags.length > 0
-					? 'Vorschläge von Claude stehen bei den Feldern.'
+				fields.length > 0
+					? `Vorschläge von Claude stehen bei: ${fields.join(', ')}.`
 					: 'Claude hat keinen besseren Vorschlag.';
 		} catch (e) {
 			notice = e instanceof Error ? e.message : 'Claude konnte nicht antworten.';
@@ -3469,13 +3493,13 @@
 												<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
 											</div>
 											<ul class="pub-checks">
-												<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
-													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle ? '✓' : '!'}</span>
-													<span>{publishReadiness.hasTitle ? 'Titel gesetzt' : 'Titel fehlt oder ist noch „Neuer Entwurf“'}</span>
+												<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle && !publishReadiness.titleHint} class:pub-check--warn={!publishReadiness.hasTitle || publishReadiness.titleHint}>
+													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle && !publishReadiness.titleHint ? '✓' : '!'}</span>
+													<span>{!publishReadiness.hasTitle ? 'Titel fehlt oder ist noch „Neuer Entwurf“' : publishReadiness.titleHint ? `Titel: ${publishReadiness.titleHint}` : 'Titel gesetzt'}</span>
 												</li>
-												<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt} class:pub-check--warn={!publishReadiness.hasExcerpt}>
-													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt ? '✓' : '!'}</span>
-													<span>{publishReadiness.hasExcerpt ? 'Kurzbeschreibung vorhanden' : 'Kurzbeschreibung für Startseite & RSS fehlt'}</span>
+												<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt && !publishReadiness.excerptHint} class:pub-check--warn={!publishReadiness.hasExcerpt || publishReadiness.excerptHint}>
+													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt && !publishReadiness.excerptHint ? '✓' : '!'}</span>
+													<span>{!publishReadiness.hasExcerpt ? 'Kurzbeschreibung für Startseite & RSS fehlt' : publishReadiness.excerptHint ? `Kurzbeschreibung: ${publishReadiness.excerptHint}` : 'Kurzbeschreibung vorhanden'}</span>
 												</li>
 												<li class="pub-check" class:pub-check--ok={publishReadiness.hasBody} class:pub-check--err={!publishReadiness.hasBody}>
 													<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
@@ -3548,13 +3572,13 @@
 											<span class="pub-url">{SECTION_CONFIGS[contentType].path}/{effectiveSlug || '…'}</span>
 										</div>
 										<ul class="pub-checks">
-											<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle} class:pub-check--warn={!publishReadiness.hasTitle}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle ? '✓' : '!'}</span>
-												<span>{publishReadiness.hasTitle ? 'Titel gesetzt' : 'Titel fehlt oder ist noch „Neuer Entwurf“'}</span>
+											<li class="pub-check" class:pub-check--ok={publishReadiness.hasTitle && !publishReadiness.titleHint} class:pub-check--warn={!publishReadiness.hasTitle || publishReadiness.titleHint}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasTitle && !publishReadiness.titleHint ? '✓' : '!'}</span>
+												<span>{!publishReadiness.hasTitle ? 'Titel fehlt oder ist noch „Neuer Entwurf“' : publishReadiness.titleHint ? `Titel: ${publishReadiness.titleHint}` : 'Titel gesetzt'}</span>
 											</li>
-											<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt} class:pub-check--warn={!publishReadiness.hasExcerpt}>
-												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt ? '✓' : '!'}</span>
-												<span>{publishReadiness.hasExcerpt ? 'Kurzbeschreibung vorhanden' : 'Kurzbeschreibung für Startseite & RSS fehlt'}</span>
+											<li class="pub-check" class:pub-check--ok={publishReadiness.hasExcerpt && !publishReadiness.excerptHint} class:pub-check--warn={!publishReadiness.hasExcerpt || publishReadiness.excerptHint}>
+												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasExcerpt && !publishReadiness.excerptHint ? '✓' : '!'}</span>
+												<span>{!publishReadiness.hasExcerpt ? 'Kurzbeschreibung für Startseite & RSS fehlt' : publishReadiness.excerptHint ? `Kurzbeschreibung: ${publishReadiness.excerptHint}` : 'Kurzbeschreibung vorhanden'}</span>
 											</li>
 											<li class="pub-check" class:pub-check--ok={publishReadiness.hasBody} class:pub-check--err={!publishReadiness.hasBody}>
 												<span class="pub-mark" aria-hidden="true">{publishReadiness.hasBody ? '✓' : '×'}</span>
@@ -3974,12 +3998,7 @@
 									class="excerpt-input"
 									rows="1"
 									value={excerpt}
-									oninput={(e) => {
-										const val = e.currentTarget.value;
-										excerpt = val;
-										syncCollabMeta('excerpt', val);
-										markLocalEdit();
-									}}
+									oninput={(e) => setExcerptValue(e.currentTarget.value)}
 									placeholder="Kurzbeschreibung für Startseite und RSS …"
 									aria-label="Kurzbeschreibung"
 								></textarea>
@@ -4151,6 +4170,9 @@
 							bind:this={detailsInspector}
 							post={selectedPost}
 							currentTitle={title}
+							{excerpt}
+							{knownSlugs}
+							onExcerptChange={setExcerptValue}
 							{slug}
 							{slugValid}
 							{publishedSlugChanged}

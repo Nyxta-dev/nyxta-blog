@@ -3,9 +3,22 @@
 	import type { Post, TopicRecord } from '#lib/server/db';
 	import type { ArticleStatsSummary } from '#lib/analyticsTypes';
 	import type { DrawUploadMetaClient } from '#lib/drawTypes';
-	import { findSameTag, slugHints } from '#lib/metadataRules';
-	import type { MetadataSuggestions } from '#lib/metadataSuggestions';
+	import {
+		excerptHints,
+		findSameTag,
+		MAX_RELATED,
+		relatedProblem,
+		slugHints
+	} from '#lib/metadataRules';
+	import type { FieldSuggestion, MetadataSuggestions } from '#lib/metadataSuggestions';
 	import { formatGermanDate, formatIssueNumber, slugify } from '#lib/slug';
+	import {
+		MAX_SOURCES,
+		SOURCE_FORMAT,
+		sourceHints,
+		sourceUrlKey,
+		sourceUrls
+	} from '#lib/sources';
 	import { MAX_TAGS_PER_POST, normalizeSingleTag, normalizeTags } from '#lib/tags';
 	import {
 		AI_ASSIST_LEVELS,
@@ -29,6 +42,9 @@
 	let {
 		post,
 		currentTitle = '',
+		excerpt,
+		knownSlugs,
+		onExcerptChange,
 		slug,
 		slugValid,
 		publishedSlugChanged,
@@ -103,6 +119,9 @@
 	}: {
 		post: Post;
 		currentTitle?: string;
+		excerpt: string;
+		knownSlugs: ReadonlySet<string>;
+		onExcerptChange: (val: string) => void;
 		slug: string;
 		slugValid: boolean;
 		publishedSlugChanged: boolean;
@@ -192,6 +211,7 @@
 	let copiedUrl = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
+	const MAX_SOURCE_HINTS = 5;
 	const numberFmt = new Intl.NumberFormat('de-DE');
 
 	const showStatsSection = $derived(
@@ -245,14 +265,46 @@
 		metadataSuggestions?.tags.filter((t) => !findSameTag(t.value, tags)) ?? []
 	);
 
-	function dismissSuggestion(field: 'slug' | 'topic') {
+	const openRelatedSuggestions = $derived(
+		related.length < MAX_RELATED
+			? (metadataSuggestions?.related.filter((r) => !related.includes(r.value)) ?? [])
+			: []
+	);
+	const urlKeys = (entry: string) => sourceUrls(entry).map(sourceUrlKey);
+	const listedUrls = $derived(new Set(sources.flatMap(urlKeys)));
+	// A suggestion is stale once its line was edited or the link was added by hand.
+	const openSourceSuggestions = $derived(
+		metadataSuggestions?.sources.filter((s) =>
+			s.replaces === null
+				? sources.length < MAX_SOURCES && !urlKeys(s.value).some((key) => listedUrls.has(key))
+				: sources.includes(s.replaces)
+		) ?? []
+	);
+	const excerptHint = $derived(excerptHints(excerpt)[0] ?? '');
+	const relatedHints = $derived(
+		related.map((r) => relatedProblem(r, post.slug, knownSlugs)).filter((hint) => hint !== null)
+	);
+	const openSourceHints = $derived(
+		sourceHints(sources).flatMap((hints, i) =>
+			hints.length > 0 ? [`Quelle ${i + 1}: ${hints.join(' ')}`] : []
+		)
+	);
+
+	function dismissSuggestion(field: 'excerpt' | 'slug' | 'topic') {
 		if (metadataSuggestions) onMetadataSuggestionsChange?.({ ...metadataSuggestions, [field]: null });
 	}
 
-	function dismissTagSuggestion(value: string) {
+	function dismissListSuggestion(field: 'tags' | 'related' | 'sources', value: string) {
 		if (!metadataSuggestions) return;
-		const rest = metadataSuggestions.tags.filter((t) => t.value !== value);
-		onMetadataSuggestionsChange?.({ ...metadataSuggestions, tags: rest });
+		const list: FieldSuggestion[] = metadataSuggestions[field];
+		const rest = list.filter((s) => s.value !== value);
+		onMetadataSuggestionsChange?.({ ...metadataSuggestions, [field]: rest });
+	}
+
+	function acceptSource(value: string, replaces: string | null) {
+		onSourcesChange(
+			replaces === null ? [...sources, value] : sources.map((s) => (s === replaces ? value : s))
+		);
 	}
 
 	const generatedSlug = $derived(slugify(currentTitle || post.title || ''));
@@ -314,15 +366,17 @@
 
 {#snippet suggestion(
 	label: string,
-	suggested: { value: string; reason: string },
+	suggested: FieldSuggestion,
 	onAccept: () => void,
-	onDismiss: () => void
+	onDismiss: () => void,
+	notes: string[] = []
 )}
 	<div class="ins-suggestion">
 		<p class="ins-suggestion-text">
 			<span class="ins-suggestion-label">{label}:</span>
 			<strong>{suggested.value}</strong>
 			{#if suggested.reason}<span class="ins-suggestion-reason">{suggested.reason}</span>{/if}
+			{#each notes as note (note)}<span class="ins-suggestion-reason">{note}</span>{/each}
 		</p>
 		<div class="ins-field-actions">
 			<button
@@ -478,7 +532,7 @@
 						type="button"
 						class="ins-text-btn"
 						disabled={suggestingMetadata}
-						title="Claude liest den Beitrag und schlägt Thema, Tags und Slug vor"
+						title="Claude liest den Beitrag und schlägt Kurzbeschreibung, Thema, Tags, Slug, verwandte Inhalte und Quellen vor"
 						onclick={onSuggestMetadata}
 					>
 						{suggestingMetadata ? 'Claude liest …' : 'Vorschläge holen'}
@@ -486,6 +540,30 @@
 				{/if}
 			</div>
 			<p class="ins-hint ins-hint--note" role="status">{metadataNotice}</p>
+
+			<div class="ins-field">
+				<label for="ins-excerpt">Kurzbeschreibung</label>
+				<textarea
+					id="ins-excerpt"
+					class="ins-textarea"
+					rows="4"
+					value={excerpt}
+					oninput={(e) => onExcerptChange(e.currentTarget.value)}
+					placeholder="Worum es geht, in 1 bis 2 Sätzen"
+				></textarea>
+				{#if excerptHint}
+					<p class="ins-hint ins-hint--warn">{excerptHint}</p>
+				{/if}
+				{#if metadataSuggestions?.excerpt && metadataSuggestions.excerpt.value !== excerpt}
+					{@const suggested = metadataSuggestions.excerpt}
+					{@render suggestion(
+						'Kurzbeschreibung',
+						suggested,
+						() => onExcerptChange(suggested.value),
+						() => dismissSuggestion('excerpt')
+					)}
+				{/if}
+			</div>
 
 			<div class="ins-field">
 				<label for="ins-type">Inhaltstyp</label>
@@ -624,7 +702,7 @@
 							suggested.isNew ? 'Neuer Tag' : 'Tag',
 							suggested,
 							() => addTagValue(suggested.value),
-							() => dismissTagSuggestion(suggested.value)
+							() => dismissListSuggestion('tags', suggested.value)
 						)}
 					{/each}
 				{/if}
@@ -780,6 +858,18 @@
 					onchange={(e) => onRelatedChange(normalizeSlugList(e.currentTarget.value))}
 					placeholder="slug-a, slug-b"
 				/>
+				{#each relatedHints as hint (hint)}
+					<p class="ins-hint ins-hint--warn">{hint}</p>
+				{/each}
+				{#each openRelatedSuggestions as suggested (suggested.value)}
+					{@render suggestion(
+						'Verwandt',
+						{ value: suggested.title, reason: suggested.reason },
+						() => onRelatedChange([...related, suggested.value]),
+						() => dismissListSuggestion('related', suggested.value),
+						[`Slug: ${suggested.value}`]
+					)}
+				{/each}
 			</div>
 
 			<div class="ins-field">
@@ -796,8 +886,28 @@
 								.map((s) => s.trim())
 								.filter(Boolean)
 						)}
-					placeholder="https://attack.mitre.org/…"
+					placeholder={SOURCE_FORMAT}
 				></textarea>
+				{#each openSourceHints.slice(0, MAX_SOURCE_HINTS) as hint (hint)}
+					<p class="ins-hint ins-hint--warn">{hint}</p>
+				{/each}
+				{#if openSourceHints.length > MAX_SOURCE_HINTS}
+					<p class="ins-hint ins-hint--note">
+						Hinweise zu {openSourceHints.length - MAX_SOURCE_HINTS} weiteren Quellen
+					</p>
+				{/if}
+				{#each openSourceSuggestions as suggested (suggested.value)}
+					{@render suggestion(
+						suggested.replaces === null ? 'Neue Quelle' : 'Quelle',
+						suggested,
+						() => acceptSource(suggested.value, suggested.replaces),
+						() => dismissListSuggestion('sources', suggested.value),
+						[
+							suggested.replaces === null ? 'Link aus dem Text' : `Bisher: ${suggested.replaces}`,
+							suggested.incomplete
+						].filter(Boolean)
+					)}
+				{/each}
 			</div>
 		</section>
 

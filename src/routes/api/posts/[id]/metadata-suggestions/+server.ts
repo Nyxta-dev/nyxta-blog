@@ -1,9 +1,20 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getEditablePostFields, normalizeContentType } from '#lib/contentModel';
+import {
+	getEditablePostFields,
+	normalizeContentMeta,
+	normalizeContentType,
+	normalizeSlugList,
+	normalizeStringList
+} from '#lib/contentModel';
 import { findSameTag } from '#lib/metadataRules';
 import { claimRequest, getClaudeConfig, releaseRequest } from '#lib/server/commentAssistant';
-import { listAllPosts, listConfiguredTopics } from '#lib/server/db';
+import {
+	getVisibleContentTypes,
+	listAllPosts,
+	listConfiguredTopics,
+	type Post
+} from '#lib/server/db';
 import { countTags } from '#lib/server/mcpTaxonomy';
 import { suggestMetadata } from '#lib/server/metadataAssistant';
 import {
@@ -11,11 +22,12 @@ import {
 	prepareMarkdownForSpellcheck,
 	SpellcheckError
 } from '#lib/server/spellcheck';
+import { MAX_SOURCES } from '#lib/sources';
 import { normalizeTags, SUGGESTED_TAGS } from '#lib/tags';
 
 const MAX_FIELD_CHARS = 1000;
 
-/** Suggests slug, topic and tags for the text as it stands in the editor. Saves nothing. */
+/** Suggests metadata for the text as it stands in the editor. Saves nothing. */
 export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.session) error(401, 'Nicht angemeldet.');
 	const config = getClaudeConfig();
@@ -45,6 +57,13 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		const usedTags = [...countTags(posts).values()]
 			.sort((a, b) => b.count - a.count)
 			.map(({ tag }) => tag);
+		const topic = text('topic', saved.topic).slice(0, MAX_FIELD_CHARS);
+		const tags = normalizeTags(payload.tags ?? saved.tags);
+		const related = normalizeSlugList(payload.related ?? saved.related);
+		const steps = normalizeContentMeta(payload.meta ?? saved.meta).steps ?? [];
+		const visibleTypes = await getVisibleContentTypes();
+		const closeness = (p: Post) =>
+			(p.topic === topic ? 2 : 0) + p.tags.filter((t) => findSameTag(t, tags)).length;
 		return json(
 			await suggestMetadata(config, {
 				title: text('title', saved.title).slice(0, MAX_FIELD_CHARS),
@@ -52,8 +71,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 				bodyMd,
 				type: normalizeContentType(payload.type ?? saved.type),
 				slug: text('slug', saved.slug).slice(0, MAX_FIELD_CHARS),
-				topic: text('topic', saved.topic).slice(0, MAX_FIELD_CHARS),
-				tags: normalizeTags(payload.tags ?? saved.tags),
+				topic,
+				tags,
 				slugMayChange: post.status !== 'published' && !post.published_at,
 				topics: (await listConfiguredTopics()).map((t) => t.name),
 				knownTags: [...usedTags, ...SUGGESTED_TAGS.filter((t) => !findSameTag(t, usedTags))],
@@ -61,7 +80,19 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 					posts
 						.filter((p) => p.id !== post.id)
 						.flatMap((p) => [p.slug, getEditablePostFields(p).slug, ...(p.old_slugs ?? [])])
-				)
+				),
+				related,
+				linkable: posts
+					.filter(
+						(p) =>
+							p.id !== post.id &&
+							p.status === 'published' &&
+							visibleTypes.includes(p.type) &&
+							![...related, ...steps].some((s) => s === p.slug || p.old_slugs?.includes(s))
+					)
+					.sort((a, b) => closeness(b) - closeness(a))
+					.map(({ slug, title, topic }) => ({ slug, title, topic })),
+				sources: normalizeStringList(payload.sources ?? saved.sources, MAX_SOURCES)
 			})
 		);
 	} catch (err) {
