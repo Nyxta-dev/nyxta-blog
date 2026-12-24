@@ -211,21 +211,10 @@
 							<h2 class="item-title">
 								<a href={item.url}>{item.title}</a>
 							</h2>
-							{#if item.type === 'glossar' && item.meta?.en_term}
-								<span class="item-en-term mono">{item.meta.en_term}</span>
-							{/if}
 						</div>
 
-						{#if item.type === 'glossar' && item.meta?.short}
-							<p class="item-excerpt">{item.meta.short}</p>
-						{:else if item.excerpt}
+						{#if item.excerpt}
 							<p class="item-excerpt">{item.excerpt}</p>
-						{/if}
-
-						{#if item.type === 'glossar' && item.meta?.aliases && item.meta.aliases.length > 0}
-							<p class="item-subline">
-								<strong>Synonyme:</strong> {item.meta.aliases.join(', ')}
-							</p>
 						{/if}
 
 						{#if item.type === 'use-case'}
@@ -499,21 +488,11 @@
 		color: var(--accent);
 	}
 
-	.item-en-term {
-		font-size: 12.5px;
-		color: var(--ink-muted);
-	}
-
 	.item-excerpt {
 		font-size: 14.5px;
 		line-height: 1.6;
 		color: var(--ink-secondary);
 		max-width: 68ch;
-	}
-
-	.item-subline {
-		font-size: 13px;
-		color: var(--ink-muted);
 	}
 
 	.spec-chips {

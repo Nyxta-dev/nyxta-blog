@@ -12,7 +12,12 @@ import {
 	unlinkDrawingUpload,
 	updatePost
 } from './db';
-import { loadContentDetail, loadSectionOverview, serveMarkdownPost } from './contentPage';
+import {
+	loadContentDetail,
+	loadGlossaryOverview,
+	loadSectionOverview,
+	serveMarkdownPost
+} from './contentPage';
 import { formatLlmsFull, getPublicSiteUrl } from './agentMarkdown';
 import { buildFolderBreadcrumb } from '#lib/folders';
 import { load as loadFront } from '../../routes/+page.server';
@@ -294,6 +299,52 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 			url: new URL('https://nyxta.dev/posts/nis2-meldepflicht')
 		});
 		expect(hiddenGlossary.post.bodyHtml).not.toContain('/glossar/');
+	});
+
+	it('filters the glossary by topic, synonym, and English name and hides it with its section (#42)', async () => {
+		const common = {
+			type: 'glossar' as const, excerpt: '', body_md: 'Text',
+			author_name: 'Test', author_handle: 'test', status: 'published' as const
+		};
+		await createPost({
+			...common, slug: 'siem', title: 'SIEM', topic: 'SOC',
+			meta: { short: 'Sammelt Logs', aliases: ['Logplattform'], en_term: 'SIEM' }
+		});
+		await createPost({
+			...common, slug: 'ueberwachung', title: 'Überwachung', topic: 'Netzwerk', tags: ['Betrieb'],
+			meta: { short: 'Beobachtet Systeme', en_term: 'Monitoring' }
+		});
+		await createPost({
+			...common, slug: 'geheim', title: 'Geheim', topic: 'SOC', status: 'draft',
+			meta: { short: 'Entwurf' }
+		});
+
+		const load = (query = '', includeHidden = false, setHeaders?: (headers: Record<string, string>) => void) =>
+			loadGlossaryOverview(new URL(`https://nyxta.dev/glossar${query}`), { includeHidden, setHeaders });
+		const slugs = async (query: string) =>
+			(await load(query)).groups.flatMap((g) => g.entries.map((e) => e.slug));
+
+		const all = await load();
+		expect(all).toMatchObject({ count: 2, totalInSection: 2, hasActiveFilter: false });
+		expect(all.groups.find((g) => g.letter === 'U')?.entries).toEqual([
+			{
+				slug: 'ueberwachung', title: 'Überwachung', url: '/glossar/ueberwachung',
+				englishName: 'Monitoring', short: 'Beobachtet Systeme'
+			}
+		]);
+		expect(all.groups.find((g) => g.letter === 'S')?.entries[0].englishName).toBe('');
+
+		expect(await slugs('?q=logplattform')).toEqual(['siem']);
+		expect(await slugs('?q=monitoring')).toEqual(['ueberwachung']);
+		expect(await slugs('?topic=SOC')).toEqual(['siem']);
+		expect(await slugs('?q=monitoring&topic=SOC')).toEqual([]);
+		expect(await load('?tag=Betrieb')).toMatchObject({ count: 1, totalInSection: 2, hasActiveFilter: true });
+
+		await setSectionVisibility('glossar', false);
+		await expect(load()).rejects.toMatchObject({ status: 404 });
+		const headers: Record<string, string> = {};
+		expect(await load('', true, (h) => Object.assign(headers, h))).toMatchObject({ count: 2, sectionHidden: true });
+		expect(headers['Cache-Control']).toBe('private, no-store');
 	});
 
 	it('serves synced /downloads and /rules assets with attachment headers and rejects path traversal (#10)', async () => {

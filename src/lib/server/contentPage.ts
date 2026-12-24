@@ -23,11 +23,13 @@ import {
 } from './linking';
 import { formatPostAsMarkdown, getPublicSiteUrl, markdownResponse } from './agentMarkdown';
 import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
+import { groupGlossary } from '#lib/glossaryIndex';
 import {
 	SECTION_CONFIGS,
 	applyDraftRevisionToPost,
 	contentUrlForItem,
 	getLicenseInfo,
+	glossaryEnglishName,
 	hasUpdateDraft,
 	isComplianceTopic,
 	isReviewOverdue,
@@ -117,6 +119,40 @@ export async function loadSectionOverview(
 		tags,
 		mitreTechniques,
 		folderOptions
+	};
+}
+
+export async function loadGlossaryOverview(
+	url: URL,
+	options?: Parameters<typeof loadSectionOverview>[2]
+) {
+	const { section, sectionHidden, items, totalInSection, topics, ...active } =
+		await loadSectionOverview('glossar', url, options);
+	return {
+		section,
+		sectionHidden,
+		totalInSection,
+		topics,
+		activeTopic: active.activeTopic,
+		activeQuery: active.activeQuery,
+		// Old links may still filter by folder, tag, or MITRE technique.
+		hasActiveFilter: Boolean(
+			active.activeTopic ||
+				active.activeQuery ||
+				active.activeFolder ||
+				active.activeTag ||
+				active.activeMitre
+		),
+		count: items.length,
+		groups: groupGlossary(
+			items.map((item) => ({
+				slug: item.slug,
+				title: item.title,
+				url: item.url,
+				englishName: glossaryEnglishName(item),
+				short: item.meta?.short || item.excerpt
+			}))
+		)
 	};
 }
 
