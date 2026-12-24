@@ -293,6 +293,12 @@ export function markdownUrlForItem(item: { type?: ContentType | null; slug: stri
 	return `${contentUrlForItem(item)}.md`;
 }
 
+/** Empty when the English name only repeats the title, as with most abbreviations. */
+export function glossaryEnglishName(item: { title: string; meta?: ContentMeta }): string {
+	const name = item.meta?.en_term?.trim() ?? '';
+	return name.toLowerCase() === item.title.trim().toLowerCase() ? '' : name;
+}
+
 export function typeFromSectionSegment(segment: string): ContentType | null {
 	const clean = segment.trim().toLowerCase();
 	for (const type of CONTENT_TYPES) {

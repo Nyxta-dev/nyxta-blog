@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Post } from './db';
+import { renderMarkdown, sanitizeRenderedHtml } from './markdown';
 import {
 	autoLinkGlossaryHtml,
 	collectLinkWarnings,
@@ -105,6 +106,36 @@ describe('linking, backlinks, guide steps, and glossary auto-links (#5, #6)', ()
 		// Matches en_term and alias when title is absent
 		const aliasOut = autoLinkGlossaryHtml('<p>Gute Event Correlation spart Zeit.</p>', glossary, 'other');
 		expect(aliasOut).toContain('href="/glossar/siem" class="glossary-autolink"');
+	});
+
+	it('carries term, English name, and definition as escaped text that survives sanitizing (#41)', () => {
+		const link = (overrides: Partial<Post>) =>
+			sanitizeRenderedHtml(
+				autoLinkGlossaryHtml(renderMarkdown('Ein SIEM sammelt Logs.'), [
+					makePost({ slug: 'siem', title: 'SIEM', type: 'glossar', excerpt: '', ...overrides })
+				])
+			);
+
+		const out = link({
+			meta: {
+				short: 'Sammelt "Logs" & <img src=x onerror=alert(1)> > alles\'',
+				en_term: 'Security <b>Information</b>'
+			}
+		});
+		expect(out).toContain('data-glossary-term="SIEM"');
+		expect(out).toContain('data-glossary-en="Security &lt;b&gt;Information&lt;/b&gt;"');
+		expect(out).toMatch(
+			/data-glossary-short="Sammelt &quot;Logs&quot; &amp; &lt;img src=x onerror=alert\(1\)&gt; &gt; alles'"/
+		);
+		expect(out).not.toContain('<img');
+		expect(out).not.toContain('<b>');
+		expect(out).not.toContain('title=');
+		expect(out).toMatch(/">SIEM<\/a> sammelt Logs\.<\/p>\s*$/);
+
+		const plain = link({ meta: { short: 'Kurz', en_term: 'siem' } });
+		expect(plain).toContain('data-glossary-short="Kurz"');
+		expect(plain).not.toContain('data-glossary-en');
+		expect(link({ status: 'review', meta: { short: 'Kurz' } })).toBe('<p>Ein SIEM sammelt Logs.</p>\n');
 	});
 
 	it('resolves ordered published guide steps and reports warnings for unknown or unpublished slugs', () => {
