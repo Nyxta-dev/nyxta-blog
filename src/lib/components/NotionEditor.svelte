@@ -19,7 +19,7 @@
 	import * as Y from 'yjs';
 	import type { Awareness } from 'y-protocols/awareness';
 	import { latestPeerPosition, type CollabViewState } from '#lib/collabClient';
-	import { watchUndoState } from '#lib/undoState';
+	import { loadWithoutUndo, watchUndoState } from '#lib/undoState';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
 	import {
 		CLAUDE_MENTION,
@@ -739,17 +739,25 @@
 		syncActiveState(editor);
 	}
 
+	function undoManagerOf(ed: Editor) {
+		return yUndoPluginKey.getState(ed.state)?.undoManager;
+	}
+
 	export function seedMarkdown(markdown: string): boolean {
-		if (!editor) return false;
+		const ed = editor;
+		if (!ed) return false;
 		const next = markdown || '';
-		editor.commands.setContent(next, { contentType: 'markdown', emitUpdate: false });
-		let rendered = cleanEditorMarkdown(editor.getMarkdown());
-		if (next.trim().length > 0 && rendered.trim().length === 0) {
-			editor.commands.setContent(next, { contentType: 'markdown' });
-			rendered = cleanEditorMarkdown(editor.getMarkdown());
-		}
+		let rendered = '';
+		loadWithoutUndo(undoManagerOf(ed), () => {
+			ed.commands.setContent(next, { contentType: 'markdown', emitUpdate: false });
+			rendered = cleanEditorMarkdown(ed.getMarkdown());
+			if (next.trim().length > 0 && rendered.trim().length === 0) {
+				ed.commands.setContent(next, { contentType: 'markdown' });
+				rendered = cleanEditorMarkdown(ed.getMarkdown());
+			}
+		});
 		lastEmittedMd = rendered;
-		syncActiveState(editor);
+		syncActiveState(ed);
 		return next.trim().length === 0 || rendered.trim().length > 0;
 	}
 
@@ -1107,7 +1115,7 @@
 
 		editor = ed;
 		syncActiveState(ed);
-		const undoManager = yUndoPluginKey.getState(ed.state)?.undoManager;
+		const undoManager = undoManagerOf(ed);
 		if (undoManager) {
 			stopUndoWatch = watchUndoState(undoManager, ({ canUndo, canRedo }) =>
 				untrack(() => {
@@ -1142,7 +1150,9 @@
 			let md = cleanEditorMarkdown(ed.getMarkdown());
 			const fallbackValue = untrack(() => value || '');
 			if (md.trim().length === 0 && fallbackValue.trim().length > 0) {
-				ed.commands.setContent(fallbackValue, { contentType: 'markdown', emitUpdate: false });
+				loadWithoutUndo(undoManagerOf(ed), () =>
+					ed.commands.setContent(fallbackValue, { contentType: 'markdown', emitUpdate: false })
+				);
 				md = cleanEditorMarkdown(ed.getMarkdown());
 				lastEmittedMd = md;
 			} else if (md !== lastEmittedMd) {
