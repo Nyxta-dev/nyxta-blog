@@ -1,21 +1,17 @@
 <script lang="ts">
-	import SectionOverview from '#lib/components/SectionOverview.svelte';
+	import GlossaryOverview from '#lib/components/GlossaryOverview.svelte';
 	let { data } = $props();
 </script>
 
-<SectionOverview
+<GlossaryOverview
 	section={data.section}
 	sectionHidden={data.sectionHidden}
-	items={data.items}
+	groups={data.groups}
+	count={data.count}
 	totalInSection={data.totalInSection}
 	activeTopic={data.activeTopic}
-	activeFolder={data.activeFolder}
-	activeTag={data.activeTag}
-	activeMitre={data.activeMitre}
 	activeQuery={data.activeQuery}
+	hasActiveFilter={data.hasActiveFilter}
 	topics={data.topics}
-	tags={data.tags}
-	mitreTechniques={data.mitreTechniques}
-	folderOptions={data.folderOptions}
 	session={data.session}
 />
