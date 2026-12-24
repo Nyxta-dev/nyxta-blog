@@ -68,7 +68,11 @@ function buildNormalizedDocIndex(doc: ProseMirrorNode): NormalizedDocIndex {
 }
 
 /** Counts matches the way `findQuoteRange` searches: exact spelling first, then ignoring case. */
-export function countQuoteMatches(doc: ProseMirrorNode, rawQuote: string): number {
+export function countQuoteMatches(
+	doc: ProseMirrorNode,
+	rawQuote: string,
+	exactOnly = false
+): number {
 	const q = rawQuote.replace(/\s+/g, ' ').trim();
 	if (!q) return 0;
 	const index = buildNormalizedDocIndex(doc);
@@ -77,7 +81,7 @@ export function countQuoteMatches(doc: ProseMirrorNode, rawQuote: string): numbe
 		for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) matches += 1;
 		return matches;
 	};
-	return count(index.text, q) || count(index.lowerText, q.toLowerCase());
+	return count(index.text, q) || (exactOnly ? 0 : count(index.lowerText, q.toLowerCase()));
 }
 
 function findQuoteRange(
@@ -242,14 +246,19 @@ export function commentRangesAt(
 	return marks.map(({ from, to, spec }) => ({ commentId: spec.commentId, from, to }));
 }
 
-/** Replaces the first matching quoted passage inside a single textblock in the editor. */
+/**
+ * Replaces the first matching quoted passage inside a single textblock in the editor.
+ * With `exactlyOnce`, only if no other passage could be meant.
+ */
 export function replaceQuoteInEditor(
 	editor: Editor,
 	rawQuote: string,
-	replacement: string
+	replacement: string,
+	exactlyOnce: boolean
 ): boolean {
 	if (editor.isDestroyed) return false;
 	const { doc } = editor.state;
+	if (exactlyOnce && countQuoteMatches(doc, rawQuote, true) !== 1) return false;
 	const range = findQuoteRange(buildNormalizedDocIndex(doc), rawQuote, doc.content.size);
 	return range ? replaceRangeInEditor(editor, range, replacement) : false;
 }

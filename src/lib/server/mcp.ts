@@ -1,7 +1,5 @@
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { countQuoteMatches } from '#lib/commentHighlights';
 import {
 	CONTENT_STATUSES,
 	contentUrlForItem,
@@ -9,7 +7,14 @@ import {
 	hasUpdateDraft
 } from '#lib/contentModel';
 import { collabHub } from './collab';
-import { assertSuggestionFits, collapseSpaces, parseEditorDoc } from './commentQuotes';
+import {
+	assertQuoteIsUnique,
+	checkReplySuggestion,
+	checkSuggestion,
+	collapseSpaces,
+	MAX_QUOTE_CHARS,
+	parseEditorDoc
+} from './commentQuotes';
 import { additive, postId, readOnly, requirePost, result } from './mcpShared';
 import { registerTaxonomyTools } from './mcpTaxonomy';
 import {
@@ -23,27 +28,7 @@ import {
 	type ApiTokenRecord
 } from './db';
 
-const MAX_QUOTE_CHARS = 280;
 const MAX_COMMENT_CHARS = 4000;
-
-function assertQuoteIsUnique(doc: ProseMirrorNode, quote: string): void {
-	if (quote.length > MAX_QUOTE_CHARS) {
-		throw new Error(
-			`Das Zitat ist mit ${quote.length} Zeichen zu lang (maximal ${MAX_QUOTE_CHARS}). Bitte eine kürzere Textstelle wählen.`
-		);
-	}
-	const matches = countQuoteMatches(doc, quote);
-	if (matches === 0) {
-		throw new Error(
-			'Das Zitat kommt im Beitrag nicht vor. Bitte den sichtbaren Text wörtlich und ohne Markdown-Zeichen zitieren.'
-		);
-	}
-	if (matches > 1) {
-		throw new Error(
-			`Das Zitat kommt im Beitrag ${matches}-mal vor. Bitte mehr umgebenden Text zitieren, damit die Stelle eindeutig ist.`
-		);
-	}
-}
 
 const commentId = z.string().min(1).describe('Kommentar-ID aus list_comments');
 const commentBody = z.string().trim().min(1).max(MAX_COMMENT_CHARS);
@@ -168,14 +153,11 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 		async ({ post_id, body, quote: rawQuote, suggestion: rawSuggestion }) => {
 			const post = await requirePost(post_id);
 			const quote = collapseSpaces(rawQuote ?? '');
-			const suggestion = rawSuggestion === undefined ? null : collapseSpaces(rawSuggestion);
-			if (suggestion !== null && !quote) {
-				throw new Error('Ein Vorschlag braucht ein Zitat (quote), das er ersetzen soll.');
-			}
-			if (quote) {
-				const doc = parseEditorDoc(getEditablePostFields(post).body_md);
-				assertQuoteIsUnique(doc, quote);
-				if (suggestion !== null) assertSuggestionFits(doc, quote, suggestion);
+			let suggestion: string | null = null;
+			if (rawSuggestion !== undefined) {
+				suggestion = checkSuggestion(post, quote, rawSuggestion);
+			} else if (quote) {
+				assertQuoteIsUnique(parseEditorDoc(getEditablePostFields(post).body_md), quote);
 			}
 			const comment = await createPostComment({ post_id, quote, body, suggestion, ...author });
 			collabHub.notifyCommentsChanged(post_id, await listPostComments(post_id));
@@ -186,13 +168,32 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 	server.registerTool(
 		'reply_to_comment',
 		{
-			description: 'Antwortet auf einen Kommentar.',
-			inputSchema: { post_id: postId, comment_id: commentId, body: commentBody },
+			description:
+				'Antwortet auf einen Kommentar. Mit suggestion schlägt die Antwort einen neuen Ersatztext für dessen Textstelle vor. Den Beitrag ändert erst ein Mensch, der den Vorschlag im CMS übernimmt.',
+			inputSchema: {
+				post_id: postId,
+				comment_id: commentId,
+				body: commentBody,
+				suggestion: z
+					.string()
+					.optional()
+					.describe(
+						`Ersatztext für das Zitat (quote) des offenen Kommentars, ohne Markdown-Zeichen und höchstens ${MAX_SUGGESTION_CHARS} Zeichen. Er ersetzt den bisherigen Vorschlag des Kommentars.`
+					)
+			},
 			annotations: additive
 		},
-		async ({ post_id, comment_id, body }) => {
-			await requirePost(post_id);
-			const comment = await addPostCommentReply(post_id, comment_id, { body, ...author });
+		async ({ post_id, comment_id, body, suggestion: rawSuggestion }) => {
+			const post = await requirePost(post_id);
+			const suggestion =
+				rawSuggestion === undefined
+					? null
+					: await checkReplySuggestion(post, comment_id, rawSuggestion);
+			const comment = await addPostCommentReply(post_id, comment_id, {
+				body,
+				suggestion,
+				...author
+			});
 			if (!comment) throw new Error('Kommentar nicht gefunden.');
 			collabHub.notifyCommentsChanged(post_id, await listPostComments(post_id));
 			return result(comment);

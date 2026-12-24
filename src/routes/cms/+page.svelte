@@ -181,7 +181,7 @@
 		getCurrentMarkdown: () => string;
 		focusCommentHighlight: (commentId: string) => boolean;
 		focusPeerPosition: (clientIds: number[], color: string) => boolean;
-		replaceCommentQuote: (quote: string, suggestion: string) => boolean;
+		replaceCommentQuote: (quote: string, suggestion: string, exactlyOnce: boolean) => boolean;
 	} | null>(null);
 
 	// Live collaboration (Yjs CRDT + SSE + Awareness)
@@ -1275,21 +1275,38 @@
 		});
 	}
 
-	async function createComment(quote: string, body: string): Promise<boolean> {
+	/** The server checks a suggestion against the saved text, so save fresh edits first. */
+	async function saveBeforeSuggestion(postId: number): Promise<void> {
+		while (saving) await new Promise((resolve) => setTimeout(resolve, 50));
+		if (selectedId !== postId || !localDirty) return;
+		if (!slugValid || publishedSlugChanged) {
+			throw new Error('Der Text ist noch nicht gespeichert. Bitte zuerst den URL-Slug in den Details klären.');
+		}
+		await savePost(undefined, { autosave: true });
+	}
+
+	async function createComment(
+		quote: string,
+		body: string,
+		suggestion?: string
+	): Promise<boolean> {
 		if (!selectedPost) return false;
+		const postId = selectedPost.id;
 		commentSubmitting = true;
 		errorNotice = '';
 		try {
-			const res = await fetch(`/api/posts/${selectedPost.id}/comments`, {
+			if (suggestion !== undefined) await saveBeforeSuggestion(postId);
+			const res = await fetch(`/api/posts/${postId}/comments`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ quote, body })
+				body: JSON.stringify({ quote, body, suggestion })
 			});
 			if (!res.ok) {
 				const err = (await res.json().catch(() => ({}))) as { message?: string };
 				throw new Error(err.message || 'Kommentar konnte nicht gespeichert werden.');
 			}
 			const out = (await res.json()) as { comment: PostComment; comments: PostComment[] };
+			if (selectedId !== postId) return true;
 			postComments = out.comments;
 			pendingCommentQuote = '';
 			activeCommentId = out.comment.id;
@@ -1302,16 +1319,22 @@
 		}
 	}
 
-	async function replyToComment(commentId: string, body: string): Promise<boolean> {
+	async function replyToComment(
+		commentId: string,
+		body: string,
+		suggestion?: string
+	): Promise<boolean> {
 		if (!selectedPost) return false;
+		const postId = selectedPost.id;
 		errorNotice = '';
 		try {
+			if (suggestion !== undefined) await saveBeforeSuggestion(postId);
 			const res = await fetch(
-				`/api/posts/${selectedPost.id}/comments/${encodeURIComponent(commentId)}`,
+				`/api/posts/${postId}/comments/${encodeURIComponent(commentId)}`,
 				{
 					method: 'PATCH',
 					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ action: 'reply', body })
+					body: JSON.stringify({ action: 'reply', body, suggestion })
 				}
 			);
 			if (!res.ok) {
@@ -1319,7 +1342,7 @@
 				throw new Error(err.message || 'Antwort konnte nicht gespeichert werden.');
 			}
 			const out = (await res.json()) as { comments: PostComment[] };
-			postComments = out.comments;
+			if (selectedId === postId) postComments = out.comments;
 			return true;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Antwort fehlgeschlagen';
@@ -1476,9 +1499,16 @@
 				switchMode('editor');
 				await tick();
 			}
-			const replaced = notionEditorRef?.replaceCommentQuote(comment.quote, comment.suggestion) ?? false;
+			// Quotes of spell check findings may repeat; they always mean the first match.
+			const replaced =
+				notionEditorRef?.replaceCommentQuote(
+					comment.quote,
+					comment.suggestion,
+					comment.kind !== 'spellcheck'
+				) ?? false;
 			if (!replaced) {
-				statusNotice = 'Textstelle wurde bereits verändert — bitte manuell prüfen';
+				errorNotice =
+					'Die Textstelle wurde inzwischen geändert oder kommt mehrmals vor. Es wurde nichts ersetzt.';
 				return;
 			}
 			await toggleResolveComment(comment.id, true);
@@ -4112,6 +4142,7 @@
 							{spellcheckRunning}
 							canRunSpellcheck={Boolean(bodyMd.trim())}
 							{applyingSuggestionId}
+							{errorNotice}
 							onClose={() => (commentsOpen = false)}
 							onClearQuote={() => (pendingCommentQuote = '')}
 							onCreateComment={createComment}

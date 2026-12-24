@@ -43,7 +43,9 @@ npm run dev
 
 Öffne `http://localhost:5173` für den Blog und `http://localhost:5173/cms` für die Redaktion (Anmeldung über Nyxta OIDC; Konfiguration siehe `.env.example`).
 
-## Claude in Kommentaren
+## Textvorschläge und Claude in Kommentaren
+
+Wer im CMS eine Textstelle kommentiert oder auf so einen Kommentar antwortet, kann mit „Text vorschlagen“ eine neue Formulierung mitschicken, auch ohne Begründung. Ein Vorschlag in einer Antwort löst den bisherigen ab, frühere bleiben im Verlauf lesbar. Den Text ändert erst ein Klick auf „Vorschlag übernehmen“, und nur wenn die Stelle noch so im Text steht.
 
 Mit `OPENROUTER_API_KEY` gibt es beim Antworten auf einen Kommentar mit Textstelle neben „Senden“ den Knopf „Claude fragen“. Er speichert die Antwort und lässt Claude im selben Kommentar antworten, auf Wunsch mit einem neuen Vorschlag. Den Text ändert erst ein Klick auf „Vorschlag übernehmen“. Das Modell steht in `OPENROUTER_CLAUDE_MODEL` (Standard: `anthropic/claude-sonnet-5.6`), die KI-Rechtschreibprüfung nutzt weiter `OPENROUTER_MODEL`.
 
@@ -53,7 +55,7 @@ Mit `OPENROUTER_API_KEY` gibt es beim Antworten auf einen Kommentar mit Textstel
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
 
-Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztext für die in `quote` zitierte Stelle vor (höchstens 280 Zeichen, innerhalb eines Absatzes). Im CMS erscheint dazu „Vorschlag übernehmen“. Erst dieser Klick ändert den Text.
+Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztext für die in `quote` zitierte Stelle vor (höchstens 280 Zeichen, innerhalb eines Absatzes). `reply_to_comment` kann damit den bisherigen Vorschlag eines offenen Kommentars ersetzen. Im CMS erscheint dazu „Vorschlag übernehmen“. Erst dieser Klick ändert den Text.
 
 | Berechtigung | Werkzeuge |
 | --- | --- |
