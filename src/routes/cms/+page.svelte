@@ -39,6 +39,7 @@
 	import CmsTemplatesModal from '#lib/components/CmsTemplatesModal.svelte';
 	import CmsNewPostModal from '#lib/components/CmsNewPostModal.svelte';
 	import CmsGlossaryModal from '#lib/components/CmsGlossaryModal.svelte';
+	import CmsGlossaryFinderModal from '#lib/components/CmsGlossaryFinderModal.svelte';
 	import CmsQuickSwitcher, { type QuickAction } from '#lib/components/CmsQuickSwitcher.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
 	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
@@ -154,6 +155,9 @@
 	}>({ open: false, folderId: null, type: 'beitrag' });
 	/** The selected text while its glossary dialog is open. */
 	let glossaryTerm = $state<string | null>(null);
+	/** The text that is searched for terms while the dialog is open. */
+	let glossarySearch = $state<{ postId: number; title: string; body_md: string } | null>(null);
+	let glossarySearchBtn = $state<HTMLButtonElement>();
 	let gitSyncStatus = $state<GitSyncStatus>(initialData.gitSync);
 	const drawStatus = initialData.draw;
 	const spellcheckStatus = initialData.spellcheck;
@@ -776,6 +780,12 @@
 							hint: spellcheckStatus.model,
 							keywords: ['ki', 'ai', 'rechtschreibung', 'grammatik', 'lektorat', 'pruefung', 'openrouter'],
 							run: () => void runAiSpellcheck()
+						},
+						{
+							id: 'find-glossary-terms',
+							label: 'KI: Fachbegriffe für das Glossar finden',
+							keywords: ['ki', 'ai', 'glossar', 'fachbegriffe', 'begriffe', 'definition', 'synonyme'],
+							run: openGlossarySearch
 						}
 					]
 				: []),
@@ -1792,6 +1802,25 @@
 		} finally {
 			saving = false;
 		}
+	}
+
+	function openGlossarySearch() {
+		if (!selectedPost) return;
+		const currentBody =
+			editorMode === 'editor' && notionEditorRef
+				? notionEditorRef.getCurrentMarkdown() || bodyMd
+				: bodyMd;
+		if (!currentBody.trim()) {
+			statusNotice = 'Beitrag enthält noch keinen Text';
+			return;
+		}
+		glossarySearch = { postId: selectedPost.id, title, body_md: currentBody };
+	}
+
+	function closeGlossarySearch() {
+		glossarySearch = null;
+		// The quick switcher is gone by now and cannot take the focus back.
+		if (document.activeElement === document.body) glossarySearchBtn?.focus();
 	}
 
 	/** Adds the draft to the list. The open post stays as it is. */
@@ -3719,6 +3748,28 @@
 							<span class="tb-btn-label">{spellcheckRunning ? 'Prüft …' : 'KI-Prüfung'}</span>
 						</button>
 
+						{#if claudeEnabled}
+							<button
+								bind:this={glossarySearchBtn}
+								type="button"
+								class="tb-btn tb-glossary"
+								aria-label="Fachbegriffe finden"
+								disabled={!bodyMd.trim()}
+								onclick={openGlossarySearch}
+								title="Claude sucht im Beitrag nach Fachbegriffen, die im Glossar fehlen"
+							>
+								<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+									<path
+										d="M8 4.2C6.8 3.2 5 2.8 2.5 2.8v9.4c2.5 0 4.3.4 5.5 1.4 1.2-1 3-1.4 5.5-1.4V2.8c-2.5 0-4.3.4-5.5 1.4Zm0 0v9.4"
+										stroke="currentColor"
+										stroke-width="1.35"
+										stroke-linejoin="round"
+									/>
+								</svg>
+								<span class="tb-btn-label">Fachbegriffe finden</span>
+							</button>
+						{/if}
+
 						<button
 							type="button"
 							class="tb-btn"
@@ -4527,6 +4578,16 @@
 		topics={configuredTopics}
 		onCreated={addGlossaryDraft}
 		onClose={() => (glossaryTerm = null)}
+	/>
+{/if}
+
+{#if glossarySearch}
+	<CmsGlossaryFinderModal
+		{...glossarySearch}
+		{topic}
+		topics={configuredTopics}
+		onCreated={addGlossaryDraft}
+		onClose={closeGlossarySearch}
 	/>
 {/if}
 
@@ -6576,6 +6637,12 @@
 		}
 	}
 
+	@container toolbar (max-width: 820px) {
+		.tb-glossary .tb-btn-label {
+			display: none;
+		}
+	}
+
 	@container toolbar (max-width: 680px) {
 		.tb-document,
 		.tb-tools {
@@ -6652,7 +6719,7 @@
 		}
 	}
 
-	@container toolbar (max-width: 360px) {
+	@container toolbar (max-width: 390px) {
 		.tb-document,
 		.tb-tools {
 			gap: 2px;
@@ -6665,6 +6732,13 @@
 
 		.mode-toggle {
 			gap: 2px;
+		}
+	}
+
+	@container toolbar (max-width: 340px) {
+		.mode-btn {
+			padding-inline: 2px;
+			font-size: 11px;
 		}
 	}
 

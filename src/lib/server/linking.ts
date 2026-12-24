@@ -196,7 +196,7 @@ const VOID_TAGS = new Set([
 	'wbr'
 ]);
 
-function escapeRegex(str: string): string {
+export function escapeRegex(str: string): string {
 	return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -228,7 +228,7 @@ function cardAttributes(entry: Post): string {
 		.join('');
 }
 
-function isWordChar(ch: string | undefined): boolean {
+export function isWordChar(ch: string | undefined): boolean {
 	if (!ch) return false;
 	return /[\p{L}\p{N}_]/u.test(ch);
 }
