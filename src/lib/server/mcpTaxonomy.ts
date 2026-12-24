@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getEditablePostFields, hasUpdateDraft } from '#lib/contentModel';
+import { findSameTag } from '#lib/metadataRules';
 import { slugify } from '#lib/slug';
 import {
 	MAX_TAG_LENGTH,
@@ -86,7 +87,7 @@ async function requireTopic(name: string): Promise<string> {
 }
 
 /** All tags in use, by lower-case spelling. */
-function countTags(posts: Post[]): Map<string, { tag: string; count: number }> {
+export function countTags(posts: Post[]): Map<string, { tag: string; count: number }> {
 	const tags = new Map<string, { tag: string; count: number }>();
 	for (const post of posts) {
 		for (const tag of getEditablePostFields(post).tags) {
@@ -100,7 +101,7 @@ function countTags(posts: Post[]): Map<string, { tag: string; count: number }> {
 
 /** Adds and removes tags, reusing existing spellings. Rejects what `normalizeTags` would cut off. */
 async function changeTags(current: string[], add: string[], remove: string[]) {
-	const used = countTags(await listAllPosts());
+	const used = [...countTags(await listAllPosts()).values()].map(({ tag }) => tag);
 	const clean = (raw: string) => {
 		const tag = normalizeSingleTag(raw);
 		if (!tag) throw new Error(`„${raw}“ ist kein gültiger Tag.`);
@@ -111,9 +112,9 @@ async function changeTags(current: string[], add: string[], remove: string[]) {
 	const newTags: string[] = [];
 	for (const raw of add) {
 		const tag = clean(raw);
-		if (tags.some((t) => same(t, tag))) continue;
-		const known = used.get(tag.toLowerCase())?.tag;
-		const spelling = known ?? SUGGESTED_TAGS.find((t) => same(t, tag)) ?? tag;
+		if (findSameTag(tag, tags)) continue;
+		const known = findSameTag(tag, used);
+		const spelling = known ?? findSameTag(tag, SUGGESTED_TAGS) ?? tag;
 		tags.push(spelling);
 		if (!known) newTags.push(spelling);
 	}
