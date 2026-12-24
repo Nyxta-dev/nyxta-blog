@@ -76,7 +76,10 @@
 	const MAX_QUOTE_CHARS = 280;
 
 	function suggestionSource(comment: PostComment): string {
-		const reply = comment.replies.findLast((r) => r.suggestion === comment.suggestion);
+		const reply = comment.replies.findLast(
+			(r) =>
+				r.suggestion === comment.suggestion && (r.suggestion_url ?? null) === comment.suggestion_url
+		);
 		const author = reply ?? comment;
 		const ai = reply ? reply.ai : comment.kind === 'spellcheck';
 		return `Vorschlag von ${author.author_name}${ai ? ' (KI)' : author.via_connector ? ' (über Konnektor)' : ''}`;
@@ -234,6 +237,12 @@
 			}
 		}}
 	></textarea>
+{/snippet}
+
+{#snippet linkAddress(url: string)}
+	<span class="cm-link-address">
+		Link: <a href={url} target="_blank" rel="noopener noreferrer">{url}<span class="sr-only"> (öffnet in neuem Tab)</span></a>
+	</span>
 {/snippet}
 
 <aside class="comments-panel" aria-label="Redaktionskommentare">
@@ -425,7 +434,7 @@
 		{:else}
 			<div class="cm-list">
 				{#each visibleComments as comment (comment.id)}
-					{@const firstReplaced = comment.replies.find((r) => r.suggestion)?.replaced_suggestion}
+					{@const firstReplaced = comment.replies.find((r) => r.suggestion)}
 					<article
 						class="cm-card"
 						class:cm-card--spellcheck={comment.kind === 'spellcheck'}
@@ -542,14 +551,22 @@
 									{/if}
 									{change.end}
 								</span>
+								{#if comment.suggestion_url}
+									{@render linkAddress(comment.suggestion_url)}
+								{/if}
 							</div>
 						{/if}
 
 						{#if comment.body}
 							<p class="cm-body">{comment.body}</p>
 						{/if}
-						{#if firstReplaced}
-							<p class="cm-reply-body">Ursprünglicher Vorschlag: „{firstReplaced}“</p>
+						{#if firstReplaced?.replaced_suggestion}
+							<p class="cm-reply-body">
+								Ursprünglicher Vorschlag: „{firstReplaced.replaced_suggestion}“
+							</p>
+							{#if firstReplaced.replaced_suggestion_url}
+								{@render linkAddress(firstReplaced.replaced_suggestion_url)}
+							{/if}
 						{/if}
 
 						{#if comment.resolved && comment.resolved_by}
@@ -580,6 +597,9 @@
 										{/if}
 										{#if reply.suggestion}
 											<p class="cm-reply-body">Vorschlag: „{reply.suggestion}“</p>
+											{#if reply.suggestion_url}
+												{@render linkAddress(reply.suggestion_url)}
+											{/if}
 										{/if}
 									</div>
 								{/each}
@@ -1200,6 +1220,19 @@
 
 	.cm-suggestion-text ins {
 		font-weight: 600;
+		text-underline-offset: 2px;
+	}
+
+	.cm-link-address {
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--ink-secondary);
+		overflow-wrap: anywhere;
+	}
+
+	.cm-link-address a {
+		color: var(--accent);
+		text-decoration: underline;
 		text-underline-offset: 2px;
 	}
 

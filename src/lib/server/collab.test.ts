@@ -201,6 +201,7 @@ describe('server collabHub', () => {
 				kind: 'comment' as const,
 				category: null,
 				suggestion: null,
+				suggestion_url: null,
 				author_name: 'Cedric',
 				author_handle: 'cedric',
 				resolved: false,

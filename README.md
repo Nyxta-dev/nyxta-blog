@@ -61,7 +61,11 @@ Mit `OPENROUTER_API_KEY` gibt es beim Antworten auf einen Kommentar mit Textstel
 
 Eingefügter Text, Code, Links, E-Mail-Adressen und Kommentare über den Konnektor lösen nichts aus.
 
+**Links suchen:** Steht im Auftrag selbst „Link“, „Quelle“, „suchen“ oder „recherchieren“, darf Claude im Web suchen, zum Beispiel „Link raussuchen“. Passt ein Treffer eindeutig, nennt die Antwort Titel und Adresse der Quelle und schlägt den Link für die Textstelle vor. Der sichtbare Text kann dabei gleich bleiben. Der Link liegt auf der ganzen Stelle, für einen einzelnen Namen also nur diesen markieren. Der Server lässt nur öffentliche `https://`-Adressen zu, die wirklich aus der Suche stammen, und ruft sie nicht selbst ab. Ohne eindeutigen Treffer gibt es keinen Link. Adressen und CVE-Nummern unbekannter Herkunft entfernt der Server aus der Antwort. Die Adresse steht vor dem Übernehmen am Vorschlag und lässt sich dort öffnen.
+
 **Kosten und Datenschutz:** Jede Frage und jeder Auftrag ist eine bezahlte Anfrage, möglich sind 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen die Textstelle, je rund 600 Zeichen davor und danach, der aktuelle Vorschlag und der Verlauf dieses Kommentars. Bei kurzen Beiträgen kann das der ganze Text sein. Autorennamen werden nicht mitgeschickt, Namen im Kommentartext schon.
+
+Für Aufträge mit Websuche gilt zusätzlich eine Grenze von 10 pro Person und Stunde, mit höchstens zwei Suchen je Auftrag. Eine Suche über OpenRouter mit Exa kostet laut [Preisliste](https://openrouter.ai/docs/guides/features/server-tools/web-search) 0,007 US-Dollar (Stand Dezember 2026), dazu kommen die Tokens für die Treffer. An den Suchdienst geht nur die Suchanfrage, die Claude selbst formuliert, nicht der Entwurf. Sie kann aber Begriffe aus der Textstelle enthalten.
 
 ## Regeln und Vorschläge für Metadaten
 
@@ -93,7 +97,7 @@ Mit `OPENROUTER_API_KEY` sucht „Fachbegriffe finden“ in der Werkzeugleiste n
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
 
-Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztext für die in `quote` zitierte Stelle vor (höchstens 280 Zeichen, innerhalb eines Absatzes). `reply_to_comment` kann damit den bisherigen Vorschlag eines offenen Kommentars ersetzen. Im CMS erscheint dazu „Vorschlag übernehmen“. Erst dieser Klick ändert den Text.
+Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztext für die in `quote` zitierte Stelle vor (höchstens 280 Zeichen, innerhalb eines Absatzes). `reply_to_comment` kann damit den bisherigen Vorschlag eines offenen Kommentars ersetzen. Mit `suggestion_url` schlagen beide Werkzeuge einen Link für die Stelle vor, auch ohne neuen Text. Erlaubt sind nur öffentliche `https://`-Adressen ohne Zugangsdaten. Im CMS erscheint dazu „Vorschlag übernehmen“. Erst dieser Klick ändert den Text.
 
 | Berechtigung | Werkzeuge |
 | --- | --- |

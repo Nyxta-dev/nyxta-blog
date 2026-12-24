@@ -43,7 +43,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		let suggestion: string | null = null;
 		if (typeof payload.suggestion === 'string') {
 			try {
-				suggestion = await checkReplySuggestion(post, commentId, payload.suggestion);
+				({ suggestion } = await checkReplySuggestion(post, commentId, payload.suggestion));
 			} catch (err) {
 				throw error(400, err instanceof Error ? err.message : 'Ungültiger Vorschlag.');
 			}

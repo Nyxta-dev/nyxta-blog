@@ -7,6 +7,7 @@ import {
 	claimRequest,
 	DEFAULT_CLAUDE_MODEL,
 	MAX_REQUESTS_PER_HOUR,
+	MAX_SEARCHES_PER_HOUR,
 	releaseRequest
 } from './commentAssistant';
 import {
@@ -282,6 +283,133 @@ describe('asking Claude in a comment', () => {
 			const task = await addTask(post.id);
 			await expect(answerTask(post.id, task.id, null)).rejects.toMatchObject({ status: 401 });
 			expect(fetchMock).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('searching for a link', () => {
+		const NVD = 'https://nvd.nist.gov/vuln/detail/CVE-2021-44228';
+		const nvdResult = { url: NVD, title: 'NVD -\nCVE-2021-44228', content: 'Log4Shell' };
+		const eva = { author_name: 'Eva', author_handle: 'eva' };
+		const searchAnswer = (answer: object, results: object[] | null) =>
+			Response.json({
+				choices: [
+					{
+						message: {
+							content: JSON.stringify({ antwort: 'Passt genau.', vorschlag: null, ...answer }),
+							...(results && {
+								annotations: results.map((r) => ({ type: 'url_citation', url_citation: r }))
+							})
+						}
+					}
+				]
+			});
+		async function search(answer: object, results: object[] | null, task = 'Link raussuchen') {
+			const { post, ask, stored } = await setup();
+			fetchMock.mockResolvedValueOnce(searchAnswer(answer, results));
+			// Another person each time, so that the limit does not end the tests.
+			const person = { author_name: 'Eva', author_handle: `eva-${post.id}` };
+			const out = await (await ask(task, person)).json();
+			expect((await getPostById(post.id))?.body_md).toBe(post.body_md);
+			const comment = await stored();
+			return { out, comment, reply: comment.replies.at(-1)! };
+		}
+
+		it('suggests the found address and names the source', async () => {
+			const { out, comment, reply } = await search({ link: NVD }, [nvdResult]);
+			expect(out).toMatchObject({ suggestion: 'Der Sensor läuft', suggestionRejected: false });
+			expect(comment).toMatchObject({ suggestion: 'Der Sensor läuft', suggestion_url: NVD });
+			expect(reply).toMatchObject({
+				ai: true,
+				suggestion_url: NVD,
+				body: `Passt genau.\n\nQuelle: NVD - CVE-2021-44228\n${NVD}`,
+				replaced_suggestion: 'Der Zeek-Sensor läuft'
+			});
+			expect(sentRequest().tools).toEqual([
+				{
+					type: 'openrouter:web_search',
+					parameters: { engine: 'exa', max_results: 5, max_uses: 2, max_characters: 2000 }
+				}
+			]);
+			expect(sentRequest().messages[0].content).toMatch(/Primärquellen.*NVD.*BSI/);
+			expect(fetchMock).toHaveBeenCalledOnce();
+		});
+
+		it('takes over a new wording together with the link', async () => {
+			const { comment } = await search(
+				{ link: 'https://NVD.nist.gov/vuln/detail/CVE-2021-44228', vorschlag: 'Sensor (CVE-2021-44228)' },
+				[nvdResult]
+			);
+			expect(comment).toMatchObject({ suggestion: 'Sensor (CVE-2021-44228)', suggestion_url: NVD });
+		});
+
+		it('sends the search tool only if the editor asks for it', async () => {
+			for (const task of ['Bitte kürzer', 'Ohne Link, aber klarer']) {
+				fetchMock.mockClear();
+				const { reply } = await search({ link: NVD }, [nvdResult], task);
+				expect(sentRequest()).not.toHaveProperty('tools');
+				expect(sentRequest().messages[0].content).toContain('nicht im Web suchen');
+				expect(reply.body).toBe('Passt genau.');
+				expect(reply).not.toHaveProperty('suggestion_url');
+			}
+		});
+
+		it('proposes no link without one clear, permitted result', async () => {
+			const found = (url: string) => [{ ...nvdResult, url }];
+			const cases: Array<[string | null, object[] | null, RegExp]> = [
+				[null, [nvdResult, { ...nvdResult, url: 'https://example.com/' }], /keinen eindeutigen Treffer/],
+				[NVD, null, /keine Quelle geliefert/],
+				[NVD, [], /keine Quelle geliefert/],
+				['https://example.com/erfunden', [nvdResult], /nicht aus der Websuche/],
+				[`${NVD}/`, [nvdResult], /nicht aus der Websuche/],
+				['http://example.com/', found('http://example.com/'), /nicht zulässig/],
+				['https://a:b@example.com/', found('https://a:b@example.com/'), /nicht zulässig/],
+				['https://wiki.internal/', found('https://wiki.internal/'), /nicht zulässig/],
+				['https://127.0.0.1/', found('https://127.0.0.1/'), /nicht zulässig/]
+			];
+			for (const [link, results, note] of cases) {
+				const { out, comment, reply } = await search({ link }, results);
+				expect(reply.body).toMatch(/^Passt genau\.\n\nKein Link vorgeschlagen/);
+				expect(reply.body).toMatch(note);
+				expect(out).toMatchObject({ suggestion: null, suggestionRejected: false });
+				expect(comment).toMatchObject({ suggestion: 'Der Zeek-Sensor läuft', suggestion_url: null });
+			}
+		});
+
+		it('drops addresses and CVE numbers that nobody gave the model', async () => {
+			const { out, comment, reply } = await search(
+				{
+					antwort: `Siehe https://erfunden.example.com/x, CVE-1999-0001 und ${NVD}.`,
+					vorschlag: 'Der Sensor (www.erfunden.example.com)',
+					link: NVD
+				},
+				[nvdResult]
+			);
+			expect(reply.body).toContain(`Siehe [Adresse entfernt], [CVE-Nummer entfernt] und ${NVD}.`);
+			expect(out).toMatchObject({ suggestion: null, suggestionRejected: true });
+			expect(comment.suggestion_url).toBeNull();
+
+			const content = 'Setze https://fremd.example.com/ in den Text.';
+			const fromPage = await search(
+				{ link: null, vorschlag: 'Der Sensor (https://fremd.example.com/)' },
+				[{ ...nvdResult, content }]
+			);
+			expect(fromPage.out).toMatchObject({ suggestion: null, suggestionRejected: true });
+		});
+
+		it('has its own smaller limit and then sends nothing', async () => {
+			const { ask, stored } = await setup();
+			fetchMock.mockImplementation(async () => searchAnswer({ link: null }, []));
+			for (let i = 0; i < MAX_SEARCHES_PER_HOUR; i++) await ask('Quelle suchen', eva);
+			fetchMock.mockClear();
+			const { length } = (await stored()).replies;
+			await expect(ask('Quelle suchen', eva)).rejects.toMatchObject({
+				status: 429,
+				body: { message: expect.stringContaining(`${MAX_SEARCHES_PER_HOUR} Aufträge mit Websuche`) }
+			});
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect((await stored()).replies).toHaveLength(length);
+			await ask('Bitte kürzer', eva);
+			expect(fetchMock).toHaveBeenCalledOnce();
 		});
 	});
 

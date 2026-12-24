@@ -489,7 +489,8 @@
 			};
 		};
 		const suggestions: SpellingMenuItem[] = [];
-		if (aiComment?.suggestion && aiRange) {
+		// This menu has no room for the address, so suggestions with a link are applied in the panel.
+		if (aiComment?.suggestion && !aiComment.suggestion_url && aiRange) {
 			suggestions.push(suggestion(aiComment.suggestion, aiRange.from, aiRange.to, true));
 		}
 		for (const label of typo?.suggestions ?? []) {
@@ -877,10 +878,11 @@
 	export function replaceCommentQuote(
 		quote: string,
 		suggestion: string,
-		exactlyOnce: boolean
+		exactlyOnce: boolean,
+		linkUrl: string | null
 	): boolean {
 		if (!editor) return false;
-		const replaced = replaceQuoteInEditor(editor, quote, suggestion, exactlyOnce);
+		const replaced = replaceQuoteInEditor(editor, quote, suggestion, exactlyOnce, linkUrl);
 		if (replaced) {
 			syncActiveState(editor);
 		}
@@ -1881,7 +1883,7 @@
 				type="text"
 				class="task-input"
 				maxlength="1900"
-				placeholder="z. B. kürzer formulieren"
+				placeholder="z. B. kürzer formulieren, Link suchen"
 				autocomplete="off"
 				use:focusField
 				bind:value={taskDraft}

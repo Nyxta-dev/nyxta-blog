@@ -15,6 +15,7 @@ import {
 import { isValidSlug, slugify } from '#lib/slug';
 import { buildFolderBreadcrumb, buildFolderPathSegments, wouldCreateFolderCycle, type Folder } from '#lib/folders';
 import { normalizeDrawCrop, type DrawCropRect } from '#lib/drawTypes';
+import { safeLinkUrl } from '#lib/linkUrl';
 import { normalizeTags } from '#lib/tags';
 import {
 	CONTENT_TYPES,
@@ -222,8 +223,11 @@ export interface PostCommentReply {
 	ai?: boolean;
 	/** The wording this reply proposed; the latest one is also the comment's `suggestion`. */
 	suggestion?: string;
+	/** Address that `suggestion` links to. */
+	suggestion_url?: string;
 	/** The comment's suggestion that this reply's `suggestion` took over from. */
 	replaced_suggestion?: string;
+	replaced_suggestion_url?: string;
 	created_at: string;
 }
 
@@ -238,6 +242,8 @@ export interface PostComment {
 	kind: PostCommentKind;
 	category: PostCommentCategory | null;
 	suggestion: string | null;
+	/** Address that `suggestion` links to; the text may then equal the quote. */
+	suggestion_url: string | null;
 	author_name: string;
 	author_handle: string;
 	resolved: boolean;
@@ -743,6 +749,7 @@ async function ensureInitialized(): Promise<void> {
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'comment';
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS category TEXT;
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion TEXT;
+			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS suggestion_url TEXT;
 			ALTER TABLE post_comments ADD COLUMN IF NOT EXISTS via_connector BOOLEAN NOT NULL DEFAULT FALSE;
 
 			CREATE INDEX IF NOT EXISTS idx_posts_status_pub ON posts (status, published_at DESC);
@@ -2825,9 +2832,19 @@ function normalizeCommentReplies(raw: unknown): PostCommentReply[] {
 			...(typeof r.replaced_suggestion === 'string'
 				? { replaced_suggestion: r.replaced_suggestion }
 				: {}),
+			...normalizeReplyUrl('suggestion_url', r),
+			...normalizeReplyUrl('replaced_suggestion_url', r),
 			created_at: String(r.created_at || new Date().toISOString())
 		}))
 		.filter((r) => r.id && (r.body || 'suggestion' in r));
+}
+
+function normalizeReplyUrl(
+	field: 'suggestion_url' | 'replaced_suggestion_url',
+	reply: Record<string, unknown>
+) {
+	const url = safeLinkUrl(reply[field]);
+	return url ? { [field]: url } : {};
 }
 
 function normalizeCommentKind(raw: unknown): PostCommentKind {
@@ -2858,6 +2875,7 @@ function mapPgComment(row: Record<string, unknown>): PostComment {
 		kind: normalizeCommentKind(row.kind),
 		category: normalizeCommentCategory(row.category),
 		suggestion: normalizeCommentSuggestion(row.suggestion),
+		suggestion_url: safeLinkUrl(row.suggestion_url),
 		author_name: String(row.author_name ?? 'Redaktion'),
 		author_handle: String(row.author_handle ?? 'editor'),
 		resolved: Boolean(row.resolved),
@@ -2876,6 +2894,7 @@ function normalizeLocalComment(c: PostComment): PostComment {
 		kind: normalizeCommentKind(c.kind),
 		category: normalizeCommentCategory(c.category),
 		suggestion: normalizeCommentSuggestion(c.suggestion),
+		suggestion_url: safeLinkUrl(c.suggestion_url),
 		replies: normalizeCommentReplies(c.replies)
 	};
 }
@@ -2918,6 +2937,7 @@ export async function createPostComment(input: {
 	kind?: PostCommentKind;
 	category?: PostCommentCategory | null;
 	suggestion?: string | null;
+	suggestion_url?: string | null;
 	author_name: string;
 	author_handle: string;
 	via_connector?: boolean;
@@ -2925,6 +2945,7 @@ export async function createPostComment(input: {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
 	const suggestion = normalizeCommentSuggestion(input.suggestion);
+	const suggestionUrl = suggestion && safeLinkUrl(input.suggestion_url);
 	if (!body && !suggestion) throw new Error('Kommentar darf nicht leer sein');
 	const quote = (input.quote || '').replace(/\s+/g, ' ').trim().slice(0, 280);
 	const kind = normalizeCommentKind(input.kind);
@@ -2943,6 +2964,7 @@ export async function createPostComment(input: {
 			kind,
 			category,
 			suggestion,
+			suggestion_url: suggestionUrl,
 			author_name: input.author_name,
 			author_handle: input.author_handle,
 			via_connector: viaConnector,
@@ -2959,8 +2981,8 @@ export async function createPostComment(input: {
 	}
 
 	const res = await getPool().query(
-		`INSERT INTO post_comments (id, post_id, quote, body, kind, category, suggestion, author_name, author_handle, via_connector)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		`INSERT INTO post_comments (id, post_id, quote, body, kind, category, suggestion, suggestion_url, author_name, author_handle, via_connector)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		 RETURNING *`,
 		[
 			id,
@@ -2970,6 +2992,7 @@ export async function createPostComment(input: {
 			kind,
 			category,
 			suggestion,
+			suggestionUrl,
 			input.author_name,
 			input.author_handle,
 			viaConnector
@@ -3027,6 +3050,7 @@ export async function replaceOpenSpellcheckComments(
 				kind: 'spellcheck',
 				category: normalizeCommentCategory(item.category),
 				suggestion,
+				suggestion_url: null,
 				author_name: item.author_name,
 				author_handle: item.author_handle,
 				resolved: false,
@@ -3100,13 +3124,15 @@ export async function addPostCommentReply(
 		author_handle: string;
 		via_connector?: boolean;
 		ai?: boolean;
-		/** Replaces the comment's current suggestion. */
+		/** Replaces the comment's current suggestion, including its link. */
 		suggestion?: string | null;
+		suggestion_url?: string | null;
 	}
 ): Promise<PostComment | null> {
 	await ensureInitialized();
 	const body = input.body.trim().slice(0, 4000);
 	const suggestion = normalizeCommentSuggestion(input.suggestion);
+	const suggestionUrl = suggestion && safeLinkUrl(input.suggestion_url);
 	if (!body && !suggestion) throw new Error('Antwort darf nicht leer sein');
 	const now = new Date().toISOString();
 	const reply: PostCommentReply = {
@@ -3117,6 +3143,7 @@ export async function addPostCommentReply(
 		...(input.via_connector ? { via_connector: true } : {}),
 		...(input.ai ? { ai: true } : {}),
 		...(suggestion ? { suggestion } : {}),
+		...(suggestionUrl ? { suggestion_url: suggestionUrl } : {}),
 		created_at: now
 	};
 
@@ -3125,13 +3152,17 @@ export async function addPostCommentReply(
 		const list = store.comments ?? [];
 		const idx = list.findIndex((c) => c.id === commentId && c.post_id === postId);
 		if (idx === -1) return null;
-		const existing = list[idx];
-		if (suggestion && existing.suggestion) reply.replaced_suggestion = existing.suggestion;
-		const replies = [...normalizeCommentReplies(existing.replies).slice(-99), reply];
+		const existing = normalizeLocalComment(list[idx]);
+		if (suggestion && existing.suggestion) {
+			reply.replaced_suggestion = existing.suggestion;
+			if (existing.suggestion_url) reply.replaced_suggestion_url = existing.suggestion_url;
+		}
+		const replies = [...existing.replies.slice(-99), reply];
 		const updated: PostComment = {
 			...existing,
 			replies,
 			suggestion: suggestion ?? existing.suggestion,
+			suggestion_url: suggestion ? suggestionUrl : existing.suggestion_url,
 			updated_at: now
 		};
 		list[idx] = updated;
@@ -3146,13 +3177,15 @@ export async function addPostCommentReply(
 		 SET replies = (CASE WHEN jsonb_array_length(replies) >= 100 THEN replies - 0 ELSE replies END)
 		       || jsonb_build_array($1::jsonb || CASE
 		            WHEN $2::text IS NOT NULL AND suggestion IS NOT NULL
-		            THEN jsonb_build_object('replaced_suggestion', suggestion)
+		            THEN jsonb_strip_nulls(jsonb_build_object(
+		              'replaced_suggestion', suggestion, 'replaced_suggestion_url', suggestion_url))
 		            ELSE '{}'::jsonb END),
 		     suggestion = COALESCE($2::text, suggestion),
+		     suggestion_url = CASE WHEN $2::text IS NULL THEN suggestion_url ELSE $5::text END,
 		     updated_at = NOW()
 		 WHERE id = $3 AND post_id = $4
 		 RETURNING *`,
-		[JSON.stringify(reply), suggestion, commentId, postId]
+		[JSON.stringify(reply), suggestion, commentId, postId, suggestionUrl]
 	);
 	return res.rows[0] ? mapPgComment(res.rows[0]) : null;
 }

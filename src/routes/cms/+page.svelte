@@ -32,7 +32,13 @@
 	import NotionEditor from '#lib/components/NotionEditor.svelte';
 	import CmsExplorerTree from '#lib/components/CmsExplorerTree.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
-	import { CLAUDE_MENTION, hasMentionInText, mentionTask, openTask } from '#lib/claudeMention';
+	import {
+		asksForSearch,
+		CLAUDE_MENTION,
+		hasMentionInText,
+		mentionTask,
+		openTask
+	} from '#lib/claudeMention';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
 	import CmsSiteCheckModal from '#lib/components/CmsSiteCheckModal.svelte';
 	import CmsTokensModal from '#lib/components/CmsTokensModal.svelte';
@@ -200,7 +206,12 @@
 		getCurrentMarkdown: () => string;
 		focusCommentHighlight: (commentId: string) => boolean;
 		focusPeerPosition: (clientIds: number[], color: string) => boolean;
-		replaceCommentQuote: (quote: string, suggestion: string, exactlyOnce: boolean) => boolean;
+		replaceCommentQuote: (
+			quote: string,
+			suggestion: string,
+			exactlyOnce: boolean,
+			linkUrl: string | null
+		) => boolean;
 	} | null>(null);
 
 	// Live collaboration (Yjs CRDT + SSE + Awareness)
@@ -1519,12 +1530,14 @@
 			for (const [index, id] of ids.entries()) {
 				if (selectedId !== postId) return;
 				const comment = postComments.find((c) => c.id === id);
-				if (!comment || !openTask(comment) || askingIds.includes(id)) continue;
+				const task = comment && openTask(comment);
+				if (!task || askingIds.includes(id)) continue;
 				taskRun = { ids, current: index + 1 };
 				const out = await requestClaude(postId, id);
 				if (out.status === 429) {
 					if (selectedId === postId) errorNotice = out.message;
-					break;
+					// Searches have their own limit, the other tasks may still go through.
+					if (!asksForSearch(task)) break;
 				}
 			}
 		} catch (e) {
@@ -1705,7 +1718,8 @@
 				notionEditorRef?.replaceCommentQuote(
 					comment.quote,
 					comment.suggestion,
-					comment.kind !== 'spellcheck'
+					comment.kind !== 'spellcheck',
+					comment.suggestion_url
 				) ?? false;
 			if (!replaced) {
 				errorNotice =
@@ -1713,7 +1727,7 @@
 				return;
 			}
 			await toggleResolveComment(comment.id, true);
-			statusNotice = `Vorschlag übernommen: „${comment.suggestion}“`;
+			statusNotice = `${comment.suggestion_url ? 'Vorschlag mit Link' : 'Vorschlag'} übernommen: „${comment.suggestion}“`;
 		} finally {
 			applyingSuggestionId = null;
 		}

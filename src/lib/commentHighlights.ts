@@ -2,6 +2,7 @@ import { Extension, type Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { safeLinkUrl } from './linkUrl';
 
 export interface CommentHighlightItem {
 	id: string;
@@ -254,13 +255,14 @@ export function replaceQuoteInEditor(
 	editor: Editor,
 	rawQuote: string,
 	replacement: string,
-	exactlyOnce: boolean
+	exactlyOnce: boolean,
+	linkUrl: string | null = null
 ): boolean {
 	if (editor.isDestroyed) return false;
 	const { doc } = editor.state;
 	if (exactlyOnce && countQuoteMatches(doc, rawQuote, true) !== 1) return false;
 	const range = findQuoteRange(buildNormalizedDocIndex(doc), rawQuote, doc.content.size);
-	return range ? replaceRangeInEditor(editor, range, replacement) : false;
+	return range ? replaceRangeInEditor(editor, range, replacement, linkUrl) : false;
 }
 
 /** True if the passage is plain text within one textblock, so a suggestion can replace it. */
@@ -283,19 +285,53 @@ export function canReplaceQuote(doc: ProseMirrorNode, rawQuote: string): boolean
 	return range !== null && canReplaceRange(doc, range);
 }
 
+/** True if the whole passage can become a link; code cannot. */
+function canLinkRange(doc: ProseMirrorNode, range: { from: number; to: number }): boolean {
+	const { link } = doc.type.schema.marks;
+	if (!link) return false;
+	let allowed = true;
+	doc.nodesBetween(range.from, range.to, (node, _pos, parent) => {
+		if (!node.isText) return;
+		const excluded = node.marks.some((mark) => mark.type !== link && mark.type.excludes(link));
+		if (excluded || !parent?.type.allowsMarkType(link)) allowed = false;
+	});
+	return allowed;
+}
+
+export function canLinkQuote(doc: ProseMirrorNode, rawQuote: string): boolean {
+	const range = findQuoteRange(buildNormalizedDocIndex(doc), rawQuote, doc.content.size);
+	return range !== null && canLinkRange(doc, range);
+}
+
 /**
- * Replaces a passage inside a single textblock.
+ * Replaces a passage inside a single textblock and, with `linkUrl`, links it in the same step.
+ * If only the link is new, the text and its formatting stay as they are.
  * Preserves inline marks, Undo history, and Yjs collaboration sync.
  */
 export function replaceRangeInEditor(
 	editor: Editor,
 	range: { from: number; to: number },
-	replacement: string
+	replacement: string,
+	linkUrl: string | null = null
 ): boolean {
-	const nextText = replacement.replace(/\s+/g, ' ').trim();
-	if (!nextText || !canReplaceRange(editor.state.doc, range)) return false;
+	const { doc, schema, tr } = editor.state;
+	const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
+	const nextText = collapse(replacement);
+	if (!nextText || !canReplaceRange(doc, range)) return false;
+	if (linkUrl === null) {
+		editor.view.dispatch(tr.insertText(nextText, range.from, range.to));
+		return true;
+	}
 
-	const tr = editor.state.tr.insertText(nextText, range.from, range.to);
-	editor.view.dispatch(tr);
+	const href = safeLinkUrl(linkUrl);
+	if (!href || !canLinkRange(doc, range)) return false;
+	let { to } = range;
+	if (collapse(doc.textBetween(range.from, range.to)) !== nextText) {
+		tr.insertText(nextText, range.from, range.to);
+		to = range.from + nextText.length;
+	}
+	tr.addMark(range.from, to, schema.marks.link.create({ href }));
+	// Otherwise the editor could link an address in the text to somewhere else.
+	editor.view.dispatch(tr.setMeta('preventAutolink', true));
 	return true;
 }
