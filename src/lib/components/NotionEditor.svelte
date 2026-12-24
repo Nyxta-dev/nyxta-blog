@@ -13,11 +13,13 @@
 	import {
 		absolutePositionToRelativePosition,
 		relativePositionToAbsolutePosition,
-		ySyncPluginKey
+		ySyncPluginKey,
+		yUndoPluginKey
 	} from '@tiptap/y-tiptap';
 	import * as Y from 'yjs';
 	import type { Awareness } from 'y-protocols/awareness';
 	import { latestPeerPosition, type CollabViewState } from '#lib/collabClient';
+	import { watchUndoState } from '#lib/undoState';
 	import { cleanEditorMarkdown } from '#lib/markdownClean';
 	import {
 		CLAUDE_MENTION,
@@ -142,6 +144,8 @@
 	let lastEmittedMd = '';
 	let loadedDocKey: string | number | null = null;
 	let savedInsertPos: number | null = null;
+
+	let stopUndoWatch: (() => void) | undefined;
 
 	// Editor reactive state snapshot (updated on transaction/selection)
 	let activeState = $state({
@@ -1103,6 +1107,15 @@
 
 		editor = ed;
 		syncActiveState(ed);
+		const undoManager = yUndoPluginKey.getState(ed.state)?.undoManager;
+		if (undoManager) {
+			stopUndoWatch = watchUndoState(undoManager, ({ canUndo, canRedo }) =>
+				untrack(() => {
+					activeState.canUndo = canUndo;
+					activeState.canRedo = canRedo;
+				})
+			);
+		}
 		onEditorReady?.();
 	});
 
@@ -1161,6 +1174,7 @@
 	onDestroy(() => {
 		if (viewShareTimer !== null) clearTimeout(viewShareTimer);
 		clearTimeout(peerFlashTimer);
+		stopUndoWatch?.();
 		editor?.destroy();
 		editor = null;
 	});
