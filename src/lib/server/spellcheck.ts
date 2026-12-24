@@ -349,6 +349,7 @@ interface OpenRouterChatResponse {
 	choices?: Array<{
 		message?: {
 			content?: string | Array<{ type?: string; text?: string }>;
+			annotations?: unknown;
 		};
 	}>;
 	error?: {
@@ -367,6 +368,29 @@ function extractMessageContent(payload: OpenRouterChatResponse): string {
 			.trim();
 	}
 	return '';
+}
+
+/** A web search result as the API reports it, separate from the text the model wrote. */
+export interface UrlCitation {
+	url: string;
+	title: string;
+	content: string;
+}
+
+function extractCitations(payload: OpenRouterChatResponse): UrlCitation[] {
+	const annotations = payload.choices?.[0]?.message?.annotations;
+	if (!Array.isArray(annotations)) return [];
+	return annotations.flatMap((annotation) => {
+		if (annotation?.type !== 'url_citation') return [];
+		// The Chat Completions format nests the fields, the Responses format does not.
+		const { url, title, content } = annotation.url_citation ?? annotation;
+		if (typeof url !== 'string') return [];
+		return {
+			url,
+			title: typeof title === 'string' ? title : '',
+			content: typeof content === 'string' ? content : ''
+		};
+	});
 }
 
 const isTimeout = (err: unknown) =>
@@ -399,6 +423,13 @@ export async function callOpenRouter(
 
 /** Returns the answer text or throws a SpellcheckError. */
 export async function readOpenRouterAnswer(res: Response): Promise<string> {
+	return (await readOpenRouterMessage(res)).text;
+}
+
+/** The same, with the results of a web search. */
+export async function readOpenRouterMessage(
+	res: Response
+): Promise<{ text: string; citations: UrlCitation[] }> {
 	let payload: OpenRouterChatResponse | null = null;
 	try {
 		payload = (await res.json()) as OpenRouterChatResponse;
@@ -428,7 +459,9 @@ export async function readOpenRouterAnswer(res: Response): Promise<string> {
 		);
 	}
 
-	return payload ? extractMessageContent(payload) : '';
+	return payload
+		? { text: extractMessageContent(payload), citations: extractCitations(payload) }
+		: { text: '', citations: [] };
 }
 
 function spellcheckRequestBody(

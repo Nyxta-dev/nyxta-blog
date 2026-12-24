@@ -250,6 +250,54 @@ describe('/mcp comment tools', () => {
 		expect((await getPostById(post.id))?.body_md).toBe(post.body_md);
 	});
 
+	it('stores links for a passage and replaces them with the next suggestion', async () => {
+		const post = await draft('Die Lücke Log4Shell war kritisch.');
+		const url = 'https://nvd.nist.gov/vuln/detail/CVE-2021-44228';
+		const { data: comment } = await callTool('add_comment', {
+			post_id: post.id,
+			quote: 'Log4Shell',
+			body: 'Primärquelle',
+			suggestion_url: url
+		});
+		expect(comment).toMatchObject({ suggestion: 'Log4Shell', suggestion_url: url, kind: 'comment' });
+		const reply = (more: object) =>
+			callTool('reply_to_comment', {
+				post_id: post.id,
+				comment_id: comment.id,
+				body: 'Besser so',
+				...more
+			});
+		expect((await reply({ suggestion_url: 'https://www.bsi.bund.de/log4j' })).data).toMatchObject({
+			suggestion_url: 'https://www.bsi.bund.de/log4j',
+			replies: [{ suggestion: 'Log4Shell', replaced_suggestion_url: url }]
+		});
+		expect((await reply({ suggestion: 'Die Lücke' })).data).toMatchObject({
+			suggestion: 'Die Lücke',
+			suggestion_url: null
+		});
+		expect((await getPostById(post.id))?.body_md).toBe(post.body_md);
+	});
+
+	it('refuses links that are unsafe or have no passage', async () => {
+		const post = await draft('Der Dienst `zeek` läuft.');
+		const link = async (suggestion_url: string, quote?: string) =>
+			(await callTool('add_comment', { post_id: post.id, quote, body: 'x', suggestion_url })).error;
+		for (const url of [
+			'http://example.com/',
+			'https://user:pw@example.com/',
+			'https://localhost/',
+			'https://10.0.0.1/',
+			'https://wiki.internal/',
+			'javascript:alert(1)',
+			''
+		]) {
+			expect(await link(url, 'Der Dienst')).toContain('nicht zulässig');
+		}
+		expect(await link('https://example.com/')).toContain('braucht ein Zitat');
+		expect(await link('https://example.com/', 'zeek')).toContain('Code');
+		expect(await listPostComments(post.id)).toEqual([]);
+	});
+
 	it('reads and checks the update draft of a published post', async () => {
 		const post = await createPost({
 			title: 'Live',

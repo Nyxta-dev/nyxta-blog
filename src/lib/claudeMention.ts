@@ -26,6 +26,28 @@ export function openTask(comment: PostComment): string | null {
 	return comment.via_connector || comment.kind === 'spellcheck' ? null : mentionTask(comment.body);
 }
 
+const wholeWord = (words: string, flags = 'iu') =>
+	new RegExp(`(?<!\\p{L})(?:${words})(?!\\p{L})`, flags);
+const SEARCH = wholeWord(
+	'(?:her|r)?aus(?:zu)?such(?:en?|t)|such(?:en?|t)?|(?:web|internet|online)suche|recherch\\p{L}*|google\\p{L}*'
+);
+const SOURCE_WORDS =
+	'(?:web|quellen|hersteller)?link|(?:web|quellen|hersteller)links|verlink\\p{L}*|(?:primär)?quellen?(?:angaben?)?|belege?|url|webadresse';
+const SOURCE = wholeWord(SOURCE_WORDS);
+// In lower case the word means the direction.
+const LINKS = wholeWord('Links', 'u');
+const REFUSED = wholeWord(
+	`(?:ohne|kein\\p{L}*|nicht)\\s+(?:\\p{L}+\\s+)?(?:${SOURCE_WORDS}|links|such(?:en?|t)?)`,
+	'giu'
+);
+const REMOVES = /(?<!\p{L})(?:entfern|lösch|streich)/iu;
+
+/** True if the instruction itself asks for a link, a source or a search; only then may Claude search. */
+export function asksForSearch(task: string): boolean {
+	const wanted = task.replace(REFUSED, ' ');
+	return SEARCH.test(wanted) || (!REMOVES.test(wanted) && (SOURCE.test(wanted) || LINKS.test(wanted)));
+}
+
 /** True if Markdown outside of code still contains a mention with an instruction. */
 export function hasMentionInText(markdown: string): boolean {
 	const text = markdown.replace(/^(```|~~~)[\s\S]*?^\1/gm, '').replace(/`[^`\n]*`/g, '');

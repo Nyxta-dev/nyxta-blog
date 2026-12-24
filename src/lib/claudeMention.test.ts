@@ -1,6 +1,7 @@
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { describe, expect, it } from 'vitest';
 import {
+	asksForSearch,
 	completedMention,
 	hasMentionInText,
 	mentionTask,
@@ -15,6 +16,46 @@ describe('mentionTask', () => {
 		expect(mentionTask('  @Claude: bitte\nkürzer ')).toBe('bitte\nkürzer');
 		for (const text of ['@claude', '@claude  ', '@claudette kürzer', 'claude kürzer', 'Frag @claude mal']) {
 			expect(mentionTask(text)).toBeNull();
+		}
+	});
+});
+
+describe('asksForSearch', () => {
+	it('is true only if the instruction asks for a link, a source or a search', () => {
+		for (const task of [
+			'Link raussuchen und einfügen',
+			'Such bitte eine passende Quelle',
+			'bitte verlinken',
+			'NVD-Link ergänzen',
+			'Links zum Hersteller ergänzen',
+			'Primärquelle?',
+			'Belege die Aussage',
+			'recherchiere das',
+			'nicht kürzen, sondern Quelle ergänzen',
+			'Entferne die alte Quelle und suche eine neue'
+		]) {
+			expect(asksForSearch(task), task).toBe(true);
+		}
+	});
+
+	it('ignores similar words and refusals', () => {
+		for (const task of [
+			'kürzer formulieren',
+			'Versuche es einfacher',
+			'Untersuchung statt Besuch',
+			'das Bild links ausrichten',
+			'die linke Spalte erklären',
+			'Quellcode erwähnen',
+			'Datenquelle klein schreiben',
+			'IP-Adresse ergänzen',
+			'ein flinker Satz',
+			'umformulieren, aber ohne Link',
+			'keine weitere Quelle nennen',
+			'bitte nicht verlinken',
+			'Link entfernen',
+			'Streiche die Quelle'
+		]) {
+			expect(asksForSearch(task), task).toBe(false);
 		}
 	});
 });

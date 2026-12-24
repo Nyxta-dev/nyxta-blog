@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { mentionTask, openTask } from '#lib/claudeMention';
+import { asksForSearch, mentionTask, openTask } from '#lib/claudeMention';
 import { quoteContext } from '#lib/commentHighlights';
 import { getEditablePostFields } from '#lib/contentModel';
 import { collabHub } from '#lib/server/collab';
@@ -65,7 +65,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const context = quoteContext(doc, comment.quote, CONTEXT_CHARS);
 	if (!context) error(409, 'Die Textstelle steht nicht mehr im gespeicherten Text.');
 
-	const refused = claimRequest(comment.id, locals.session.author_handle);
+	const search = asksForSearch(task);
+	const refused = claimRequest(comment.id, locals.session.author_handle, Date.now(), search);
 	if (refused) error(refused.status, refused.message);
 	try {
 		const publish = async () => {
@@ -91,7 +92,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 				task,
 				comment: asked,
 				history: answersTask ? asked.replies : asked.replies.slice(0, -1),
-				context
+				context,
+				search
 			});
 		} catch (err) {
 			console.warn('Claude im Kommentar:', err instanceof Error ? err.message : err);
@@ -100,11 +102,11 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		}
 
 		let suggestion = answer.suggestion === null ? null : collapseSpaces(answer.suggestion);
-		let suggestionRejected = false;
+		let suggestionRejected = answer.suggestionInvented;
 		if (suggestion !== null) {
 			try {
 				if (comment.kind !== 'spellcheck') assertQuoteIsReplaceable(doc, comment.quote);
-				assertSuggestionFits(doc, comment.quote, suggestion);
+				assertSuggestionFits(doc, comment.quote, suggestion, answer.suggestionUrl);
 			} catch {
 				suggestion = null;
 				suggestionRejected = true;
@@ -113,6 +115,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		const answered = await addPostCommentReply(postId, comment.id, {
 			body: answer.reply,
 			suggestion,
+			suggestion_url: answer.suggestionUrl,
 			...CLAUDE_AUTHOR
 		});
 		if (!answered) error(404, 'Der Kommentar wurde inzwischen gelöscht.');

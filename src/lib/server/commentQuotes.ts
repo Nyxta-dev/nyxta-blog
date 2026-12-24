@@ -6,8 +6,9 @@ import { MarkdownManager } from '@tiptap/markdown';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import { Marked } from 'marked';
-import { canReplaceQuote, countQuoteMatches } from '#lib/commentHighlights';
+import { canLinkQuote, canReplaceQuote, countQuoteMatches } from '#lib/commentHighlights';
 import { getEditablePostFields } from '#lib/contentModel';
+import { safeLinkUrl } from '#lib/linkUrl';
 import { listPostComments, MAX_SUGGESTION_CHARS, type Post } from './db';
 
 export const MAX_QUOTE_CHARS = 280;
@@ -64,7 +65,12 @@ export function assertQuoteIsReplaceable(doc: ProseMirrorNode, quote: string): v
 }
 
 /** An editor applies the suggestion with one click, so it must fit the passage exactly as stored. */
-export function assertSuggestionFits(doc: ProseMirrorNode, quote: string, suggestion: string): void {
+export function assertSuggestionFits(
+	doc: ProseMirrorNode,
+	quote: string,
+	suggestion: string,
+	linkUrl: string | null = null
+): void {
 	if (!suggestion) {
 		throw new Error('Der Vorschlag ist leer. Bitte einen Ersatztext angeben oder ihn weglassen.');
 	}
@@ -73,7 +79,7 @@ export function assertSuggestionFits(doc: ProseMirrorNode, quote: string, sugges
 			`Der Vorschlag ist mit ${suggestion.length} Zeichen zu lang (maximal ${MAX_SUGGESTION_CHARS}). Bitte eine kürzere Textstelle wählen.`
 		);
 	}
-	if (suggestion === quote) {
+	if (suggestion === quote && !linkUrl) {
 		throw new Error('Der Vorschlag ist gleich dem Zitat und würde nichts ändern.');
 	}
 	if (!canReplaceQuote(doc, quote)) {
@@ -81,25 +87,46 @@ export function assertSuggestionFits(doc: ProseMirrorNode, quote: string, sugges
 			'Das Zitat reicht über mehrere Absätze oder enthält einen Umbruch oder ein Bild und lässt sich so nicht ersetzen. Bitte je Absatz einen eigenen Vorschlag anlegen.'
 		);
 	}
+	if (linkUrl && !canLinkQuote(doc, quote)) {
+		throw new Error('Code lässt sich nicht verlinken. Bitte eine Textstelle ohne Code zitieren.');
+	}
+}
+
+export interface CheckedSuggestion {
+	suggestion: string;
+	suggestion_url: string | null;
 }
 
 /** Checks a suggestion for a new comment and returns it as it will be stored. */
-export function checkSuggestion(post: Post, rawQuote: string, rawSuggestion: string): string {
+export function checkSuggestion(
+	post: Post,
+	rawQuote: string,
+	/** Without it, only the link is new and the text stays as it is. */
+	rawSuggestion: string | undefined,
+	rawUrl?: string
+): CheckedSuggestion {
 	const quote = collapseSpaces(rawQuote);
 	if (!quote) throw new Error('Ein Vorschlag braucht ein Zitat, das er ersetzen soll.');
-	const suggestion = collapseSpaces(rawSuggestion);
+	const suggestion = collapseSpaces(rawSuggestion ?? quote);
+	const linkUrl = rawUrl === undefined ? null : safeLinkUrl(rawUrl);
+	if (rawUrl !== undefined && !linkUrl) {
+		throw new Error(
+			'Die Link-Adresse ist nicht zulässig. Erlaubt sind nur öffentliche https-Adressen ohne Zugangsdaten und ohne Port.'
+		);
+	}
 	const doc = parseEditorDoc(getEditablePostFields(post).body_md);
 	assertQuoteIsReplaceable(doc, quote);
-	assertSuggestionFits(doc, quote, suggestion);
-	return suggestion;
+	assertSuggestionFits(doc, quote, suggestion, linkUrl);
+	return { suggestion, suggestion_url: linkUrl };
 }
 
 /** The same for a reply, which replaces the suggestion of an open comment. */
 export async function checkReplySuggestion(
 	post: Post,
 	commentId: string,
-	rawSuggestion: string
-): Promise<string> {
+	rawSuggestion: string | undefined,
+	rawUrl?: string
+): Promise<CheckedSuggestion> {
 	const comment = (await listPostComments(post.id)).find((c) => c.id === commentId);
 	if (!comment) throw new Error('Kommentar nicht gefunden.');
 	if (comment.resolved) {
@@ -111,5 +138,5 @@ export async function checkReplySuggestion(
 			'Die Textstelle dieses Kommentars kommt im Beitrag mehrmals vor. Bitte für den Vorschlag einen neuen Kommentar mit mehr umgebendem Text anlegen.'
 		);
 	}
-	return checkSuggestion(post, comment.quote, rawSuggestion);
+	return checkSuggestion(post, comment.quote, rawSuggestion, rawUrl);
 }
