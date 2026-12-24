@@ -1,7 +1,13 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getEditablePostFields, hasUpdateDraft } from '#lib/contentModel';
-import { findSameTag } from '#lib/metadataRules';
+import {
+	findSameTag,
+	MAX_RELATED,
+	relatedProblem,
+	slugHints,
+	titleHints
+} from '#lib/metadataRules';
 import { slugify } from '#lib/slug';
 import {
 	MAX_TAG_LENGTH,
@@ -13,7 +19,6 @@ import type { ConnectorField } from './collab';
 import {
 	createPost,
 	createTopic,
-	getPostBySlug,
 	listAllPosts,
 	listConfiguredTopics,
 	listFolders,
@@ -25,7 +30,6 @@ import { syncPostToGit, syncTopicsToGit } from './gitSync';
 import { additive, postId, readOnly, requirePost, result } from './mcpShared';
 import { savePostChanges } from './postSave';
 
-const MAX_RELATED = 50;
 const MAX_ALIASES = 25;
 
 const term = z.string().trim().min(1).max(120);
@@ -244,7 +248,13 @@ export function registerTaxonomyTools(server: McpServer, token: ApiTokenRecord):
 			const gitSync = await syncPostToGit(post, await listFolders(), {
 				actor: actor.author_handle
 			});
-			return result({ ...glossarySummary(post), new_tags: newTags, git_sync: gitSync });
+			const hints = [...titleHints(post.title), ...slugHints(post.slug, 'glossar')];
+			return result({
+				...glossarySummary(post),
+				new_tags: newTags,
+				...(hints.length > 0 ? { hints } : {}),
+				git_sync: gitSync
+			});
 		}
 	);
 
@@ -294,17 +304,15 @@ export function registerTaxonomyTools(server: McpServer, token: ApiTokenRecord):
 		},
 		async ({ post_id, add = [], remove = [] }) => {
 			const post = await requirePost(post_id);
+			const bySlug = new Map((await listAllPosts()).map((p) => [p.slug, p]));
 			const removed = remove.map(slugify);
 			const related = getEditablePostFields(post).related.filter((s) => !removed.includes(s));
 			const notPublic: string[] = [];
-			for (const slug of add) {
-				const target = await getPostBySlug(slugify(slug), true);
-				if (!target) throw new Error(`Einen Beitrag mit dem Slug „${slug}“ gibt es nicht.`);
-				if (target.id === post.id) {
-					throw new Error('Ein Beitrag kann nicht mit sich selbst verknüpft werden.');
-				}
-				if (target.status !== 'published') notPublic.push(target.slug);
-				if (!related.includes(target.slug)) related.push(target.slug);
+			for (const slug of add.map(slugify)) {
+				const problem = relatedProblem(slug, post.slug, bySlug);
+				if (problem) throw new Error(problem);
+				if (bySlug.get(slug)?.status !== 'published') notPublic.push(slug);
+				if (!related.includes(slug)) related.push(slug);
 			}
 			if (related.length > MAX_RELATED) {
 				throw new Error(`Ein Beitrag kann höchstens ${MAX_RELATED} Verknüpfungen haben.`);

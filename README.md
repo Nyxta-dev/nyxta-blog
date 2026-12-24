@@ -63,11 +63,15 @@ Eingefügter Text, Code, Links, E-Mail-Adressen und Kommentare über den Konnekt
 
 **Kosten und Datenschutz:** Jede Frage und jeder Auftrag ist eine bezahlte Anfrage, möglich sind 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen die Textstelle, je rund 600 Zeichen davor und danach, der aktuelle Vorschlag und der Verlauf dieses Kommentars. Bei kurzen Beiträgen kann das der ganze Text sein. Autorennamen werden nicht mitgeschickt, Namen im Kommentartext schon.
 
-## Vorschläge für Thema, Tags und Slug
+## Regeln und Vorschläge für Metadaten
 
-Mit `OPENROUTER_API_KEY` holt „Vorschläge holen“ in den Beitragsdetails Vorschläge von Claude. Jeder steht mit Begründung beim passenden Feld und wird einzeln übernommen oder abgelehnt. Themen kommen nur aus der Themenliste, vorhandene Tags haben Vorrang. War ein Beitrag schon einmal öffentlich, bleibt sein Slug unangetastet. Die Regeln stehen in `src/lib/metadataRules.ts` und gelten auch für die Hinweise am Slug und für Tags aus dem MCP-Konnektor.
+Die Regeln für Titel, Kurzbeschreibung, Slug, Tags und Verknüpfungen stehen in `src/lib/metadataRules.ts`, die für Quellen in `src/lib/sources.ts`. Das CMS zeigt Verstöße als Hinweise, auch ohne `OPENROUTER_API_KEY`. Hinweise blockieren weder Speichern noch Veröffentlichen. Der MCP-Konnektor nutzt sie für Titel, Tags und Verknüpfungen.
 
-**Kosten und Datenschutz:** Jeder Klick ist eine bezahlte Anfrage und zählt zu den 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen Titel, Kurzbeschreibung, Slug, Thema, Tags, die Themen- und Tagliste und bis zu 20.000 Zeichen des Textes ohne Codeblöcke, auch bei Entwürfen.
+Mit `OPENROUTER_API_KEY` holt „Vorschläge holen“ in den Beitragsdetails Vorschläge von Claude für Kurzbeschreibung, Thema, Tags, Slug, verwandte Inhalte und Quellen. Jeder steht mit Begründung beim passenden Feld und wird einzeln übernommen oder abgelehnt. Gespeichert wird erst wie bei jeder anderen Änderung. Der Server verwirft, was gegen die Regeln verstößt. Themen kommen nur aus der Themenliste, vorhandene Tags haben Vorrang, verwandte Inhalte sind immer veröffentlichte Beiträge. War ein Beitrag schon einmal öffentlich, bleibt sein Slug unangetastet.
+
+**Quellen** stehen einzeln als `[Titel – Herausgeber](https://…)` in einer Zeile und erscheinen im Beitrag als Link mit Titel und Herausgeber. Alte Einträge als Text oder bloße URL werden weiter angezeigt. Claude ordnet nur Links ein, die schon im Text oder im Quellenfeld stehen. Titel und Herausgeber müssen dort ebenfalls vorkommen, beim Herausgeber genügt die Domain. Sonst bleibt die Quelle als unvollständig markiert.
+
+**Kosten und Datenschutz:** Jeder Klick ist eine bezahlte Anfrage und zählt zu den 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen Titel, Kurzbeschreibung, Slug, Thema, Tags, die Themen- und Tagliste, bis zu 40 Links aus Text und Quellenfeld samt unfertigen Quellenzeilen, Titel, Slugs und Themen von bis zu 150 veröffentlichten Beiträgen und bis zu 20.000 Zeichen des Textes ohne Codeblöcke, auch bei Entwürfen.
 
 ## MCP-Konnektor
 

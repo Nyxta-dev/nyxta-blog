@@ -4,6 +4,7 @@
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { attachCodeCopy, copyText } from '#lib/copyCode';
 	import { authorInitials, formatGermanLongDate, formatIssueNumber } from '#lib/slug';
+	import { displaySource } from '#lib/sources';
 	import {
 		SECTION_CONFIGS,
 		aiAssistLabel,
@@ -700,11 +701,12 @@
 							<h2 id="sources-heading" class="refs-heading">Quellen &amp; Referenzen</h2>
 							<ul class="refs-list">
 								{#each post.sources as src (src)}
+									{@const source = displaySource(src)}
 									<li>
-										{#if /^https?:\/\//i.test(src)}
-											<a href={src} target="_blank" rel="noopener noreferrer">{src}</a>
+										{#if source.href}
+											<a href={source.href} target="_blank" rel="noopener noreferrer">{source.text}</a>
 										{:else}
-											<span>{src}</span>
+											<span>{source.text}</span>
 										{/if}
 									</li>
 								{/each}

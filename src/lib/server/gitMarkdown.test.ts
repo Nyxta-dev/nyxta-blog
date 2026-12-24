@@ -74,7 +74,12 @@ describe('gitMarkdown', () => {
 			review_interval: '12m',
 			license: 'CC-BY-SA-4.0',
 			related: ['siem'],
-			sources: ['https://doc.crowdsec.net/'],
+			sources: [
+				'https://doc.crowdsec.net/',
+				'BSI, IT-Grundschutz; Baustein "DER.1", 2023',
+				'[Logs, "Metriken"; Traces – Elastic \\ Docs](https://elastic.co/a?x=1,2;y=(z)#teil)',
+				'[Nur Titel](https://example.org/)'
+			],
 			ai_assist: 'keine',
 			meta: {},
 			published_at: '2026-12-06T12:00:00.000Z',
@@ -99,6 +104,7 @@ describe('gitMarkdown', () => {
 		expect(parsed.review_interval).toBe('12m');
 		expect(parsed.license).toBe('CC-BY-SA-4.0');
 		expect(parsed.related).toEqual(['siem']);
+		expect(parsed.sources).toEqual(post.sources);
 		expect(parsed.ai_assist).toBe('keine');
 		expect(parsed.cover_image).toBe('/uploads/diagram-01.png');
 		expect(parsed.cover_caption).toBe('Abb. 01 – Aufbau im Überblick.');

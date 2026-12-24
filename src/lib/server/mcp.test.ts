@@ -311,6 +311,9 @@ describe('/mcp taxonomy tools', () => {
 			...tom,
 			meta: { short: input.short, aliases: ['Alert-Müdigkeit'], en_term: 'alert fatigue' }
 		});
+		expect(created.data.hints).toBeUndefined();
+		const wordy = await call('create_glossary_term', { ...input, title: 'Was ist ein Honeypot' });
+		expect(wordy.data.hints.join()).toContain('was, ist, ein');
 		for (const title of ['ALARMMÜDIGKEIT', 'alert-müdigkeit', 'Alert Fatigue']) {
 			expect((await call('create_glossary_term', { ...input, title })).error).toContain(
 				`ID ${created.data.id}`
