@@ -1955,6 +1955,33 @@
 		}
 	}
 
+	async function removeOldSlug(oldSlug: string) {
+		const target = selectedPost;
+		if (!target) return;
+		errorNotice = '';
+		try {
+			const res = await fetch(`/api/posts/${target.id}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					old_slugs: (target.old_slugs ?? []).filter((s) => s !== oldSlug),
+					direct: true
+				})
+			});
+			if (!res.ok) throw new Error('Weiterleitung konnte nicht entfernt werden');
+			const out = (await res.json()) as {
+				post: Post;
+				gitSync?: GitSyncResult;
+				gitSyncStatus?: GitSyncStatus;
+			};
+			posts = posts.map((p) => (p.id === out.post.id ? out.post : p));
+			if (out.gitSyncStatus) gitSyncStatus = out.gitSyncStatus;
+			statusNotice = `Weiterleitung von ${oldSlug} entfernt${formatGitSyncHint(out.gitSync)}`;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Entfernen fehlgeschlagen';
+		}
+	}
+
 	async function movePostToFolder(postId: number, targetFolderId: number | null) {
 		dragOverFolderId = null;
 		const existing = posts.find((p) => p.id === postId);
@@ -4172,6 +4199,7 @@
 								syncCollabMeta('slug', v);
 								markLocalEdit();
 							}}
+							onRemoveOldSlug={(old) => void removeOldSlug(old)}
 							onFolderChange={(id) => {
 								folderId = id;
 								syncCollabMeta('folderId', id);

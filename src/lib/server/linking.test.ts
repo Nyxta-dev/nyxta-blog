@@ -50,7 +50,7 @@ describe('linking, backlinks, guide steps, and glossary auto-links (#5, #6)', ()
 		expect(related.map((r) => r.slug)).toEqual(['siem-grundlagen']);
 		expect(related[0].url).toBe('/glossar/siem-grundlagen');
 
-		const backlinks = findBacklinks('siem-grundlagen', all);
+		const backlinks = findBacklinks({ slug: 'siem-grundlagen' }, all);
 		expect(backlinks.map((b) => b.slug)).toEqual(['soc-aufbau']);
 		expect(backlinks.map((b) => b.slug)).not.toContain('geheimer-entwurf');
 	});

@@ -60,7 +60,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 				takenSlugs: new Set(
 					posts
 						.filter((p) => p.id !== post.id)
-						.flatMap((p) => [p.slug, getEditablePostFields(p).slug])
+						.flatMap((p) => [p.slug, getEditablePostFields(p).slug, ...(p.old_slugs ?? [])])
 				)
 			})
 		);

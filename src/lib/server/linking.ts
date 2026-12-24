@@ -25,44 +25,51 @@ function toSummary(post: Post): LinkedPostSummary {
 	};
 }
 
+/** Former slugs lead to the same post, but never take precedence over a current one. */
+function indexPublished(posts: Post[]): Map<string, Post> {
+	const published = posts.filter((p) => p.status === 'published');
+	const index = new Map<string, Post>();
+	for (const p of published) for (const old of p.old_slugs ?? []) index.set(old, p);
+	for (const p of published) index.set(p.slug, p);
+	return index;
+}
+
 /**
  * Resolves `post.related` slugs to published posts only (never exposes drafts or review items).
  */
 export function resolveRelatedPosts(post: Post, publishedPosts: Post[]): LinkedPostSummary[] {
 	if (!post.related || post.related.length === 0) return [];
-	const bySlug = new Map<string, Post>();
-	for (const p of publishedPosts) {
-		if (p.status === 'published') {
-			bySlug.set(p.slug, p);
-		}
-	}
+	const bySlug = indexPublished(publishedPosts);
 	const out: LinkedPostSummary[] = [];
 	const seen = new Set<string>();
 	for (const slug of post.related) {
-		if (!slug || slug === post.slug || seen.has(slug)) continue;
 		const match = bySlug.get(slug);
-		if (!match) continue;
-		seen.add(slug);
+		if (!match || match.slug === post.slug || seen.has(match.slug)) continue;
+		seen.add(match.slug);
 		out.push(toSummary(match));
 	}
 	return out;
 }
 
 /**
- * Finds all published posts that reference `targetSlug` in `related` or `meta.steps`.
+ * Finds all published posts that reference the target, also by a former slug, in `related` or `meta.steps`.
  */
-export function findBacklinks(targetSlug: string, publishedPosts: Post[]): LinkedPostSummary[] {
+export function findBacklinks(
+	target: Pick<Post, 'slug' | 'old_slugs'>,
+	publishedPosts: Post[]
+): LinkedPostSummary[] {
+	const current = new Set(publishedPosts.map((p) => p.slug));
+	const names = new Set([
+		target.slug,
+		...(target.old_slugs ?? []).filter((old) => !current.has(old))
+	]);
+	const mentions = (slugs: string[] | undefined) => slugs?.some((s) => names.has(s)) ?? false;
 	const out: LinkedPostSummary[] = [];
 	const seen = new Set<string>();
 	for (const post of publishedPosts) {
 		if (post.status !== 'published') continue;
-		if (post.slug === targetSlug || seen.has(post.slug)) continue;
-		const inRelated = Array.isArray(post.related) && post.related.includes(targetSlug);
-		const inSteps =
-			post.type === 'leitfaden' &&
-			Array.isArray(post.meta?.steps) &&
-			post.meta.steps.includes(targetSlug);
-		if (inRelated || inSteps) {
+		if (post.slug === target.slug || seen.has(post.slug)) continue;
+		if (mentions(post.related) || (post.type === 'leitfaden' && mentions(post.meta?.steps))) {
 			seen.add(post.slug);
 			out.push(toSummary(post));
 		}
@@ -77,27 +84,21 @@ export function findBacklinks(targetSlug: string, publishedPosts: Post[]): Linke
 export function resolveGuideSteps(guide: Post, publishedPosts: Post[]): Post[] {
 	const stepSlugs = guide.meta?.steps ?? [];
 	if (stepSlugs.length === 0) return [];
-	const bySlug = new Map<string, Post>();
-	for (const p of publishedPosts) {
-		if (p.status === 'published') {
-			bySlug.set(p.slug, p);
-		}
-	}
+	const bySlug = indexPublished(publishedPosts);
 	const out: Post[] = [];
 	const seen = new Set<string>();
 	for (const slug of stepSlugs) {
-		if (!slug || slug === guide.slug || seen.has(slug)) continue;
 		const match = bySlug.get(slug);
-		if (!match) continue;
-		seen.add(slug);
+		if (!match || match.slug === guide.slug || seen.has(match.slug)) continue;
+		seen.add(match.slug);
 		out.push(match);
 	}
 	return out;
 }
 
 /**
- * Validates `related` and `leitfaden.steps` references across synced posts,
- * returning human-readable warnings for unknown or unpublished targets.
+ * Validates `related`, `leitfaden.steps` and `old_slugs` across synced posts,
+ * returning human-readable warnings for unknown or unpublished targets and contested old slugs.
  */
 export function collectLinkWarnings(
 	posts: Array<{
@@ -107,13 +108,32 @@ export function collectLinkWarnings(
 		status: Post['status'];
 		related: string[];
 		meta?: Post['meta'];
+		old_slugs?: string[];
 	}>
 ): string[] {
+	const warnings: string[] = [];
 	const bySlug = new Map<string, { status: Post['status'] }>();
 	for (const p of posts) {
 		bySlug.set(p.slug, { status: p.status });
 	}
-	const warnings: string[] = [];
+	const currentSlugs = new Set(bySlug.keys());
+	const oldSlugOwners = new Map<string, string>();
+	for (const p of posts) {
+		const label = p.path || p.slug;
+		for (const old of p.old_slugs ?? []) {
+			const owner = oldSlugOwners.get(old);
+			if (owner) {
+				warnings.push(`${label} (old_slugs): „${old}“ ist schon als alte Adresse in ${owner} eingetragen.`);
+			} else if (currentSlugs.has(old)) {
+				warnings.push(
+					`${label} (old_slugs): „${old}“ ist die aktuelle Adresse eines anderen Beitrags und wird nicht weitergeleitet.`
+				);
+			} else {
+				oldSlugOwners.set(old, label);
+				bySlug.set(old, { status: p.status });
+			}
+		}
+	}
 	for (const p of posts) {
 		const label = p.path || p.slug;
 		for (const rel of p.related ?? []) {

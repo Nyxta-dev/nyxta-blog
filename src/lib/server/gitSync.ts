@@ -126,7 +126,7 @@ export interface GitPullStore {
 	deleteCmsTemplate?: (id: number) => Promise<boolean>;
 	seedDefaultCmsTemplatesIfEmpty?: () => Promise<CmsTemplateRecord[]>;
 	createFolder: (input: FolderInput) => Promise<Folder>;
-	createPost: (input: PostInput) => Promise<Post>;
+	createPost: (input: PostInput, options?: { fixedSlug?: boolean }) => Promise<Post>;
 	updatePost: (id: number, input: Partial<PostInput>) => Promise<Post | null>;
 	savePostDraftRevision?: (
 		id: number,
@@ -229,7 +229,8 @@ export function formatPostForGit(
 	const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
 	return formatPostAsMarkdown(post, siteUrl, {
 		folderPath,
-		includeStatus: true
+		includeStatus: true,
+		includeOldSlugs: true
 	});
 }
 
@@ -1103,8 +1104,9 @@ async function pullPathsFromGit(
 			const folderId = await ensureFolderChain(parsed.folderSegments, folders, store);
 
 			if (!existing) {
-				const created = await store.createPost({
+				const newPost: PostInput = {
 					slug: parsed.slug,
+					old_slugs: parsed.old_slugs,
 					title: parsed.title,
 					type: parsed.type,
 					excerpt: parsed.excerpt,
@@ -1124,7 +1126,8 @@ async function pullPathsFromGit(
 					sources: parsed.sources,
 					ai_assist: parsed.ai_assist,
 					meta: parsed.meta
-				});
+				};
+				const created = await store.createPost(newPost, { fixedSlug: true });
 				posts.push(created);
 				createdCount++;
 				continue;
@@ -1221,6 +1224,7 @@ async function pullPathsFromGit(
 			const nextAuthorHandle = parsed.author_handle || existing.author_handle;
 			const nextRelated = parsed.hasRelatedField ? parsed.related : existing.related;
 			const nextSources = parsed.hasSourcesField ? parsed.sources : existing.sources;
+			const nextOldSlugs = parsed.hasOldSlugsField ? parsed.old_slugs : (existing.old_slugs ?? []);
 
 			const isUnchanged =
 				existing.title.trim() === parsed.title.trim() &&
@@ -1239,6 +1243,7 @@ async function pullPathsFromGit(
 				existing.license === parsed.license &&
 				arraysEqual(existing.related, nextRelated) &&
 				arraysEqual(existing.sources, nextSources) &&
+				arraysEqual(existing.old_slugs ?? [], nextOldSlugs) &&
 				(existing.ai_assist || null) === (parsed.ai_assist || null) &&
 				JSON.stringify(existing.meta) === JSON.stringify(parsed.meta);
 
@@ -1265,6 +1270,7 @@ async function pullPathsFromGit(
 				license: parsed.license,
 				related: nextRelated,
 				sources: nextSources,
+				old_slugs: nextOldSlugs,
 				ai_assist: parsed.ai_assist,
 				meta: parsed.meta
 			});
@@ -1389,6 +1395,7 @@ async function pullPathsFromGit(
 			type: p.type,
 			status: p.status,
 			related: p.related,
+			old_slugs: p.old_slugs,
 			meta: p.meta
 		}))
 	);

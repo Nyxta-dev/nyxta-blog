@@ -21,6 +21,10 @@ In der oberen Zeile stehen der Veröffentlichungsstatus, der Speicherstand und d
 
 „+ Titelbild“ und „Titelbild bearbeiten“ öffnen direkt den Bildbereich in den Beitragsdetails. Die Startseite, die Artikelseite und das CMS zeigen Draw-Zeichnungen vollständig an und passen ihren Kontrast im Dunkelmodus an. Das gilt auch nach dem Lösen der Draw-Verknüpfung. Die Bilddatei bleibt unverändert.
 
+### Adresse eines Beitrags ändern
+
+Ändert sich der URL-Slug eines Beitrags, der schon öffentlich war, leitet die alte Adresse nach dem Veröffentlichen dauerhaft (HTTP 301) auf die neue weiter, auch als `.md`. Die alten Adressen stehen in den Beitragsdetails und lassen sich dort entfernen. Im Content-Repo stehen sie als `old_slugs` im Frontmatter. Wer eine Datei direkt im Repo umbenennt, trägt den alten Slug dort selbst ein. Alte Adressen gelten als vergeben, ein vorhandener Beitrag hat aber immer Vorrang.
+
 ## Strukturierte Daten
 
 Die öffentlichen Seiten liefern JSON-LD direkt im HTML. Die Startseite enthält `WebSite`, sichtbare Bereichs- und Detailseiten eine `BreadcrumbList` und veröffentlichte Beiträge zusätzlich `BlogPosting` mit der vorhandenen Autorenzeile und gegebenenfalls dem Titelbild. Entwürfe, Änderungsvorschauen und ausgeblendete Bereiche erhalten diese Auszeichnung nicht.

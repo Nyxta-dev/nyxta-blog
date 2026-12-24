@@ -128,7 +128,12 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 		related: 'related' in body ? normalizeSlugList(body.related) : undefined,
 		sources: 'sources' in body ? normalizeStringList(body.sources, 40) : undefined,
 		ai_assist: 'ai_assist' in body ? normalizeAiAssist(body.ai_assist) : undefined,
-		meta: nextMeta
+		meta: nextMeta,
+		// Old addresses can only be removed here; new ones come from slug changes.
+		old_slugs:
+			'old_slugs' in body
+				? normalizeSlugList(body.old_slugs).filter((s) => before.old_slugs?.includes(s))
+				: undefined
 	};
 
 	const saved = await savePostChanges(before, folders, patchInput, {

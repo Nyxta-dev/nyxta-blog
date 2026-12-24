@@ -25,6 +25,7 @@ function yamlStringArray(values: string[]): string {
 export interface MarkdownExportOptions {
 	folderPath?: string | null;
 	includeStatus?: boolean;
+	includeOldSlugs?: boolean;
 }
 
 export function formatPostAsMarkdown(
@@ -49,6 +50,9 @@ export function formatPostAsMarkdown(
 	}
 	if (options.includeStatus) {
 		lines.push(`status: ${yamlEscape(post.status)}`);
+	}
+	if (options.includeOldSlugs && post.old_slugs?.length) {
+		lines.push(`old_slugs: ${yamlStringArray(post.old_slugs)}`);
 	}
 	if (options.folderPath) {
 		lines.push(`folder: ${yamlEscape(options.folderPath)}`);
