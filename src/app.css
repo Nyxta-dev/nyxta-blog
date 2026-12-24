@@ -102,33 +102,36 @@
 	color-scheme: light;
 }
 
-:root[data-theme='dark'] {
-	/* Editorial Graphite (Soft Monochrome) */
-	--bg-page: #121214;
-	--bg-subtle: #1a1a1d;
-	--bg-raised: #242428;
-	--ink-primary: #eaeaef;
-	--ink-secondary: #b9b9c4;
-	--ink-muted: #8f8f9c;
-	--line-hairline: #2a2a30;
-	--line-control: #656572;
-	--line-strong: #9b9ba8;
-	--accent: #d4d4df;
-	--accent-hover: #eaeaf2;
-	--accent-soft: #222228;
-	--on-accent: #121214;
-	--status-live: #58b584;
-	--status-draft: #daa550;
-	--status-danger: #e57074;
-	--on-danger: #121214;
-	--danger-soft: rgba(229, 112, 116, 0.12);
-	--comment-bg: rgba(218, 165, 80, 0.14);
-	--comment-bg-hover: rgba(218, 165, 80, 0.22);
-	--comment-bg-active: rgba(218, 165, 80, 0.3);
-	--comment-border: rgba(218, 165, 80, 0.52);
-	--comment-ink: #e8be74;
-	--shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(234, 234, 239, 0.08);
-	color-scheme: dark;
+/* Screen only: paper always gets the light palette. */
+@media screen {
+	:root[data-theme='dark'] {
+		/* Editorial Graphite (Soft Monochrome) */
+		--bg-page: #121214;
+		--bg-subtle: #1a1a1d;
+		--bg-raised: #242428;
+		--ink-primary: #eaeaef;
+		--ink-secondary: #b9b9c4;
+		--ink-muted: #8f8f9c;
+		--line-hairline: #2a2a30;
+		--line-control: #656572;
+		--line-strong: #9b9ba8;
+		--accent: #d4d4df;
+		--accent-hover: #eaeaf2;
+		--accent-soft: #222228;
+		--on-accent: #121214;
+		--status-live: #58b584;
+		--status-draft: #daa550;
+		--status-danger: #e57074;
+		--on-danger: #121214;
+		--danger-soft: rgba(229, 112, 116, 0.12);
+		--comment-bg: rgba(218, 165, 80, 0.14);
+		--comment-bg-hover: rgba(218, 165, 80, 0.22);
+		--comment-bg-active: rgba(218, 165, 80, 0.3);
+		--comment-border: rgba(218, 165, 80, 0.52);
+		--comment-ink: #e8be74;
+		--shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(234, 234, 239, 0.08);
+		color-scheme: dark;
+	}
 }
 
 *,
@@ -817,6 +820,11 @@ button.topic-tag:hover {
 	.toc-mobile,
 	.heading-anchor {
 		display: none !important;
+	}
+
+	.drawing-frame img,
+	.drawing img {
+		filter: none !important;
 	}
 
 	.wrap {

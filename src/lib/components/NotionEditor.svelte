@@ -2468,7 +2468,9 @@
 		pointer-events: none;
 	}
 
+	/* Explicit ink, so extensions that darken the page adjust text and mark together. */
 	.editor-mount :global(.comment-highlight) {
+		color: var(--ink-primary);
 		background-color: var(--comment-bg);
 		border-bottom: 2px solid var(--comment-border);
 		border-radius: var(--radius-xs);
@@ -2477,6 +2479,10 @@
 		transition:
 			background-color 140ms var(--ease),
 			border-color 140ms var(--ease);
+	}
+
+	.editor-mount :global(a .comment-highlight) {
+		color: var(--accent);
 	}
 
 	.editor-mount :global(.comment-highlight:hover) {
