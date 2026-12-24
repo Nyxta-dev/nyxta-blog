@@ -61,6 +61,8 @@ export interface Post {
 	id: number;
 	issue_number: number | null;
 	slug: string;
+	/** Former public slugs that redirect to this post. */
+	old_slugs?: string[];
 	title: string;
 	type: ContentType;
 	excerpt: string;
@@ -88,6 +90,7 @@ export interface Post {
 
 export interface PostInput {
 	slug?: string;
+	old_slugs?: string[];
 	title: string;
 	type?: ContentType;
 	excerpt: string;
@@ -349,6 +352,7 @@ function normalizePostRecord(raw: Partial<Post>): Post {
 		sources: normalizeStringList(raw.sources, 40),
 		ai_assist: normalizeAiAssist(raw.ai_assist),
 		meta: normalizeContentMeta(raw.meta),
+		old_slugs: normalizeSlugList(raw.old_slugs),
 		draft_revision: null,
 		published_at: raw.published_at ? String(raw.published_at) : null,
 		created_at: String(raw.created_at ?? new Date().toISOString()),
@@ -616,6 +620,7 @@ async function ensureInitialized(): Promise<void> {
 				license TEXT NOT NULL DEFAULT 'CC-BY-SA-4.0',
 				related TEXT[] NOT NULL DEFAULT '{}',
 				sources TEXT[] NOT NULL DEFAULT '{}',
+				old_slugs TEXT[] NOT NULL DEFAULT '{}',
 				ai_assist TEXT,
 				meta JSONB NOT NULL DEFAULT '{}'::jsonb,
 				draft_revision JSONB,
@@ -632,6 +637,7 @@ async function ensureInitialized(): Promise<void> {
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS license TEXT NOT NULL DEFAULT 'CC-BY-SA-4.0';
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS related TEXT[] NOT NULL DEFAULT '{}';
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS sources TEXT[] NOT NULL DEFAULT '{}';
+			ALTER TABLE posts ADD COLUMN IF NOT EXISTS old_slugs TEXT[] NOT NULL DEFAULT '{}';
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS ai_assist TEXT;
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::jsonb;
 			ALTER TABLE posts ADD COLUMN IF NOT EXISTS draft_revision JSONB;
@@ -898,6 +904,7 @@ function mapPgPost(row: Record<string, unknown>): Post {
 		sources: normalizeStringList(row.sources, 40),
 		ai_assist: normalizeAiAssist(row.ai_assist),
 		meta: normalizeContentMeta(row.meta),
+		old_slugs: normalizeSlugList(row.old_slugs),
 		draft_revision: null,
 		published_at: row.published_at ? new Date(String(row.published_at)).toISOString() : null,
 		created_at: new Date(String(row.created_at)).toISOString(),
@@ -1525,6 +1532,29 @@ export async function getPostBySlug(slug: string, includeDrafts = false): Promis
 	return res.rows[0] ? mapPgPost(res.rows[0]) : null;
 }
 
+/** Finds the post that used to be public at `slug`. A post that has this slug now always wins. */
+export async function getPostByOldSlug(slug: string, includeDrafts = false): Promise<Post | null> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const { posts } = readLocalStore();
+		if (posts.some((p) => p.slug === slug)) return null;
+		return (
+			posts.find(
+				(p) => p.old_slugs?.includes(slug) && (includeDrafts || p.status === 'published')
+			) ?? null
+		);
+	}
+
+	const res = await getPool().query(
+		`SELECT * FROM posts
+		 WHERE $1 = ANY(old_slugs) AND ($2 OR status = 'published')
+		   AND NOT EXISTS (SELECT 1 FROM posts WHERE slug = $1)
+		 ORDER BY id LIMIT 1`,
+		[slug, includeDrafts]
+	);
+	return res.rows[0] ? mapPgPost(res.rows[0]) : null;
+}
+
 export async function getPostById(id: number): Promise<Post | null> {
 	await ensureInitialized();
 	if (getDbMode() === 'local') {
@@ -1599,7 +1629,25 @@ export async function listMitreTechniques(type?: ContentType): Promise<MitreCoun
 		.sort((a, b) => b.count - a.count || a.technique.localeCompare(b.technique, 'en'));
 }
 
-export async function createPost(input: PostInput): Promise<Post> {
+type SlugRow = { slug: string; old_slugs?: string[] };
+
+/** Old addresses stay reserved, otherwise an old link would suddenly show a different post. */
+const takenSlugs = (posts: SlugRow[]) =>
+	new Set(posts.flatMap((p) => [p.slug, ...(p.old_slugs ?? [])]));
+
+const MAX_OLD_SLUGS = 50;
+
+function nextOldSlugs(current: Post, nextSlug: string, requested = current.old_slugs ?? []): string[] {
+	const wasPublic = current.status === 'published' || current.published_at !== null;
+	const slugs = wasPublic ? [...requested, current.slug] : requested;
+	return normalizeSlugList(slugs.filter((s) => s !== nextSlug).slice(-MAX_OLD_SLUGS));
+}
+
+/** With `fixedSlug` a reserved old address does not change the slug, because a Git file name must win. */
+export async function createPost(
+	input: PostInput,
+	{ fixedSlug = false }: { fixedSlug?: boolean } = {}
+): Promise<Post> {
 	await ensureInitialized();
 	const rawSlug = input.slug?.trim() ? slugify(input.slug) : slugify(input.title);
 	const folderId = await normalizeFolderId(input.folder_id);
@@ -1617,7 +1665,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 
 	if (getDbMode() === 'local') {
 		const store = readLocalStore();
-		const existing = new Set(store.posts.map((p) => p.slug));
+		const existing = fixedSlug ? new Set(store.posts.map((p) => p.slug)) : takenSlugs(store.posts);
 		const slug = resolveUniqueSlug(rawSlug, existing);
 		const isPub = status === 'published';
 		const issueNumber = isPub ? store.nextIssueNumber++ : null;
@@ -1625,6 +1673,7 @@ export async function createPost(input: PostInput): Promise<Post> {
 			id: store.nextPostId++,
 			issue_number: issueNumber,
 			slug,
+			old_slugs: normalizeSlugList(input.old_slugs).filter((s) => s !== slug),
 			title: input.title.trim() || 'Ohne Titel',
 			type,
 			excerpt: input.excerpt.trim(),
@@ -1655,8 +1704,11 @@ export async function createPost(input: PostInput): Promise<Post> {
 	}
 
 	const db = getPool();
-	const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM posts');
-	const slug = resolveUniqueSlug(rawSlug, new Set(slugsRes.rows.map((r) => r.slug)));
+	const { rows } = await db.query<SlugRow>('SELECT slug, old_slugs FROM posts');
+	const slug = resolveUniqueSlug(
+		rawSlug,
+		fixedSlug ? new Set(rows.map((r) => r.slug)) : takenSlugs(rows)
+	);
 	const isPub = status === 'published';
 	let issueNumber: number | null = null;
 	if (isPub) {
@@ -1666,8 +1718,8 @@ export async function createPost(input: PostInput): Promise<Post> {
 
 	const res = await db.query(
 		`INSERT INTO posts
-			(issue_number, slug, title, type, excerpt, body_md, topic, tags, folder_id, cover_image, cover_caption, author_name, author_handle, status, reviewed_at, review_interval, license, related, sources, ai_assist, meta, published_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22)
+			(issue_number, slug, title, type, excerpt, body_md, topic, tags, folder_id, cover_image, cover_caption, author_name, author_handle, status, reviewed_at, review_interval, license, related, sources, ai_assist, meta, published_at, old_slugs)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22, $23)
 		 RETURNING *`,
 		[
 			issueNumber,
@@ -1691,7 +1743,8 @@ export async function createPost(input: PostInput): Promise<Post> {
 			sources,
 			aiAssist,
 			JSON.stringify(meta),
-			isPub ? now : null
+			isPub ? now : null,
+			normalizeSlugList(input.old_slugs).filter((s) => s !== slug)
 		]
 	);
 	return mapPgPost(res.rows[0]);
@@ -1740,7 +1793,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 		const store = readLocalStore();
 		const idx = store.posts.findIndex((p) => p.id === id);
 		if (idx === -1) return null;
-		const existing = new Set(store.posts.filter((p) => p.id !== id).map((p) => p.slug));
+		const existing = takenSlugs(store.posts.filter((p) => p.id !== id));
 		const nextSlug = input.slug ? resolveUniqueSlug(slugify(input.slug), existing) : current.slug;
 		const issueNumber =
 			current.issue_number ?? (becomingPublished ? store.nextIssueNumber++ : null);
@@ -1748,6 +1801,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 		const updated: Post = {
 			...current,
 			slug: nextSlug,
+			old_slugs: nextOldSlugs(current, nextSlug, input.old_slugs),
 			title: input.title !== undefined ? input.title.trim() || 'Ohne Titel' : current.title,
 			type: nextType,
 			excerpt: input.excerpt !== undefined ? input.excerpt.trim() : current.excerpt,
@@ -1781,8 +1835,8 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 	const db = getPool();
 	let nextSlug = current.slug;
 	if (input.slug && slugify(input.slug) !== current.slug) {
-		const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM posts WHERE id <> $1', [id]);
-		nextSlug = resolveUniqueSlug(slugify(input.slug), new Set(slugsRes.rows.map((r) => r.slug)));
+		const { rows } = await db.query<SlugRow>('SELECT slug, old_slugs FROM posts WHERE id <> $1', [id]);
+		nextSlug = resolveUniqueSlug(slugify(input.slug), takenSlugs(rows));
 	}
 
 	let issueNumber = current.issue_number;
@@ -1816,8 +1870,9 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			draft_revision = $21::jsonb,
 			issue_number = $22,
 			published_at = $23,
+			old_slugs = $24,
 			updated_at = NOW()
-		 WHERE id = $24
+		 WHERE id = $25
 		 RETURNING *`,
 		[
 			nextSlug,
@@ -1843,6 +1898,7 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
 			nextDraftRevision ? JSON.stringify(nextDraftRevision) : null,
 			issueNumber,
 			nextStatus === 'published' ? current.published_at || now : current.published_at,
+			nextOldSlugs(current, nextSlug, input.old_slugs),
 			id
 		]
 	);
@@ -1896,7 +1952,7 @@ export async function savePostDraftRevision(
 		const store = readLocalStore();
 		const idx = store.posts.findIndex((p) => p.id === id);
 		if (idx === -1) return null;
-		const existingSlugs = new Set(store.posts.filter((p) => p.id !== id).map((p) => p.slug));
+		const existingSlugs = takenSlugs(store.posts.filter((p) => p.id !== id));
 		const nextSlug = input.slug ? resolveUniqueSlug(slugify(input.slug), existingSlugs) : base.slug;
 
 		const candidate: PostDraftRevision = {
@@ -1938,8 +1994,8 @@ export async function savePostDraftRevision(
 	const db = getPool();
 	let nextSlug = base.slug;
 	if (input.slug && slugify(input.slug) !== base.slug) {
-		const slugsRes = await db.query<{ slug: string }>('SELECT slug FROM posts WHERE id <> $1', [id]);
-		nextSlug = resolveUniqueSlug(slugify(input.slug), new Set(slugsRes.rows.map((r) => r.slug)));
+		const { rows } = await db.query<SlugRow>('SELECT slug, old_slugs FROM posts WHERE id <> $1', [id]);
+		nextSlug = resolveUniqueSlug(slugify(input.slug), takenSlugs(rows));
 	}
 
 	const candidate: PostDraftRevision = {

@@ -1,5 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import {
+	getPostByOldSlug,
 	getPostBySlug,
 	getVisibleContentTypes,
 	isSectionVisible,
@@ -119,6 +120,9 @@ export async function loadSectionOverview(
 	};
 }
 
+export const findPost = async (slug: string, includeDrafts: boolean) =>
+	(await getPostBySlug(slug, includeDrafts)) ?? (await getPostByOldSlug(slug, includeDrafts));
+
 export async function loadContentDetail(options: {
 	slug: string;
 	expectedType: ContentType;
@@ -127,7 +131,7 @@ export async function loadContentDetail(options: {
 	setHeaders?: (headers: Record<string, string>) => void;
 }) {
 	const [rawPost, visibleTypes] = await Promise.all([
-		getPostBySlug(options.slug, options.includeDrafts),
+		findPost(options.slug, options.includeDrafts),
 		getVisibleContentTypes()
 	]);
 	if (!rawPost) {
@@ -150,11 +154,14 @@ export async function loadContentDetail(options: {
 		options.setHeaders?.({ 'Cache-Control': 'private, no-store' });
 	}
 
-	// Preserve existing /posts/<slug> links by redirecting non-beitrag items to their canonical section URL
-	if (post.type !== options.expectedType) {
-		const target = contentUrlForItem(post);
+	// Preserve old addresses and /posts/<slug> links of non-beitrag items.
+	if (post.type !== options.expectedType || rawPost.slug !== options.slug) {
+		const target = contentUrlForItem({ type: post.type, slug: rawPost.slug });
+		const permanent = post.status === 'published' && sectionVisible && !wantsDraftPreview;
+		// Browsers keep a 301 forever by default, which would loop once a post gets its old slug back.
+		if (permanent) options.setHeaders?.({ 'Cache-Control': 'public, max-age=120' });
 		redirect(
-			post.status === 'published' && sectionVisible && !wantsDraftPreview ? 301 : 302,
+			permanent ? 301 : 302,
 			`${target}${options.url.search}`
 		);
 	}
@@ -179,7 +186,7 @@ export async function loadContentDetail(options: {
 	const bodyHtml = sanitizeRenderedHtml(autoLinkGlossaryHtml(rendered.html, glossaryEntries, post.slug));
 
 	const relatedPosts = resolveRelatedPosts(post, allPublished);
-	const backlinks = findBacklinks(post.slug, allPublished);
+	const backlinks = findBacklinks(rawPost, allPublished);
 	const licenseInfo = getLicenseInfo(post.license, post.type);
 	const complianceNotice = isComplianceTopic(post.topic);
 	const reviewOverdue = isReviewOverdue(post.reviewed_at, post.review_interval);
@@ -283,7 +290,7 @@ export async function loadContentDetail(options: {
 // Both the explicit .md routes and Accept negotiation must resolve the same public item.
 export async function serveMarkdownPost(slug: string, includeDrafts: boolean, url: URL): Promise<Response> {
 	const [post, visibleTypes] = await Promise.all([
-		getPostBySlug(slug, includeDrafts),
+		findPost(slug, includeDrafts),
 		getVisibleContentTypes()
 	]);
 	const isPublic = post?.status === 'published' && visibleTypes.includes(post.type);

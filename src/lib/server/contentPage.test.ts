@@ -9,7 +9,8 @@ import {
 	setSectionVisibility,
 	saveRepoAsset,
 	saveUpload,
-	unlinkDrawingUpload
+	unlinkDrawingUpload,
+	updatePost
 } from './db';
 import { loadContentDetail, loadSectionOverview, serveMarkdownPost } from './contentPage';
 import { formatLlmsFull, getPublicSiteUrl } from './agentMarkdown';
@@ -80,7 +81,7 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 			author_name: 'Test', author_handle: 'test', cover_image: '/uploads/' + id
 		};
 		const readImage = (slug: string) => getSocialImage({ params: { slug } } as Parameters<typeof getSocialImage>[0]);
-		await createPost({ ...common, slug: 'testgrafik', status: 'published' });
+		const published = await createPost({ ...common, slug: 'testgrafik', status: 'published' });
 		await createPost({ ...common, slug: 'privat', status: 'draft' });
 		await createPost({ ...common, slug: 'extern', status: 'published', cover_image: 'https://example.org/a.svg' });
 		await createPost({ ...common, slug: 'raster', status: 'published', cover_image: '/uploads/image.png' });
@@ -98,6 +99,8 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		const png = Buffer.from(await response.arrayBuffer());
 		expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
 		expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+		await updatePost(published.id, { slug: 'umbenannt' });
+		expect((await readImage('testgrafik')).headers.get('Content-Type')).toBe('image/png');
 		await setSectionVisibility('beitrag', false);
 		await expect(readImage('testgrafik')).rejects.toMatchObject({ status: 404 });
 	});

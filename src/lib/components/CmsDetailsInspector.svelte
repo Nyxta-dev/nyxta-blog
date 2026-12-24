@@ -68,6 +68,7 @@
 		onClose,
 		onOpenTopicsManager,
 		onSlugChange,
+		onRemoveOldSlug,
 		onFolderChange,
 		onTopicChange,
 		onTagsChange,
@@ -142,6 +143,7 @@
 		onClose: () => void;
 		onOpenTopicsManager: () => void;
 		onSlugChange: (val: string) => void;
+		onRemoveOldSlug: (oldSlug: string) => void;
 		onFolderChange: (id: number | null) => void;
 		onTopicChange: (val: string) => void;
 		onTagsChange: (next: string[]) => void;
@@ -671,7 +673,7 @@
 					</p>
 				{:else if publishedSlugChanged}
 					<p class="ins-hint ins-hint--warn">
-						Neue URL bricht bestehende Links zu diesem Beitrag.
+						Nach dem Veröffentlichen leitet die alte Adresse hierher weiter.
 					</p>
 				{:else if slugHint}
 					<p class="ins-hint ins-hint--warn">{slugHint}</p>
@@ -681,6 +683,25 @@
 					{@render suggestion('Slug', suggested, () => onSlugChange(suggested.value), () =>
 						dismissSuggestion('slug')
 					)}
+				{/if}
+				{#if post.old_slugs?.length}
+					<p class="ins-hint" id="ins-old-slugs-label">Alte Adressen, die hierher weiterleiten:</p>
+					<ul class="old-slugs" aria-labelledby="ins-old-slugs-label">
+						{#each post.old_slugs as old (old)}
+							<li>
+								<span class="old-slug">{old}</span>
+								<button
+									type="button"
+									class="ins-text-btn"
+									aria-label="Weiterleitung von {old} entfernen"
+									disabled={saving}
+									onclick={() => onRemoveOldSlug(old)}
+								>
+									Entfernen
+								</button>
+							</li>
+						{/each}
+					</ul>
 				{/if}
 			</div>
 		</section>
@@ -1778,6 +1799,27 @@
 
 	.ins-hint--note:empty {
 		display: none;
+	}
+
+	.old-slugs {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.old-slugs li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	.old-slug {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		font-family: var(--font-mono);
+		font-size: 12px;
+		color: var(--ink-secondary);
 	}
 
 	.ins-suggestion {

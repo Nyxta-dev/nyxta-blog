@@ -62,6 +62,8 @@ export interface ParsedGitPost {
 	hasRelatedField: boolean;
 	sources: string[];
 	hasSourcesField: boolean;
+	old_slugs: string[];
+	hasOldSlugsField: boolean;
 	ai_assist: AiAssistLevel | null;
 	rawAiAssist?: string;
 	meta: ContentMeta;
@@ -445,6 +447,9 @@ export function parseGitMarkdownFile(
 	const hasSourcesField = fields.has('sources');
 	const sources = hasSourcesField ? normalizeStringList(fields.get('sources'), 40) : [];
 
+	const hasOldSlugsField = fields.has('old_slugs');
+	const oldSlugs = normalizeSlugList(fields.get('old_slugs')).filter((s) => s !== slug);
+
 	const rawAiAssist = fields.get('ai_assist')?.trim() || undefined;
 	const aiAssist = normalizeAiAssist(rawAiAssist);
 
@@ -500,6 +505,8 @@ export function parseGitMarkdownFile(
 		hasRelatedField,
 		sources,
 		hasSourcesField,
+		old_slugs: oldSlugs,
+		hasOldSlugsField,
 		ai_assist: aiAssist,
 		rawAiAssist,
 		meta
