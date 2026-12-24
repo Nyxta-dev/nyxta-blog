@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { mentionTask, openTask } from '#lib/claudeMention';
 import { quoteContext } from '#lib/commentHighlights';
 import { getEditablePostFields } from '#lib/contentModel';
 import { collabHub } from '#lib/server/collab';
@@ -29,26 +30,36 @@ function failureMessage(err: unknown): string {
 	return 'Claude konnte nicht antworten.';
 }
 
-/** Saves the editor's reply, asks Claude and saves the answer. Never changes the post itself. */
+/**
+ * Asks Claude and saves the answer. Never changes the post itself.
+ * With `body` it first saves the editor's reply, without it the comment's open task is answered.
+ */
 export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.session) error(401, 'Nicht angemeldet.');
 	const config = getClaudeConfig();
 	if (!config) error(503, 'Claude ist nicht eingerichtet (OPENROUTER_API_KEY fehlt).');
 
 	const payload = (await request.json().catch(() => null)) as { body?: unknown } | null;
-	const task = typeof payload?.body === 'string' ? payload.body.trim() : '';
-	if (!task) error(400, 'Antwort darf nicht leer sein.');
-	if (task.length > MAX_TASK_CHARS) {
-		error(400, `Fragen an Claude dürfen höchstens ${MAX_TASK_CHARS} Zeichen lang sein.`);
-	}
+	if (!payload) error(400, 'Ungültige Anfrage.');
+	const answersTask = payload.body === undefined;
+	const body = typeof payload.body === 'string' ? payload.body.trim() : '';
+	if (!answersTask && !body) error(400, 'Antwort darf nicht leer sein.');
 
 	const postId = Number(params.id);
 	const post = Number.isInteger(postId) && postId > 0 ? await getPostById(postId) : null;
 	if (!post) error(404, 'Beitrag nicht gefunden.');
-	const comment = (await listPostComments(postId)).find((c) => c.id === params.commentId);
+	const loadComment = async () =>
+		(await listPostComments(postId)).find((c) => c.id === params.commentId);
+	const comment = await loadComment();
 	if (!comment) error(404, 'Kommentar nicht gefunden.');
 	if (comment.resolved) error(409, 'Der Kommentar ist schon erledigt.');
 	if (!comment.quote) error(400, 'Claude braucht einen Kommentar mit Textstelle.');
+
+	const task = answersTask ? openTask(comment) : (mentionTask(body) ?? body);
+	if (!task) error(409, 'Hier ist kein KI-Auftrag mehr offen.');
+	if (task.length > MAX_TASK_CHARS) {
+		error(400, `Fragen an Claude dürfen höchstens ${MAX_TASK_CHARS} Zeichen lang sein.`);
+	}
 
 	const doc = parseEditorDoc(getEditablePostFields(post).body_md);
 	const context = quoteContext(doc, comment.quote, CONTEXT_CHARS);
@@ -62,25 +73,29 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 			collabHub.notifyCommentsChanged(postId, comments);
 			return comments;
 		};
-		const asked = await addPostCommentReply(postId, comment.id, {
-			body: task,
-			author_name: locals.session.author_name,
-			author_handle: locals.session.author_handle
-		});
+		const asked = answersTask
+			? await loadComment()
+			: await addPostCommentReply(postId, comment.id, {
+					body,
+					author_name: locals.session.author_name,
+					author_handle: locals.session.author_handle
+				});
 		if (!asked) error(404, 'Kommentar nicht gefunden.');
-		const comments = await publish();
+		// Someone else may have started the same task between the first look and the reservation.
+		if (answersTask && openTask(asked) !== task) error(409, 'Hier ist kein KI-Auftrag mehr offen.');
+		const comments = answersTask ? await listPostComments(postId) : await publish();
 
 		let answer: Awaited<ReturnType<typeof askClaude>>;
 		try {
 			answer = await askClaude(config, {
 				task,
 				comment: asked,
-				history: asked.replies.slice(0, -1),
+				history: answersTask ? asked.replies : asked.replies.slice(0, -1),
 				context
 			});
 		} catch (err) {
 			console.warn('Claude im Kommentar:', err instanceof Error ? err.message : err);
-			const message = `${failureMessage(err)} Deine Antwort ist gespeichert.`;
+			const message = `${failureMessage(err)} ${answersTask ? 'Der Auftrag bleibt offen.' : 'Deine Antwort ist gespeichert.'}`;
 			return json({ message, comments }, { status: 502 });
 		}
 

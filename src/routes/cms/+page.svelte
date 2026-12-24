@@ -31,6 +31,7 @@
 	import NotionEditor from '#lib/components/NotionEditor.svelte';
 	import CmsExplorerTree from '#lib/components/CmsExplorerTree.svelte';
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
+	import { CLAUDE_MENTION, hasMentionInText, mentionTask, openTask } from '#lib/claudeMention';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
 	import CmsTokensModal from '#lib/components/CmsTokensModal.svelte';
 	import CmsTopicsModal from '#lib/components/CmsTopicsModal.svelte';
@@ -263,6 +264,18 @@
 	let commentComposerNonce = $state(0);
 	let spellcheckRunning = $state(false);
 	let applyingSuggestionId = $state<string | null>(null);
+	let askingIds = $state<string[]>([]);
+	let claudeErrors = $state<Record<string, string>>({});
+	let tasksRunning = $state(false);
+	let taskRun = $state<{ ids: string[]; current: number } | null>(null);
+	/** Counted from the comments, because someone else may be working on the same tasks. */
+	const tasksNote = $derived.by(() => {
+		if (!taskRun) return '';
+		if (tasksRunning) return `Auftrag ${taskRun.current} von ${taskRun.ids.length} läuft`;
+		const open = postComments.filter((c) => taskRun?.ids.includes(c.id) && openTask(c));
+		const failed = open.filter((c) => claudeErrors[c.id]).length;
+		return `${taskRun.ids.length - open.length} erledigt${failed ? `, ${failed} fehlgeschlagen` : ''}`;
+	});
 	let sidebarCollapsed = $state(false);
 	let foldersOpen = $state(true);
 	let gitInfoOpen = $state(false);
@@ -862,6 +875,8 @@
 		postComments = [];
 		activeCommentId = null;
 		pendingCommentQuote = '';
+		claudeErrors = {};
+		taskRun = null;
 		if (!post) {
 			selectedId = null;
 			title = '';
@@ -1296,7 +1311,8 @@
 	async function createComment(
 		quote: string,
 		body: string,
-		suggestion?: string
+		suggestion?: string,
+		answerNow = true
 	): Promise<boolean> {
 		if (!selectedPost) return false;
 		const postId = selectedPost.id;
@@ -1316,8 +1332,9 @@
 			const out = (await res.json()) as { comment: PostComment; comments: PostComment[] };
 			if (selectedId !== postId) return true;
 			postComments = out.comments;
-			pendingCommentQuote = '';
+			if (pendingCommentQuote === quote) pendingCommentQuote = '';
 			activeCommentId = out.comment.id;
+			if (answerNow && claudeEnabled && mentionTask(body)) void askClaude(out.comment.id);
 			return true;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Kommentar fehlgeschlagen';
@@ -1350,7 +1367,9 @@
 				throw new Error(err.message || 'Antwort konnte nicht gespeichert werden.');
 			}
 			const out = (await res.json()) as { comments: PostComment[] };
-			if (selectedId === postId) postComments = out.comments;
+			if (selectedId !== postId) return true;
+			postComments = out.comments;
+			if (claudeEnabled && mentionTask(body)) void askClaude(commentId);
 			return true;
 		} catch (e) {
 			errorNotice = e instanceof Error ? e.message : 'Antwort fehlgeschlagen';
@@ -1358,11 +1377,20 @@
 		}
 	}
 
-	async function askClaude(commentId: string, body: string): Promise<boolean> {
-		if (!selectedPost) return false;
-		const postId = selectedPost.id;
-		errorNotice = '';
-		statusNotice = 'Claude antwortet …';
+	const claudeEnabled = $derived(spellcheckStatus.configured);
+
+	/** One paid request: answers `body` as a new reply, or without it the comment's open task. */
+	async function requestClaude(postId: number, commentId: string, body?: string) {
+		askingIds = [...askingIds, commentId];
+		claudeErrors = { ...claudeErrors, [commentId]: '' };
+		let status = 0;
+		let message = '';
+		let out: {
+			comments?: PostComment[];
+			suggestion?: string | null;
+			suggestionRejected?: boolean;
+			message?: string;
+		} = {};
 		try {
 			const res = await fetch(
 				`/api/posts/${postId}/comments/${encodeURIComponent(commentId)}/claude`,
@@ -1372,32 +1400,71 @@
 					body: JSON.stringify({ body })
 				}
 			);
-			const out = (await res.json().catch(() => ({}))) as {
-				comments?: PostComment[];
-				suggestion?: string | null;
-				suggestionRejected?: boolean;
-				message?: string;
-			};
-			if (selectedId === postId) {
-				if (out.comments) postComments = out.comments;
-				if (!res.ok) {
-					errorNotice = out.message || 'Claude konnte nicht antworten.';
-					statusNotice = '';
-				} else if (out.suggestionRejected) {
-					statusNotice = 'Claude hat geantwortet, der neue Vorschlag passte aber nicht zur Textstelle';
-				} else {
-					statusNotice = out.suggestion
-						? 'Claude hat einen neuen Vorschlag gemacht'
-						: 'Claude hat geantwortet';
+			status = res.status;
+			out = await res.json().catch(() => ({}));
+			if (!res.ok) message = out.message || 'Claude konnte nicht antworten.';
+		} catch {
+			message = 'Verbindung unterbrochen. Bitte prüfen, ob schon eine Antwort da ist.';
+		} finally {
+			askingIds = askingIds.filter((id) => id !== commentId);
+		}
+		if (selectedId === postId) {
+			if (out.comments) postComments = out.comments;
+			claudeErrors = { ...claudeErrors, [commentId]: message };
+		}
+		return { ...out, status, message };
+	}
+
+	async function askClaude(commentId: string, body?: string): Promise<boolean> {
+		if (!selectedPost) return false;
+		const postId = selectedPost.id;
+		errorNotice = '';
+		try {
+			await saveBeforeSuggestion(postId);
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'Speichern fehlgeschlagen';
+			return false;
+		}
+		statusNotice = 'Claude antwortet …';
+		const out = await requestClaude(postId, commentId, body);
+		if (selectedId === postId) {
+			errorNotice = out.message;
+			if (out.message) {
+				statusNotice = '';
+			} else if (out.suggestionRejected) {
+				statusNotice = 'Claude hat geantwortet, der neue Vorschlag passte aber nicht zur Textstelle';
+			} else {
+				statusNotice = out.suggestion
+					? 'Claude hat einen neuen Vorschlag gemacht'
+					: 'Claude hat geantwortet';
+			}
+		}
+		return Boolean(out.comments);
+	}
+
+	async function runClaudeTasks(): Promise<void> {
+		if (!selectedPost || tasksRunning) return;
+		const postId = selectedPost.id;
+		const ids = postComments.filter((c) => openTask(c)).map((c) => c.id);
+		tasksRunning = true;
+		errorNotice = '';
+		try {
+			await saveBeforeSuggestion(postId);
+			for (const [index, id] of ids.entries()) {
+				if (selectedId !== postId) return;
+				const comment = postComments.find((c) => c.id === id);
+				if (!comment || !openTask(comment) || askingIds.includes(id)) continue;
+				taskRun = { ids, current: index + 1 };
+				const out = await requestClaude(postId, id);
+				if (out.status === 429) {
+					if (selectedId === postId) errorNotice = out.message;
+					break;
 				}
 			}
-			return Boolean(out.comments);
-		} catch {
-			if (selectedId === postId) {
-				errorNotice = 'Verbindung unterbrochen. Bitte prüfen, ob deine Antwort schon gespeichert ist.';
-				statusNotice = '';
-			}
-			return false;
+		} catch (e) {
+			errorNotice = e instanceof Error ? e.message : 'KI-Aufträge fehlgeschlagen';
+		} finally {
+			tasksRunning = false;
 		}
 	}
 
@@ -3641,6 +3708,14 @@
 					</div>
 				{/if}
 
+				{#if hasMentionInText(bodyMd)}
+					<div class="guard-banner guard-banner--danger" role="status">
+						<span>
+							Im Text steht noch eine Anweisung an Claude. Bitte vor dem Veröffentlichen entfernen.
+						</span>
+					</div>
+				{/if}
+
 				{#if selectedPost.status === 'published' && hasPendingUpdateDraft}
 					<div class="guard-banner guard-banner--info" role="status">
 						<span>
@@ -3987,6 +4062,10 @@
 										onRefreshDrawing={(meta) => void refreshDrawingSnapshot(meta, 'editor-replace')}
 										onUnlinkDrawing={(meta) => void unlinkDrawingSnapshot(meta)}
 										onRequestComment={openCommentsForQuote}
+										onCreateTask={claudeEnabled
+											? (quote, instruction) =>
+													createComment(quote, `${CLAUDE_MENTION} ${instruction}`, undefined, false)
+											: undefined}
 										onSelectComment={selectCommentFromEditor}
 										spellingEnabled={data.spellingEnabled}
 										onResolveComment={(id) => void toggleResolveComment(id, true)}
@@ -4212,7 +4291,12 @@
 							onJumpToQuote={jumpToCommentQuote}
 							onRunSpellcheck={runAiSpellcheck}
 							onApplySuggestion={applyCommentSuggestion}
-							onAskClaude={spellcheckStatus.configured ? askClaude : undefined}
+							{askingIds}
+							{claudeErrors}
+							{tasksRunning}
+							{tasksNote}
+							onAskClaude={claudeEnabled ? askClaude : undefined}
+							onRunTasks={claudeEnabled ? runClaudeTasks : undefined}
 						/>
 					{/if}
 				</div>
@@ -4295,6 +4379,9 @@
 				<div class="sc-row"><span>Beitragsdetails umschalten</span><kbd class="kbd">Alt+D</kbd></div>
 				<div class="sc-row"><span>Redaktionskommentare umschalten</span><kbd class="kbd">Alt+C</kbd></div>
 				<div class="sc-row"><span>Ausgewählten Text kommentieren</span><kbd class="kbd">Strg+Alt+M</kbd></div>
+				{#if claudeEnabled}
+					<div class="sc-row"><span>KI-Auftrag für die Auswahl oder den Satz davor</span><kbd class="kbd">Strg+Alt+J</kbd></div>
+				{/if}
 				<div class="sc-row"><span>Block-Menü im Editor</span><kbd class="kbd">/</kbd></div>
 			</div>
 		</div>
