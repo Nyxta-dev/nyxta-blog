@@ -1,18 +1,14 @@
 <script lang="ts">
-	import '@fontsource/montserrat/latin-400.css';
-	import '@fontsource/montserrat/latin-ext-400.css';
-	import '@fontsource/montserrat/latin-400-italic.css';
-	import '@fontsource/montserrat/latin-ext-400-italic.css';
-	import '@fontsource/montserrat/latin-500.css';
-	import '@fontsource/montserrat/latin-ext-500.css';
-	import '@fontsource/montserrat/latin-600.css';
-	import '@fontsource/montserrat/latin-ext-600.css';
-	import '@fontsource/montserrat/latin-700.css';
-	import '@fontsource/montserrat/latin-ext-700.css';
-	import '@fontsource/ibm-plex-mono/latin-400.css';
-	import '@fontsource/ibm-plex-mono/latin-ext-400.css';
-	import '@fontsource/ibm-plex-mono/latin-500.css';
-	import '@fontsource/ibm-plex-mono/latin-ext-500.css';
+	// Fontsource's per-weight styles include unicode-range, so only used subsets load.
+	import '@fontsource/montserrat/400.css';
+	import '@fontsource/montserrat/400-italic.css';
+	import '@fontsource/montserrat/500.css';
+	import '@fontsource/montserrat/600.css';
+	import '@fontsource/montserrat/700.css';
+	import '@fontsource/ibm-plex-mono/400.css';
+	import '@fontsource/ibm-plex-mono/500.css';
+	import textFont from '@fontsource/montserrat/files/montserrat-latin-400-normal.woff2?url';
+	import headingFont from '@fontsource/montserrat/files/montserrat-latin-600-normal.woff2?url';
 	import '../app.css';
 	import { page } from '$app/state';
 	import Masthead from '#lib/components/Masthead.svelte';
@@ -27,6 +23,10 @@
 </script>
 
 <svelte:head>
+	{#if !isCms}
+		<link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin="anonymous" />
+		<link rel="preload" href={headingFont} as="font" type="font/woff2" crossorigin="anonymous" />
+	{/if}
 	{#if showAnalytics}
 		<script
 			defer

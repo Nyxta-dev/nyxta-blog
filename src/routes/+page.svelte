@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	import CoverImage from '#lib/components/CoverImage.svelte';
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { copyText } from '#lib/copyCode';
@@ -53,6 +55,12 @@
 		}
 	}
 </script>
+
+<svelte:head>
+	{#if !page.url.search}
+		<link rel="alternate" type="text/markdown" title="nyxta.dev als Markdown" href="/llms.txt" />
+	{/if}
+</svelte:head>
 
 <SeoMeta
 	title={data.activeTag
@@ -301,11 +309,11 @@
 										class="featured-figure-link"
 										aria-label="{data.lead.title} öffnen"
 									>
-										<img
+										<CoverImage
 											src={data.lead.cover_image}
 											alt={data.lead.cover_caption || data.lead.title}
-											class="featured-image"
-											fetchpriority="high"
+											drawing={data.lead.coverIsDrawing}
+											priority
 										/>
 									</a>
 								{:else}
@@ -428,8 +436,8 @@
 					Neue Beiträge direkt im Feedreader — ohne Tracking und ohne E-Mail-Verteiler.
 				</p>
 				<div class="rss-box">
-					<a href="/rss.xml" class="mono rss-url">{rssUrl}</a>
-					<button type="button" class="rss-copy" onclick={copyRss}>
+					<a href="/rss.xml" class="mono rss-url">RSS-Feed von nyxta.dev</a>
+					<button type="button" class="rss-copy" title={rssUrl} onclick={copyRss}>
 						{rssError ? 'Fehler' : copiedRss ? 'Kopiert' : 'Kopieren'}
 					</button>
 				</div>
@@ -717,19 +725,8 @@
 		display: block;
 	}
 
-	.featured-image {
-		display: block;
-		width: 100%;
-		aspect-ratio: 16 / 9;
-		object-fit: cover;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-subtle);
-		transition: border-color 140ms var(--ease);
-	}
-
-	.featured-figure-link:hover .featured-image {
-		border-color: var(--line-control);
+	.featured-figure-link:hover {
+		--cover-border: var(--line-control);
 	}
 
 	.featured-caption {

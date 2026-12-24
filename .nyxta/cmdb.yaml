@@ -17,6 +17,10 @@ services:
     auth: Public+Keycloak
     endpoints:
       - https://nyxta.dev
+      - https://nyxta.dev/llms.txt
+      - https://nyxta.dev/llms-full.txt
+      - https://nyxta.dev/{section}/{slug}.md
+      - https://nyxta.dev/social/{slug}.png
     runbook: docs/notfallplan.md
     depends_on:
       - draw

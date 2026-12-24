@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { getVisibleContentTypes, listPublishedPosts } from '#lib/server/db';
+import { getVisibleContentTypes, isDrawingUploadUrl, listPublishedPosts } from '#lib/server/db';
 import { estimateReadingMinutes } from '#lib/server/markdown';
 import { SECTION_CONFIGS, contentUrlForItem, type ContentType } from '#lib/contentModel';
 
@@ -54,7 +54,9 @@ export const load: PageServerLoad = async ({ url }) => {
 		activeTag,
 		initialQuery,
 		totalPublished: allForCounts.length,
-		lead: enriched[0] ?? null,
+		lead: enriched[0]
+			? { ...enriched[0], coverIsDrawing: await isDrawingUploadUrl(enriched[0].cover_image) }
+			: null,
 		archive: enriched.slice(1),
 		topics,
 		tags,

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CoverImage from '#lib/components/CoverImage.svelte';
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { attachCodeCopy, copyText } from '#lib/copyCode';
@@ -19,6 +20,8 @@
 
 	interface DetailPost extends Post {
 		canonicalPath: string;
+		authorProfileUrl?: string;
+		socialImagePath?: string;
 		markdownPath: string;
 		folderLabel: string;
 		coverIsDrawing: boolean;
@@ -223,7 +226,17 @@
 	path={post.canonicalPath}
 	type="article"
 	image={ogImageUrl || null}
+	socialImagePath={post.socialImagePath}
 	imageAlt={post.cover_caption || post.title}
+	section={post.status === 'published' && !post.isUpdateDraftPreview && !sectionHidden && !activeStep
+		? section
+		: undefined}
+	byline={{
+		author: post.author_name,
+		authorUrl: post.authorProfileUrl,
+		published: post.published_at,
+		modified: showUpdatedDate ? post.updated_at : undefined
+	}}
 	siteUrl={siteUrl}
 />
 
@@ -291,7 +304,13 @@
 						{authorInitials(post.author_name)}
 					</span>
 					<div>
-						<div class="byline-name">{post.author_name}</div>
+						<div class="byline-name">
+							{#if post.authorProfileUrl}
+								<a href={post.authorProfileUrl} rel="author noreferrer">{post.author_name}</a>
+							{:else}
+								{post.author_name}
+							{/if}
+						</div>
 						<div class="byline-sub">
 							<time datetime={post.published_at || post.updated_at}>
 								{formatGermanLongDate(post.published_at || post.updated_at)}
@@ -320,7 +339,7 @@
 						href={post.markdownPath}
 						class="md-action mono"
 						title="Roh-Markdown öffnen (für LLMs & Skripte)"
-						aria-label="Roh-Markdown dieses Inhalts öffnen"
+						aria-label=".md – Roh-Markdown öffnen"
 					>
 						.md
 					</a>
@@ -595,23 +614,12 @@
 			{#if post.cover_image || post.slug === 'crowdsec-waf-hetzner-proxy-wireguard'}
 				<figure class="article-figure">
 					{#if post.cover_image}
-						{#if post.coverIsDrawing}
-							<div class="article-cover-frame">
-								<img
-									src={post.cover_image}
-									alt={post.cover_caption || post.title}
-									class="article-cover article-cover--drawing"
-									fetchpriority="high"
-								/>
-							</div>
-						{:else}
-							<img
-								src={post.cover_image}
-								alt={post.cover_caption || post.title}
-								class="article-cover"
-								fetchpriority="high"
-							/>
-						{/if}
+						<CoverImage
+							src={post.cover_image}
+							alt={post.cover_caption || post.title}
+							drawing={post.coverIsDrawing}
+							priority
+						/>
 					{:else}
 						<WafDiagram />
 					{/if}
@@ -957,6 +965,18 @@
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--ink-primary);
+	}
+
+	.byline-name a {
+		color: inherit;
+		text-decoration: underline;
+		text-decoration-color: var(--line-hairline);
+		text-underline-offset: 3px;
+	}
+
+	.byline-name a:hover,
+	.byline-name a:focus-visible {
+		text-decoration-color: currentColor;
 	}
 
 	.byline-sub {
@@ -1333,40 +1353,6 @@
 		margin-top: var(--space-10);
 		margin-bottom: var(--space-10);
 		max-width: 960px;
-	}
-
-	.article-cover {
-		display: block;
-		width: 100%;
-		aspect-ratio: 16 / 9;
-		max-height: 540px;
-		object-fit: cover;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-subtle);
-	}
-
-	.article-cover-frame {
-		padding: var(--space-5);
-		border-radius: var(--radius-md);
-		border: 1px solid var(--line-hairline);
-		background-color: var(--bg-page);
-	}
-
-	.article-cover--drawing {
-		aspect-ratio: auto;
-		width: auto;
-		max-width: 100%;
-		max-height: 520px;
-		margin: 0 auto;
-		object-fit: contain;
-		border: 0;
-		border-radius: 0;
-		background-color: transparent;
-	}
-
-	:global(:root[data-theme='dark']) .article-cover--drawing {
-		filter: invert(93%) hue-rotate(180deg);
 	}
 
 	.article-figure figcaption {

@@ -11,6 +11,8 @@ import {
 	listTopics,
 	type Post
 } from './db';
+import { localSvgCoverId } from './security';
+import { authorProfileUrl } from './legal';
 import { estimateReadingMinutes, renderMarkdownWithHeadings, sanitizeRenderedHtml } from './markdown';
 import {
 	autoLinkGlossaryHtml,
@@ -18,7 +20,7 @@ import {
 	resolveGuideSteps,
 	resolveRelatedPosts
 } from './linking';
-import { formatPostAsMarkdown, markdownResponse } from './agentMarkdown';
+import { formatPostAsMarkdown, getPublicSiteUrl, markdownResponse } from './agentMarkdown';
 import { buildFolderBreadcrumb, buildFolderPathSegments } from '#lib/folders';
 import {
 	SECTION_CONFIGS,
@@ -152,7 +154,7 @@ export async function loadContentDetail(options: {
 	if (post.type !== options.expectedType) {
 		const target = contentUrlForItem(post);
 		redirect(
-			post.status === 'published' && !wantsDraftPreview ? 301 : 302,
+			post.status === 'published' && sectionVisible && !wantsDraftPreview ? 301 : 302,
 			`${target}${options.url.search}`
 		);
 	}
@@ -253,6 +255,11 @@ export async function loadContentDetail(options: {
 		post: {
 			...post,
 			canonicalPath: contentUrlForItem(post),
+			authorProfileUrl: authorProfileUrl(post.author_name),
+			socialImagePath:
+				post.status === 'published' && sectionVisible && !wantsDraftPreview && localSvgCoverId(post.cover_image)
+					? `/social/${post.slug}.png`
+					: undefined,
 			markdownPath: markdownUrlForItem(post),
 			folderLabel: buildFolderBreadcrumb(post.folder_id, folders),
 			coverIsDrawing: Boolean(post.cover_image && drawingUploadUrls.has(post.cover_image)),
@@ -273,22 +280,34 @@ export async function loadContentDetail(options: {
 	};
 }
 
-export async function serveMarkdownPost(slug: string, includeDrafts: boolean): Promise<Response> {
-	const [post, folders, visibleTypes] = await Promise.all([
+// Both the explicit .md routes and Accept negotiation must resolve the same public item.
+export async function serveMarkdownPost(slug: string, includeDrafts: boolean, url: URL): Promise<Response> {
+	const [post, visibleTypes] = await Promise.all([
 		getPostBySlug(slug, includeDrafts),
-		listFolders(),
 		getVisibleContentTypes()
 	]);
-	if (!post) {
-		error(404, 'Inhalt nicht gefunden');
+	const isPublic = post?.status === 'published' && visibleTypes.includes(post.type);
+	if (!post || (!isPublic && !includeDrafts)) {
+		return new Response('Inhalt nicht gefunden', {
+			status: 404,
+			headers: { 'Cache-Control': 'private, no-store' }
+		});
 	}
-	const sectionVisible = visibleTypes.includes(post.type);
-	if (!sectionVisible && !includeDrafts) {
-		error(404, 'Inhalt nicht gefunden');
+
+	const canonical = contentUrlForItem(post);
+	const target = url.pathname.endsWith('.md') ? markdownUrlForItem(post) : canonical;
+	const headers: Record<string, string> = isPublic
+		? { 'Cache-Control': 'public, max-age=120' }
+		: { 'Cache-Control': 'private, no-store', Vary: 'Cookie', 'X-Robots-Tag': 'noindex' };
+	if (url.pathname !== target) {
+		return new Response(null, {
+			status: isPublic ? 301 : 302,
+			headers: { ...headers, Location: target + url.search }
+		});
 	}
-	const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
-	return markdownResponse(formatPostAsMarkdown(post, undefined, { folderPath }), {
-		'Cache-Control':
-			post.status === 'published' && sectionVisible ? 'public, max-age=120' : 'private, no-store'
-	});
+
+	const siteUrl = getPublicSiteUrl();
+	if (isPublic) headers.Link = `<${siteUrl}${canonical}>; rel="canonical"`;
+	const folderPath = buildFolderBreadcrumb(post.folder_id, await listFolders()) || null;
+	return markdownResponse(formatPostAsMarkdown(post, siteUrl, { folderPath }), headers);
 }

@@ -7,16 +7,16 @@
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
 		<link rel="alternate" type="application/rss+xml" title="nyxta.dev RSS-Feed" href="/rss.xml" />
-		<link rel="alternate" type="text/markdown" title="nyxta.dev llms.txt" href="/llms.txt" />
 		<link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
 		<script nonce="%sveltekit.nonce%">
 			(function () {
 				try {
 					var t = localStorage.getItem('nyxta-blog-theme');
-					if (t === 'dark' || t === 'light') {
-						document.documentElement.setAttribute('data-theme', t);
-					}
 				} catch (e) {}
+				if (t !== 'dark' && t !== 'light') {
+					t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+				}
+				document.documentElement.setAttribute('data-theme', t);
 			})();
 		</script>
 		%sveltekit.head%
