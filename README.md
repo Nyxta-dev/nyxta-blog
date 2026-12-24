@@ -4,7 +4,7 @@ Minimales Blog- & Markdown-CMS für [nyxta.dev](https://nyxta.dev), gebaut in Sv
 
 ## Funktionen
 
-- **Öffentliche Wissensbibliothek & Blog:** Sechs Inhaltstypen (`beitrag`, `glossar`, `use-case`, `regel`, `vorlage`, `leitfaden`) mit eigenen Bereichsrouten (`/posts`, `/glossar`, `/use-cases`, `/regeln`, `/vorlagen`, `/leitfaden`), kombinierter Suche (`/suche`), fortlaufenden Ausgabennummern (`#01`, `#02`, …), automatischer Glossar-Verlinkung, RSS-2.0-Feed (`/rss.xml`), Lesefortschrittsbalken und optionalem Dunkelmodus.
+- **Öffentliche Wissensbibliothek & Blog:** Sechs Inhaltstypen (`beitrag`, `glossar`, `use-case`, `regel`, `vorlage`, `leitfaden`) mit eigenen Bereichsrouten (`/posts`, `/glossar`, `/use-cases`, `/regeln`, `/vorlagen`, `/leitfaden`), kombinierter Suche (`/suche`), fortlaufenden Ausgabennummern (`#01`, `#02`, …), automatischer Glossar-Verlinkung mit Kurzdefinition als Karte im Text, RSS-2.0-Feed (`/rss.xml`), Lesefortschrittsbalken und optionalem Dunkelmodus.
 - **Redaktions-CMS (`/cms`):** Notion-ähnlicher Tiptap-Editor mit `/`-Slash-Menü, Auswahl-Toolbar, Tabellen, Checklisten, Codeblock-Sprache/Dateiname, Roh-Markdown- & Vorschau-Modus, hierarchischem Datei-Explorer (Ordner & Einträge per Drag & Drop), Update-Entwürfen (`draft_revision`) für veröffentlichte Inhalte, optionaler KI-Rechtschreibprüfung, Bild-Upload per Einfügen/Drag-&-Drop (`/uploads/<id>`) und Tastenkürzel `Strg+S` / `Cmd+S`.
 - **Draw-Integration (optional):** Eingebettetes Diagramm-Modal über [Nyxcalidraw](https://draw.nyxta.dev) (`/embed/draw/$id`, konfigurierbar via `DRAW_PUBLIC_URL` und `DRAW_INTERNAL_SECRET`) zum Erstellen und Einfügen unveränderlicher SVG-Drawing-Snapshots direkt in Beiträge (ADR-0001, ADR-0002).
 - **Zwei-Wege-Git-Sync (optional):** Synchronisiert Entwürfe (`drafts/…`) und veröffentlichte Beiträge (`posts/…`) inkl. Ordnerstruktur per GitHub API mit einem eigenen Content-Repository (`GIT_SYNC_REPO`, `GIT_SYNC_BRANCH`, `GIT_SYNC_TOKEN`). Rückweg **GitHub → CMS** über den signierten Push-Webhook (`/api/git-sync/webhook` mit `GIT_SYNC_WEBHOOK_SECRET`) sowie über die `Pull`/`Push`-Buttons im `/cms`.
@@ -84,7 +84,7 @@ Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztex
 | Nur Kommentare | `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment`, `set_comment_resolved`, `list_taxonomy`, `find_glossary_terms` |
 | Kommentare sowie Glossar, Verknüpfungen, Themen und Tags | zusätzlich `create_glossary_term`, `update_glossary_term`, `link_posts`, `create_topic`, `set_post_topic`, `update_post_tags` |
 
-Neue Glossareinträge entstehen immer als Entwurf. Änderungen an veröffentlichten Beiträgen landen im Änderungsentwurf und werden erst im CMS veröffentlicht. Ein Alias wird nach dem Veröffentlichen in allen Beiträgen automatisch verlinkt, sehr allgemeine Wörter eignen sich deshalb nicht.
+Neue Glossareinträge entstehen immer als Entwurf. Änderungen an veröffentlichten Beiträgen landen im Änderungsentwurf und werden erst im CMS veröffentlicht. Ein Alias wird nach dem Veröffentlichen in allen Beiträgen automatisch verlinkt, sehr allgemeine Wörter eignen sich deshalb nicht. Die Karte am Link zeigt Begriff, englischen Namen und Kurzdefinition als reinen Text.
 
 **1. Token erstellen:** Im CMS unten in der Seitenleiste „Konnektor-Tokens“ öffnen, einen Namen vergeben, die Berechtigung wählen und das Token kopieren. Es wird nur einmal angezeigt, gilt 90 Tage und wirkt ausschließlich für `/mcp`. Pro Person sind zehn gültige Tokens möglich.
 

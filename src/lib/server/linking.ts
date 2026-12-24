@@ -1,5 +1,5 @@
 import type { Post } from './db';
-import { contentUrlForItem } from '#lib/contentModel';
+import { contentUrlForItem, glossaryEnglishName } from '#lib/contentModel';
 
 export interface LinkedPostSummary {
 	slug: string;
@@ -210,11 +210,22 @@ function escapeHtmlAttr(str: string): string {
 
 interface GlossaryCandidate {
 	slug: string;
-	title: string;
-	short: string;
+	attributes: string;
 	term: string;
 	termLower: string;
 	regex: RegExp;
+}
+
+/** The card in GlossaryCard.svelte reads these and prints them as text. */
+function cardAttributes(entry: Post): string {
+	const values = {
+		term: entry.title,
+		en: glossaryEnglishName(entry),
+		short: entry.meta?.short || entry.excerpt
+	};
+	return Object.entries(values)
+		.map(([name, value]) => (value ? ` data-glossary-${name}="${escapeHtmlAttr(value)}"` : ''))
+		.join('');
 }
 
 function isWordChar(ch: string | undefined): boolean {
@@ -244,6 +255,7 @@ export function autoLinkGlossaryHtml(
 	const candidates: GlossaryCandidate[] = [];
 	const seenTerms = new Set<string>();
 	for (const entry of publishedGlossary) {
+		const attributes = cardAttributes(entry);
 		const rawTerms = [entry.title, ...(entry.meta?.aliases ?? [])];
 		if (entry.meta?.en_term) rawTerms.push(entry.meta.en_term);
 		for (const raw of rawTerms) {
@@ -254,8 +266,7 @@ export function autoLinkGlossaryHtml(
 			seenTerms.add(lower);
 			candidates.push({
 				slug: entry.slug,
-				title: entry.title,
-				short: entry.meta?.short || entry.excerpt || '',
+				attributes,
 				term,
 				termLower: lower,
 				regex: new RegExp(escapeRegex(term), 'giu')
@@ -339,8 +350,7 @@ export function autoLinkGlossaryHtml(
 				const suffix = seg.text.slice(foundAt + foundLen);
 
 				if (prefix) nextSegments.push({ text: prefix, locked: false });
-				const tooltip = cand.short ? `Glossar: ${cand.title} – ${cand.short}` : `Glossar: ${cand.title}`;
-				const anchor = `<a href="/glossar/${encodeURIComponent(cand.slug)}" class="glossary-autolink" title="${escapeHtmlAttr(tooltip)}">${matchedText}</a>`;
+				const anchor = `<a href="/glossar/${encodeURIComponent(cand.slug)}" class="glossary-autolink"${cand.attributes}>${matchedText}</a>`;
 				nextSegments.push({ text: anchor, locked: true });
 				if (suffix) nextSegments.push({ text: suffix, locked: false });
 

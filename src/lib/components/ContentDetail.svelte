@@ -1,5 +1,6 @@
 <script lang="ts">
 	import CoverImage from '#lib/components/CoverImage.svelte';
+	import GlossaryCard from '#lib/components/GlossaryCard.svelte';
 	import WafDiagram from '#lib/components/WafDiagram.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { attachCodeCopy, copyText } from '#lib/copyCode';
@@ -839,6 +840,8 @@
 		{/if}
 	</div>
 </article>
+
+<GlossaryCard container={proseContainer} html={activeStep?.bodyHtml ?? post.bodyHtml} />
 
 <style>
 	.progress-track {

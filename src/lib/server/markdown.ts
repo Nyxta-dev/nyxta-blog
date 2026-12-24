@@ -174,7 +174,17 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		h2: ['id'],
 		h3: ['id'],
 		h4: ['id'],
-		a: ['href', 'title', 'target', 'rel', 'class', 'aria-label'],
+		a: [
+			'href',
+			'title',
+			'target',
+			'rel',
+			'class',
+			'aria-label',
+			'data-glossary-term',
+			'data-glossary-en',
+			'data-glossary-short'
+		],
 		img: ['src', 'alt', 'loading', 'decoding'],
 		input: ['type', 'checked', 'disabled', 'aria-label'],
 		figure: ['class'],

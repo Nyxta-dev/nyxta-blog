@@ -282,6 +282,18 @@ describe('contentPage, section routes, guides, licenses, downloads, and markdown
 		expect(guideStep2.activeStep?.prevUrl).toBe('/leitfaden/soc-einstieg?schritt=1');
 		expect(guideStep2.activeStep?.nextUrl).toBeNull();
 		expect(guideStep2.activeStep?.overviewUrl).toBe('/leitfaden/soc-einstieg');
+		expect(guideStep2.activeStep?.bodyHtml).toContain(
+			'data-glossary-short="Security Information and Event Management"'
+		);
+
+		await setSectionVisibility('glossar', false);
+		const hiddenGlossary = await loadContentDetail({
+			slug: 'nis2-meldepflicht',
+			expectedType: 'beitrag',
+			includeDrafts: false,
+			url: new URL('https://nyxta.dev/posts/nis2-meldepflicht')
+		});
+		expect(hiddenGlossary.post.bodyHtml).not.toContain('/glossar/');
 	});
 
 	it('serves synced /downloads and /rules assets with attachment headers and rejects path traversal (#10)', async () => {
