@@ -1,23 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getEditablePostFields, hasUpdateDraft } from '#lib/contentModel';
-import {
-	findSameTag,
-	MAX_RELATED,
-	relatedProblem,
-	slugHints,
-	titleHints
-} from '#lib/metadataRules';
+import { MAX_RELATED, relatedProblem, slugHints, titleHints } from '#lib/metadataRules';
 import { slugify } from '#lib/slug';
-import {
-	MAX_TAG_LENGTH,
-	MAX_TAGS_PER_POST,
-	normalizeSingleTag,
-	SUGGESTED_TAGS
-} from '#lib/tags';
+import { MAX_TAGS_PER_POST } from '#lib/tags';
 import type { ConnectorField } from './collab';
 import {
-	createPost,
 	createTopic,
 	listAllPosts,
 	listConfiguredTopics,
@@ -26,109 +14,25 @@ import {
 	type Post,
 	type PostInput
 } from './db';
-import { syncPostToGit, syncTopicsToGit } from './gitSync';
+import { syncTopicsToGit } from './gitSync';
 import { additive, postId, readOnly, requirePost, result } from './mcpShared';
 import { savePostChanges } from './postSave';
+import {
+	assertDistinctTerms,
+	assertTermsAreNew,
+	changeTags,
+	countTags,
+	createGlossaryTerm,
+	glossaryNames,
+	glossaryTermSchema,
+	listGlossary,
+	requireTopic,
+	same,
+	tagList
+} from './taxonomy';
 
-const MAX_ALIASES = 25;
-
-const term = z.string().trim().min(1).max(120);
-const aliases = z
-	.array(term)
-	.max(MAX_ALIASES)
-	.describe(
-		'Synonyme. Veröffentlichte Aliase werden in allen Beiträgen automatisch verlinkt, deshalb keine sehr kurzen oder allgemeinen Wörter.'
-	);
-const short = z.string().trim().min(1).max(500).describe('Kurzdefinition in ein bis zwei Sätzen');
-const tagList = z.array(z.string().trim().min(1).max(MAX_TAG_LENGTH));
+const { short, aliases } = glossaryTermSchema.shape;
 const slugs = z.array(z.string().trim().min(1)).describe('Slugs von Beiträgen');
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-/** Live and draft wording of an entry, so neither is created a second time. */
-function glossaryNames(post: Post): string[] {
-	return [post, getEditablePostFields(post)].flatMap(({ title, meta }) =>
-		[title, ...(meta.aliases ?? []), meta.en_term ?? ''].filter(Boolean)
-	);
-}
-
-async function listGlossary(): Promise<Post[]> {
-	return (await listAllPosts()).filter((p) => getEditablePostFields(p).type === 'glossar');
-}
-
-function assertDistinctTerms(terms: string[]): void {
-	const seen = new Set<string>();
-	for (const raw of terms) {
-		const key = raw.toLowerCase();
-		if (seen.has(key)) {
-			throw new Error(`„${raw}“ kommt innerhalb desselben Eintrags mehrfach vor.`);
-		}
-		seen.add(key);
-	}
-}
-
-async function assertTermsAreNew(terms: string[], ownId?: number): Promise<void> {
-	for (const post of await listGlossary()) {
-		if (post.id === ownId) continue;
-		const taken = terms.find((t) => glossaryNames(post).some((name) => same(name, t)));
-		if (taken) {
-			throw new Error(
-				`„${taken}“ gibt es schon im Glossareintrag „${getEditablePostFields(post).title}“ (ID ${post.id}, Slug ${post.slug}).`
-			);
-		}
-	}
-}
-
-async function requireTopic(name: string): Promise<string> {
-	const topics = await listConfiguredTopics();
-	const topic = topics.find((t) => same(t.name, name.trim()));
-	if (!topic) {
-		throw new Error(
-			`Das Thema „${name}“ gibt es nicht. Gültige Themen: ${topics.map((t) => t.name).join(', ')}.`
-		);
-	}
-	return topic.name;
-}
-
-/** All tags in use, by lower-case spelling. */
-export function countTags(posts: Post[]): Map<string, { tag: string; count: number }> {
-	const tags = new Map<string, { tag: string; count: number }>();
-	for (const post of posts) {
-		for (const tag of getEditablePostFields(post).tags) {
-			const known = tags.get(tag.toLowerCase());
-			if (known) known.count += 1;
-			else tags.set(tag.toLowerCase(), { tag, count: 1 });
-		}
-	}
-	return tags;
-}
-
-/** Adds and removes tags, reusing existing spellings. Rejects what `normalizeTags` would cut off. */
-async function changeTags(current: string[], add: string[], remove: string[]) {
-	const used = [...countTags(await listAllPosts()).values()].map(({ tag }) => tag);
-	const clean = (raw: string) => {
-		const tag = normalizeSingleTag(raw);
-		if (!tag) throw new Error(`„${raw}“ ist kein gültiger Tag.`);
-		return tag;
-	};
-	const removed = remove.map((t) => clean(t).toLowerCase());
-	const tags = current.filter((t) => !removed.includes(t.toLowerCase()));
-	const newTags: string[] = [];
-	for (const raw of add) {
-		const tag = clean(raw);
-		if (findSameTag(tag, tags)) continue;
-		const known = findSameTag(tag, used);
-		const spelling = known ?? findSameTag(tag, SUGGESTED_TAGS) ?? tag;
-		tags.push(spelling);
-		if (!known) newTags.push(spelling);
-	}
-	if (tags.length > MAX_TAGS_PER_POST) {
-		throw new Error(
-			`Mit ${tags.length} Tags wäre die Grenze von ${MAX_TAGS_PER_POST} überschritten. Es wurde nichts geändert.`
-		);
-	}
-	return { tags, newTags };
-}
 
 function glossarySummary(post: Post) {
 	const { title, topic, tags, meta } = getEditablePostFields(post);
@@ -212,42 +116,11 @@ export function registerTaxonomyTools(server: McpServer, token: ApiTokenRecord):
 		{
 			description:
 				'Legt einen Glossareintrag als Entwurf an. Veröffentlicht wird nur im CMS. Vorher mit find_glossary_terms prüfen, ob es den Begriff schon gibt.',
-			inputSchema: {
-				title: term.describe('Der Begriff'),
-				short,
-				body_md: z.string().max(100_000).optional().describe('Ausführlicher Text in Markdown'),
-				aliases: aliases.optional(),
-				en_term: term.optional().describe('Englischer Begriff'),
-				topic: z.string().describe('Vorhandenes Thema aus list_taxonomy'),
-				tags: tagList.optional()
-			},
+			inputSchema: glossaryTermSchema.shape,
 			annotations: additive
 		},
 		async (input) => {
-			const terms = [
-				input.title,
-				...(input.aliases ?? []),
-				...(input.en_term ? [input.en_term] : [])
-			];
-			assertDistinctTerms(terms);
-			await assertTermsAreNew(terms);
-			const topic = await requireTopic(input.topic);
-			const { tags, newTags } = await changeTags([], input.tags ?? [], []);
-			const post = await createPost({
-				title: input.title,
-				type: 'glossar',
-				excerpt: '',
-				body_md: input.body_md ?? '',
-				topic,
-				tags,
-				status: 'draft',
-				review_interval: '12m',
-				meta: { short: input.short, aliases: input.aliases, en_term: input.en_term },
-				...actor
-			});
-			const gitSync = await syncPostToGit(post, await listFolders(), {
-				actor: actor.author_handle
-			});
+			const { post, newTags, gitSync } = await createGlossaryTerm(input, actor);
 			const hints = [...titleHints(post.title), ...slugHints(post.slug, 'glossar')];
 			return result({
 				...glossarySummary(post),
@@ -266,7 +139,7 @@ export function registerTaxonomyTools(server: McpServer, token: ApiTokenRecord):
 			inputSchema: {
 				post_id: postId,
 				short: short.optional(),
-				aliases: aliases.optional().describe('Ersetzt die ganze Alias-Liste'),
+				aliases: aliases.describe('Ersetzt die ganze Alias-Liste'),
 				en_term: z.string().trim().max(120).optional().describe('Leerer Text entfernt den Begriff')
 			},
 			annotations: { ...additive, destructiveHint: true }

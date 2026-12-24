@@ -38,6 +38,7 @@
 	import CmsSectionsModal from '#lib/components/CmsSectionsModal.svelte';
 	import CmsTemplatesModal from '#lib/components/CmsTemplatesModal.svelte';
 	import CmsNewPostModal from '#lib/components/CmsNewPostModal.svelte';
+	import CmsGlossaryModal from '#lib/components/CmsGlossaryModal.svelte';
 	import CmsQuickSwitcher, { type QuickAction } from '#lib/components/CmsQuickSwitcher.svelte';
 	import DrawPickerModal from '#lib/components/DrawPickerModal.svelte';
 	import DrawCropModal from '#lib/components/DrawCropModal.svelte';
@@ -58,6 +59,7 @@
 		type CollabSeedPost
 	} from '#lib/collabClient';
 	import { attachCodeCopy } from '#lib/copyCode';
+	import type { CreatedGlossaryDraft } from '#lib/glossaryDrafts';
 	import {
 		excerptHints,
 		isPlaceholderSlug,
@@ -150,6 +152,8 @@
 		folderId: number | null;
 		type: ContentType;
 	}>({ open: false, folderId: null, type: 'beitrag' });
+	/** The selected text while its glossary dialog is open. */
+	let glossaryTerm = $state<string | null>(null);
 	let gitSyncStatus = $state<GitSyncStatus>(initialData.gitSync);
 	const drawStatus = initialData.draw;
 	const spellcheckStatus = initialData.spellcheck;
@@ -222,8 +226,15 @@
 		return out;
 	});
 
-	let peerNotice = $state('');
-	let peerNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+	let briefNotice = $state('');
+	let briefNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/** Shown for a moment even while the post is unsaved, unlike `statusNotice`. */
+	function showBriefNotice(message: string) {
+		clearTimeout(briefNoticeTimer);
+		briefNotice = message;
+		if (message) briefNoticeTimer = setTimeout(() => (briefNotice = ''), 4000);
+	}
 
 	async function jumpToPeer(peer: CollabPeerInfo) {
 		if (editorMode !== 'editor') {
@@ -239,9 +250,7 @@
 			)
 			.map((p) => p.clientId);
 		const found = notionEditorRef?.focusPeerPosition(clientIds, peer.color) ?? false;
-		clearTimeout(peerNoticeTimer);
-		peerNotice = found ? '' : `Position von ${peer.name} ist nicht verfügbar`;
-		if (!found) peerNoticeTimer = setTimeout(() => (peerNotice = ''), 4000);
+		showBriefNotice(found ? '' : `Position von ${peer.name} ist nicht verfügbar`);
 	}
 
 	function syncCollabMeta<K extends keyof CollabMetaFields>(key: K, value: CollabMetaFields[K]) {
@@ -1783,6 +1792,18 @@
 		} finally {
 			saving = false;
 		}
+	}
+
+	/** Adds the draft to the list. The open post stays as it is. */
+	function addGlossaryDraft(draft: CreatedGlossaryDraft) {
+		posts = [draft.post, ...posts];
+		gitSyncStatus = draft.gitSyncStatus;
+		if (filter === 'published') filter = 'all';
+		if (typeFilter !== 'glossar') typeFilter = 'all';
+		searchQuery = '';
+		showBriefNotice(
+			`„${draft.post.title}“ als Glossar-Entwurf angelegt${formatGitSyncHint(draft.gitSync)}`
+		);
 	}
 
 	async function savePost(
@@ -3387,8 +3408,8 @@
 							</span>
 
 							<div class="tb-status-live" role="status" aria-live="polite" aria-atomic="true">
-								{#if peerNotice}
-									<span class="notice-muted">{peerNotice}</span>
+								{#if briefNotice}
+									<span class="notice-muted">{briefNotice}</span>
 								{:else if saving}
 									<span class="notice-muted">Speichert …</span>
 								{:else if dirty}
@@ -4112,6 +4133,7 @@
 											? (quote, instruction) =>
 													createComment(quote, `${CLAUDE_MENTION} ${instruction}`, undefined, false)
 											: undefined}
+										onRequestGlossary={(term) => (glossaryTerm = term)}
 										onSelectComment={selectCommentFromEditor}
 										spellingEnabled={data.spellingEnabled}
 										onResolveComment={(id) => void toggleResolveComment(id, true)}
@@ -4432,6 +4454,7 @@
 				{#if claudeEnabled}
 					<div class="sc-row"><span>KI-Auftrag für die Auswahl oder den Satz davor</span><kbd class="kbd">Strg+Alt+J</kbd></div>
 				{/if}
+				<div class="sc-row"><span>Ausgewählten Text ins Glossar aufnehmen</span><kbd class="kbd">Strg+Alt+G</kbd></div>
 				<div class="sc-row"><span>Block-Menü im Editor</span><kbd class="kbd">/</kbd></div>
 			</div>
 		</div>
@@ -4494,6 +4517,16 @@
 		onCreate={(payload) => void createNewPost(payload)}
 		onOpenTemplatesManager={() => (templatesModalOpen = true)}
 		onClose={() => (newPostModalState = { ...newPostModalState, open: false })}
+	/>
+{/if}
+
+{#if glossaryTerm !== null}
+	<CmsGlossaryModal
+		term={glossaryTerm}
+		{topic}
+		topics={configuredTopics}
+		onCreated={addGlossaryDraft}
+		onClose={() => (glossaryTerm = null)}
 	/>
 {/if}
 

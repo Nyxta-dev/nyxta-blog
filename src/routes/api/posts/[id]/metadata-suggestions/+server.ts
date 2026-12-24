@@ -15,13 +15,13 @@ import {
 	listConfiguredTopics,
 	type Post
 } from '#lib/server/db';
-import { countTags } from '#lib/server/mcpTaxonomy';
 import { suggestMetadata } from '#lib/server/metadataAssistant';
 import {
 	MAX_SPELLCHECK_INPUT_CHARS,
 	prepareMarkdownForSpellcheck,
 	SpellcheckError
 } from '#lib/server/spellcheck';
+import { countTags } from '#lib/server/taxonomy';
 import { MAX_SOURCES } from '#lib/sources';
 import { normalizeTags, SUGGESTED_TAGS } from '#lib/tags';
 

@@ -97,6 +97,7 @@
 		onUnlinkDrawing,
 		onRequestComment,
 		onCreateTask,
+		onRequestGlossary,
 		onSelectComment,
 		onResolveComment,
 		onNotice
@@ -126,6 +127,7 @@
 		onRequestComment?: (quote: string) => void;
 		/** Stores an instruction for Claude at a passage; true once it is saved. */
 		onCreateTask?: (quote: string, instruction: string) => Promise<boolean>;
+		onRequestGlossary?: (term: string) => void;
 		onSelectComment?: (commentId: string) => void;
 		onResolveComment?: (commentId: string) => void;
 		onNotice?: (message: string) => void;
@@ -410,7 +412,7 @@
 		const rootRect = rootEl.getBoundingClientRect();
 		const center = (start.left + end.right) / 2 - rootRect.left;
 		const top = Math.max(46, Math.min(start.top, end.top) - rootRect.top - 46);
-		const halfWidth = Math.min(196, Math.max(120, rootRect.width / 2 - 8));
+		const halfWidth = Math.min(250, Math.max(120, rootRect.width / 2 - 8));
 		const left = clamp(center, halfWidth, Math.max(halfWidth, rootRect.width - halfWidth));
 
 		bubblePos = { top, left };
@@ -552,6 +554,15 @@
 		bubbleOpen = false;
 		linkEditOpen = false;
 		onRequestComment(quote);
+	}
+
+	function requestGlossaryFromSelection() {
+		if (!editor || !onRequestGlossary) return;
+		const { from, to } = editor.state.selection;
+		const term = editor.state.doc.textBetween(from, to, ' ').replace(/\s+/g, ' ').trim();
+		bubbleOpen = false;
+		linkEditOpen = false;
+		onRequestGlossary(term);
 	}
 
 	// The instruction is typed here and not in the document, so it is never shared or saved with it.
@@ -972,6 +983,16 @@
 					) {
 						event.preventDefault();
 						openTaskForm(ed, false);
+						return true;
+					}
+					if (
+						onRequestGlossary &&
+						(event.ctrlKey || event.metaKey) &&
+						event.altKey &&
+						event.key.toLowerCase() === 'g'
+					) {
+						event.preventDefault();
+						requestGlossaryFromSelection();
 						return true;
 					}
 					if (!slashOpen) return false;
@@ -1814,6 +1835,20 @@
 						<span>KI-Auftrag</span>
 					</button>
 				{/if}
+				{#if onRequestGlossary}
+					<button
+						type="button"
+						class="bb-btn bb-btn--comment"
+						aria-label="Auswahl ins Glossar aufnehmen"
+						onmousedown={(e) => {
+							e.preventDefault();
+							requestGlossaryFromSelection();
+						}}
+						title="Auswahl ins Glossar aufnehmen (Strg+Alt+G)"
+					>
+						<span>Ins Glossar</span>
+					</button>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -2411,9 +2446,12 @@
 	.bubble-bar {
 		position: absolute;
 		z-index: 30;
-		transform: translateX(-50%);
-		max-width: calc(100vw - 32px);
+		/* Further rows on narrow screens grow upwards and leave the selected text visible. */
+		transform: translate(-50%, calc(36px - 100%));
+		width: max-content;
+		max-width: calc(100% - 16px);
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 2px;
 		padding: 4px;

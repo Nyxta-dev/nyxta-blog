@@ -73,6 +73,12 @@ Mit `OPENROUTER_API_KEY` holt „Vorschläge holen“ in den Beitragsdetails Vor
 
 **Kosten und Datenschutz:** Jeder Klick ist eine bezahlte Anfrage und zählt zu den 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen Titel, Kurzbeschreibung, Slug, Thema, Tags, die Themen- und Tagliste, bis zu 40 Links aus Text und Quellenfeld samt unfertigen Quellenzeilen, Titel, Slugs und Themen von bis zu 150 veröffentlichten Beiträgen und bis zu 20.000 Zeichen des Textes ohne Codeblöcke, auch bei Entwürfen.
 
+## Begriffe ins Glossar aufnehmen
+
+Im Editor ein Wort oder eine Wortgruppe markieren und „Ins Glossar“ wählen, per Tastatur mit Strg+Alt+G. Der Dialog fragt nach Kurzdefinition und Thema, Synonyme und englischer Begriff sind freiwillig. Der Begriff entsteht als Entwurf und steht danach in der Liste der Beiträge. Der geöffnete Beitrag bleibt unverändert.
+
+Gibt es den Begriff schon, auch als Synonym, englischen Namen oder Entwurf, verlinkt der Dialog den vorhandenen Eintrag. Dafür gelten dieselben Prüfungen wie für `create_glossary_term` im MCP-Konnektor.
+
 ## MCP-Konnektor
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
