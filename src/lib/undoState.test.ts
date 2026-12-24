@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { watchUndoState, type UndoState } from './undoState';
+import { loadWithoutUndo, watchUndoState, type UndoState } from './undoState';
 
 function setup() {
 	const doc = new Y.Doc();
@@ -58,5 +58,48 @@ describe('watchUndoState', () => {
 		const count = states.length;
 		text.insert(0, 'Sensor');
 		expect(states).toHaveLength(count);
+	});
+});
+
+describe('loadWithoutUndo', () => {
+	function open() {
+		const doc = new Y.Doc();
+		const text = doc.getText('body');
+		const manager = new Y.UndoManager(text);
+		loadWithoutUndo(manager, () => {
+			text.insert(0, 'Sensor');
+			text.insert(6, ' läuft');
+		});
+		return { doc, text, manager };
+	}
+
+	it('keeps the loaded text when undo is pressed right after opening', () => {
+		const { text, manager } = open();
+		expect(manager.canUndo()).toBe(false);
+		manager.undo();
+		expect(text.toString()).toBe('Sensor läuft');
+	});
+
+	it('undoes only the edits made after loading, even immediate ones', () => {
+		const { text, manager } = open();
+		text.insert(12, ' stabil');
+		manager.undo();
+		manager.undo();
+		expect(text.toString()).toBe('Sensor läuft');
+		manager.redo();
+		expect(text.toString()).toBe('Sensor läuft stabil');
+	});
+
+	it('gives back loaded text that was deleted by hand', () => {
+		const { text, manager } = open();
+		text.delete(0, 12);
+		manager.undo();
+		expect(text.toString()).toBe('Sensor läuft');
+	});
+
+	it('still shares the loaded text with others', () => {
+		const other = new Y.Doc();
+		Y.applyUpdate(other, Y.encodeStateAsUpdate(open().doc));
+		expect(other.getText('body').toString()).toBe('Sensor läuft');
 	});
 });

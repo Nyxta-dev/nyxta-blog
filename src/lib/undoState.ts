@@ -14,3 +14,12 @@ export function watchUndoState(
 	manager.doc.on('afterAllTransactions', report);
 	return () => manager.doc.off('afterAllTransactions', report);
 }
+
+/**
+ * Clears the history instead of marking the change as untracked: the editor may append
+ * a paragraph to the loaded text, and that change would be recorded again.
+ */
+export function loadWithoutUndo(manager: Y.UndoManager | undefined, load: () => void): void {
+	load();
+	manager?.clear();
+}
