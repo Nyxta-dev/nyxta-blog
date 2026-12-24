@@ -5,6 +5,7 @@
 	import type { Folder, Post, PostComment, TopicRecord } from '#lib/server/db';
 	import type { ArticleStatsSummary, CmsArticleStatsPayload } from '#lib/analyticsTypes';
 	import type { GitSyncResult, GitSyncStatus } from '#lib/server/gitSync';
+	import { isSuggestable, type SiteCheckScopeChoice } from '#lib/siteCheck';
 	import {
 		CONTENT_TYPES,
 		DEFAULT_TOPICS,
@@ -33,6 +34,7 @@
 	import CmsDetailsInspector from '#lib/components/CmsDetailsInspector.svelte';
 	import { CLAUDE_MENTION, hasMentionInText, mentionTask, openTask } from '#lib/claudeMention';
 	import CmsCommentsPanel from '#lib/components/CmsCommentsPanel.svelte';
+	import CmsSiteCheckModal from '#lib/components/CmsSiteCheckModal.svelte';
 	import CmsTokensModal from '#lib/components/CmsTokensModal.svelte';
 	import CmsTopicsModal from '#lib/components/CmsTopicsModal.svelte';
 	import CmsSectionsModal from '#lib/components/CmsSectionsModal.svelte';
@@ -147,6 +149,7 @@
 	let topicsModalOpen = $state(false);
 	let sectionsModalOpen = $state(false);
 	let tokensModalOpen = $state(false);
+	let siteCheckScope = $state<SiteCheckScopeChoice | null>(null);
 	let templatesModalOpen = $state(false);
 	let newPostModalState = $state<{
 		open: boolean;
@@ -737,6 +740,22 @@
 				run: () => (topicsModalOpen = true)
 			},
 			{
+				id: 'site-check',
+				label: 'Website prüfen',
+				keywords: ['pruefen', 'website', 'befunde', 'fehler', 'hinweise', 'links', 'regeln'],
+				run: () => void openSiteCheck('all')
+			},
+			...(selectedPost
+				? [
+						{
+							id: 'post-check',
+							label: 'Diesen Beitrag prüfen',
+							keywords: ['pruefen', 'beitrag', 'befunde', 'fehler', 'hinweise', 'regeln'],
+							run: () => void openSiteCheck('post')
+						}
+					]
+				: []),
+			{
 				id: 'mode-editor',
 				label: 'Ansicht: Editor',
 				shortcut: 'Alt+1',
@@ -1286,6 +1305,27 @@
 		detailsOpen = true;
 		await tick();
 		detailsInspector?.focusCover();
+	}
+
+	/** The check reads the saved version, so fresh edits are saved first like when switching posts. */
+	async function openSiteCheck(scope: SiteCheckScopeChoice) {
+		sidebarOpen = false;
+		if (await flushBeforeSwitch()) siteCheckScope = scope;
+	}
+
+	async function openFinding(postId: number, field?: string) {
+		siteCheckScope = null;
+		const post = posts.find((p) => p.id === postId);
+		if (!post) {
+			errorNotice = 'Der Beitrag ist in dieser Ansicht nicht mehr vorhanden. Bitte die Seite neu laden.';
+			return;
+		}
+		await requestSelectPost(post);
+		if (selectedId !== postId || !field) return;
+		commentsOpen = false;
+		detailsOpen = field !== 'body_md' && field !== 'title';
+		await tick();
+		if (isSuggestable(field)) detailsInspector?.focusMetadataSuggestions();
 	}
 
 	function toggleDetailsPanel() {
@@ -3260,6 +3300,14 @@
 					>
 						<span>Konnektor-Tokens</span>
 					</button>
+					<button
+						type="button"
+						class="sb-cfg-btn"
+						onclick={() => void openSiteCheck('all')}
+						title="Alle Inhalte gegen die gemeinsamen Regeln prüfen"
+					>
+						<span>Website prüfen</span>
+					</button>
 				</div>
 				<div class="git-strip" aria-label="Git-Synchronisation">
 					<button
@@ -4538,6 +4586,16 @@
 			sectionSettings = nextSections;
 			statusNotice = 'Bereichs-Sichtbarkeit aktualisiert';
 		}}
+	/>
+{/if}
+
+{#if siteCheckScope}
+	<CmsSiteCheckModal
+		initialScope={siteCheckScope}
+		currentPost={selectedPost}
+		canSuggest={spellcheckStatus.configured}
+		onOpenPost={(postId, field) => void openFinding(postId, field)}
+		onClose={() => (siteCheckScope = null)}
 	/>
 {/if}
 

@@ -87,7 +87,7 @@ export function relatedProblem(
 	return existing.has(slug) ? null : `Einen Beitrag mit dem Slug „${slug}“ gibt es nicht.`;
 }
 
-const tagKey = (tag: string) => tag.toLowerCase().replace(/[\s_-]+/g, '');
+export const tagKey = (tag: string) => tag.toLowerCase().replace(/[\s_-]+/g, '');
 
 /** Finds a tag that differs at most in case, spaces, hyphens or underscores. */
 export function findSameTag(tag: string, known: readonly string[]): string | undefined {
