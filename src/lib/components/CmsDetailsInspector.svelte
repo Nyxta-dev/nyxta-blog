@@ -203,6 +203,14 @@
 		coverSection.focus({ preventScroll: true });
 	}
 
+	let metadataHead: HTMLElement;
+
+	/** The request to Claude costs money, so it only brings the button into view. */
+	export function focusMetadataSuggestions() {
+		metadataHead.scrollIntoView({ block: 'start' });
+		metadataHead.querySelector('button')?.focus({ preventScroll: true });
+	}
+
 	let coverFileInput: HTMLInputElement | undefined = $state();
 	let downloadFileInput: HTMLInputElement | undefined = $state();
 	let manualUrlOpen = $state(false);
@@ -525,7 +533,7 @@
 		{/if}
 
 		<section class="ins-section">
-			<div class="ins-section-head">
+			<div class="ins-section-head" bind:this={metadataHead}>
 				<h3 class="ins-section-title">Einordnung &amp; Adresse</h3>
 				{#if onSuggestMetadata}
 					<button

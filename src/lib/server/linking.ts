@@ -96,65 +96,87 @@ export function resolveGuideSteps(guide: Post, publishedPosts: Post[]): Post[] {
 	return out;
 }
 
-/**
- * Validates `related`, `leitfaden.steps` and `old_slugs` across synced posts,
- * returning human-readable warnings for unknown or unpublished targets and contested old slugs.
- */
-export function collectLinkWarnings(
-	posts: Array<{
-		path?: string;
-		slug: string;
-		type: Post['type'];
-		status: Post['status'];
-		related: string[];
-		meta?: Post['meta'];
-		old_slugs?: string[];
-	}>
-): string[] {
-	const warnings: string[] = [];
-	const bySlug = new Map<string, { status: Post['status'] }>();
-	for (const p of posts) {
-		bySlug.set(p.slug, { status: p.status });
-	}
-	const currentSlugs = new Set(bySlug.keys());
+interface LinkedRecord {
+	path?: string;
+	slug: string;
+	type: Post['type'];
+	status: Post['status'];
+	related: string[];
+	meta?: Post['meta'];
+	old_slugs?: string[];
+}
+
+export interface LinkProblem {
+	slug: string;
+	label: string;
+	field: 'old_slugs' | 'related' | 'steps';
+	kind: 'contested' | 'unknown' | 'unpublished';
+	reason: string;
+}
+
+/** Unknown or unpublished targets in `related` and `leitfaden.steps`, and contested old slugs. */
+export function findLinkProblems(posts: LinkedRecord[]): LinkProblem[] {
+	const problems: LinkProblem[] = [];
+	const labelOf = (p: LinkedRecord) => p.path || p.slug;
+	const add = (p: LinkedRecord, field: LinkProblem['field'], kind: LinkProblem['kind'], reason: string) =>
+		problems.push({ slug: p.slug, label: labelOf(p), field, kind, reason });
+
+	const statusBySlug = new Map(posts.map((p) => [p.slug, p.status]));
+	const currentSlugs = new Set(statusBySlug.keys());
 	const oldSlugOwners = new Map<string, string>();
 	for (const p of posts) {
-		const label = p.path || p.slug;
 		for (const old of p.old_slugs ?? []) {
 			const owner = oldSlugOwners.get(old);
 			if (owner) {
-				warnings.push(`${label} (old_slugs): „${old}“ ist schon als alte Adresse in ${owner} eingetragen.`);
+				add(p, 'old_slugs', 'contested', `„${old}“ ist schon als alte Adresse in ${owner} eingetragen.`);
 			} else if (currentSlugs.has(old)) {
-				warnings.push(
-					`${label} (old_slugs): „${old}“ ist die aktuelle Adresse eines anderen Beitrags und wird nicht weitergeleitet.`
+				add(
+					p,
+					'old_slugs',
+					'contested',
+					`„${old}“ ist die aktuelle Adresse eines anderen Beitrags und wird nicht weitergeleitet.`
 				);
 			} else {
-				oldSlugOwners.set(old, label);
-				bySlug.set(old, { status: p.status });
+				oldSlugOwners.set(old, labelOf(p));
+				statusBySlug.set(old, p.status);
 			}
 		}
 	}
 	for (const p of posts) {
-		const label = p.path || p.slug;
 		for (const rel of p.related ?? []) {
-			if (!bySlug.has(rel)) {
-				warnings.push(`${label} (related): Unbekannter Slug „${rel}“.`);
+			const target = statusBySlug.get(rel);
+			if (!target) add(p, 'related', 'unknown', `Unbekannter Slug „${rel}“.`);
+			else if (p.status === 'published' && target !== 'published') {
+				add(
+					p,
+					'related',
+					'unpublished',
+					`„${rel}“ ist nicht veröffentlicht (Status: ${target}) und wird nicht angezeigt.`
+				);
 			}
 		}
-		if (p.type === 'leitfaden') {
-			for (const stepSlug of p.meta?.steps ?? []) {
-				const target = bySlug.get(stepSlug);
-				if (!target) {
-					warnings.push(`${label} (steps): Unbekannter Schritt-Slug „${stepSlug}“.`);
-				} else if (p.status === 'published' && target.status !== 'published') {
-					warnings.push(
-						`${label} (steps): Schritt „${stepSlug}“ ist nicht veröffentlicht (Status: ${target.status}) und wird in der Leitfaden-Ansicht übersprungen.`
-					);
-				}
+		if (p.type !== 'leitfaden') continue;
+		for (const step of p.meta?.steps ?? []) {
+			const target = statusBySlug.get(step);
+			if (!target) add(p, 'steps', 'unknown', `Unbekannter Schritt-Slug „${step}“.`);
+			else if (p.status === 'published' && target !== 'published') {
+				add(
+					p,
+					'steps',
+					'unpublished',
+					`Schritt „${step}“ ist nicht veröffentlicht (Status: ${target}) und wird in der Leitfaden-Ansicht übersprungen.`
+				);
 			}
 		}
 	}
-	return warnings;
+	return problems;
+}
+
+/** Link problems as warnings of the Git sync, where links to unfinished posts are normal. */
+export function collectLinkWarnings(posts: LinkedRecord[]): string[] {
+	return findLinkProblems(posts)
+		.filter(({ field, kind }) => !(field === 'related' && kind === 'unpublished'))
+		.map(({ label, field, reason }) => `${label} (${field}): ${reason}`);
 }
 
 // ============================================================================

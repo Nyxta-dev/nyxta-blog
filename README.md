@@ -83,6 +83,12 @@ Mit `OPENROUTER_API_KEY` sucht „Fachbegriffe finden“ in der Werkzeugleiste n
 
 **Kosten und Datenschutz:** Jede Suche ist eine bezahlte Anfrage und zählt zu den 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen der Titel, der Text ohne Codeblöcke und die Namen der Glossareinträge, auch von Entwürfen.
 
+## Website prüfen
+
+„Website prüfen“ (Seitenleiste oder `Strg+K`) vergleicht alle Inhalte, nur die veröffentlichten oder den geöffneten Beitrag mit den gemeinsamen Regeln: Pflichtfelder, Slug, Titel, Kurzbeschreibung, Tags, Thema, Verknüpfungen, Quellen, Links im Text, Alternativtexte und Prüfintervall. Ein Klick auf einen Befund öffnet den Beitrag. Die Prüfung ändert nichts und braucht keinen API-Schlüssel. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, wird dieser geprüft und so benannt.
+
+„Externe Links prüfen“ ist ein eigener Schritt, weil der Server dafür fremde Adressen abruft. Er nutzt nur Links aus der Live-Version veröffentlichter Beiträge, höchstens 200 Adressen und 45 Sekunden je Lauf. Interne Adressen sind gesperrt, auch nach Weiterleitungen.
+
 ## MCP-Konnektor
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
@@ -91,7 +97,7 @@ Mit dem optionalen Parameter `suggestion` schlägt `add_comment` einen Ersatztex
 
 | Berechtigung | Werkzeuge |
 | --- | --- |
-| Nur Kommentare | `find_posts`, `get_post`, `list_comments`, `add_comment`, `reply_to_comment`, `set_comment_resolved`, `list_taxonomy`, `find_glossary_terms` |
+| Nur Kommentare | `find_posts`, `get_post`, `check_content`, `list_comments`, `add_comment`, `reply_to_comment`, `set_comment_resolved`, `list_taxonomy`, `find_glossary_terms` |
 | Kommentare sowie Glossar, Verknüpfungen, Themen und Tags | zusätzlich `create_glossary_term`, `update_glossary_term`, `link_posts`, `create_topic`, `set_post_topic`, `update_post_tags` |
 
 Neue Glossareinträge entstehen immer als Entwurf. Änderungen an veröffentlichten Beiträgen landen im Änderungsentwurf und werden erst im CMS veröffentlicht. Ein Alias wird nach dem Veröffentlichen in allen Beiträgen automatisch verlinkt, sehr allgemeine Wörter eignen sich deshalb nicht. Die Karte am Link zeigt Begriff, englischen Namen und Kurzdefinition als reinen Text.

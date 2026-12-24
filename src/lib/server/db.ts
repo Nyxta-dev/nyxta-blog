@@ -2249,6 +2249,22 @@ export async function deleteRepoAsset(assetPath: string): Promise<boolean> {
 	return (res.rowCount ?? 0) > 0;
 }
 
+/** Site paths of all stored files, without loading their content. */
+export async function listAssetPaths(): Promise<Set<string>> {
+	await ensureInitialized();
+	if (getDbMode() === 'local') {
+		const store = readLocalStore();
+		return new Set([
+			...store.repoAssets.map(({ path: assetPath }) => `/${assetPath}`),
+			...store.uploads.map(({ id }) => `/uploads/${id}`)
+		]);
+	}
+	const res = await getPool().query<{ path: string }>(
+		"SELECT '/' || path AS path FROM repo_assets UNION SELECT '/uploads/' || id FROM uploads"
+	);
+	return new Set(res.rows.map((row) => row.path));
+}
+
 // ============================================================================
 // Uploads & Backup/Restore (Issues #10, #13)
 // ============================================================================

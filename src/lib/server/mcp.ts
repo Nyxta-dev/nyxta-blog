@@ -17,6 +17,7 @@ import {
 } from './commentQuotes';
 import { additive, postId, readOnly, requirePost, result } from './mcpShared';
 import { registerTaxonomyTools } from './mcpTaxonomy';
+import { runSiteCheck } from './siteCheck';
 import {
 	addPostCommentReply,
 	countOpenCommentsByPost,
@@ -85,7 +86,7 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 		'get_post',
 		{
 			description:
-				'Liest den Markdown-Text eines Beitrags. Gibt es einen Änderungsentwurf, wird dessen Fassung geliefert.',
+				'Liest den Markdown-Text eines Beitrags samt Quellen und weiteren Angaben. Gibt es einen Änderungsentwurf, wird dessen Fassung geliefert.',
 			inputSchema: { post_id: postId },
 			annotations: readOnly
 		},
@@ -104,10 +105,26 @@ export function createMcpServer(token: ApiTokenRecord): McpServer {
 				topic: fields.topic,
 				tags: fields.tags,
 				related: fields.related,
+				sources: fields.sources,
 				meta: fields.meta,
 				body_md: fields.body_md
 			});
 		}
+	);
+
+	server.registerTool(
+		'check_content',
+		{
+			description:
+				'Prüft Beiträge gegen die Regeln des CMS (Pflichtfelder, Slug, Titel, Tags, Verknüpfungen, Quellen, Links, Bilder) und ändert nichts. Externe Links werden nicht abgerufen. Aufgeführt sind nur Beiträge mit Befunden.',
+			inputSchema: {
+				post_id: postId.optional().describe('Nur diesen Beitrag prüfen, ohne Angabe alle'),
+				only_published: z.boolean().optional().describe('Nur veröffentlichte Beiträge prüfen')
+			},
+			annotations: readOnly
+		},
+		async ({ post_id, only_published }) =>
+			result(await runSiteCheck({ postId: post_id, onlyPublished: only_published }))
 	);
 
 	server.registerTool(
