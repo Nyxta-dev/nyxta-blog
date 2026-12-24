@@ -120,7 +120,7 @@ export async function loadSectionOverview(
 	};
 }
 
-const findPost = async (slug: string, includeDrafts: boolean) =>
+export const findPost = async (slug: string, includeDrafts: boolean) =>
 	(await getPostBySlug(slug, includeDrafts)) ?? (await getPostByOldSlug(slug, includeDrafts));
 
 export async function loadContentDetail(options: {
