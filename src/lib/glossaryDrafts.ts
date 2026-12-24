@@ -34,6 +34,35 @@ export type GlossaryDraftResult =
 	| { created: CreatedGlossaryDraft }
 	| { problem: string; existing?: ExistingGlossaryEntry };
 
+/** A term Claude found in a post. `before` and `after` show where, everything else is unchecked. */
+export interface GlossarySuggestion {
+	term: string;
+	short: string;
+	aliases: string[];
+	before: string;
+	after: string;
+}
+
+export async function findGlossaryTerms(
+	postId: number,
+	text: { title: string; body_md: string },
+	signal?: AbortSignal
+): Promise<{ terms: GlossarySuggestion[] } | { problem: string }> {
+	try {
+		const res = await fetch(`/api/posts/${postId}/glossary-suggestions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(text),
+			signal
+		});
+		const out = await res.json().catch(() => ({}));
+		if (res.ok && Array.isArray(out.terms)) return { terms: out.terms };
+		return { problem: out.message || 'Claude konnte nicht antworten. Bitte später erneut versuchen.' };
+	} catch {
+		return { problem: 'Verbindung unterbrochen. Bitte erneut versuchen.' };
+	}
+}
+
 export async function createGlossaryDraft(form: GlossaryDraftForm): Promise<GlossaryDraftResult> {
 	const aliases = normalizeStringList(form.aliases);
 	try {
@@ -55,6 +84,16 @@ export async function createGlossaryDraft(form: GlossaryDraftForm): Promise<Glos
 		return {
 			problem: 'Verbindung unterbrochen. Bitte in der Liste prüfen, ob der Entwurf schon da ist.'
 		};
+	}
+}
+
+/** Creates the selected entries one by one, so each result is known even if a later one fails. */
+export async function createSelectedDrafts<T extends { selected: boolean; form: GlossaryDraftForm }>(
+	entries: T[],
+	onResult: (entry: T, result: GlossaryDraftResult) => void
+): Promise<void> {
+	for (const entry of entries.filter((e) => e.selected)) {
+		onResult(entry, await createGlossaryDraft(entry.form));
 	}
 }
 

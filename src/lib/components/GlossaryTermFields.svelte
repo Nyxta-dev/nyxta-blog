@@ -5,10 +5,12 @@
 	let {
 		form = $bindable(),
 		topics,
+		shortNote = '',
 		initialFocus = false
 	}: {
 		form: GlossaryDraftForm;
 		topics: TopicRecord[];
+		shortNote?: string;
 		/** Starts in the first field that still needs an answer. */
 		initialFocus?: boolean;
 	} = $props();
@@ -36,9 +38,11 @@
 			id="{uid}-short"
 			rows="3"
 			maxlength={MAX_SHORT_CHARS}
+			aria-describedby={shortNote ? `${uid}-short-note` : undefined}
 			data-initial-focus={initialFocus && !startAtTerm ? '' : undefined}
 			bind:value={form.short}
 		></textarea>
+		{#if shortNote}<p id="{uid}-short-note" class="note">{shortNote}</p>{/if}
 	</div>
 	<div class="pair">
 		<div class="field">
@@ -131,6 +135,13 @@
 		font-size: 12px;
 		line-height: 1.45;
 		color: var(--ink-muted);
+	}
+
+	.note {
+		font-size: 12px;
+		font-weight: 500;
+		line-height: 1.45;
+		color: var(--status-draft);
 	}
 
 	@media (max-width: 560px) {

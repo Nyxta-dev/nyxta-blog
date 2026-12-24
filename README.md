@@ -79,6 +79,10 @@ Im Editor ein Wort oder eine Wortgruppe markieren und „Ins Glossar“ wählen,
 
 Gibt es den Begriff schon, auch als Synonym, englischen Namen oder Entwurf, verlinkt der Dialog den vorhandenen Eintrag. Dafür gelten dieselben Prüfungen wie für `create_glossary_term` im MCP-Konnektor.
 
+Mit `OPENROUTER_API_KEY` sucht „Fachbegriffe finden“ in der Werkzeugleiste nach Begriffen, die im Glossar fehlen. Die Liste zeigt höchstens acht mit Fundstelle, Kurzdefinition und Synonymen. Einträge lassen sich bearbeiten, abwählen und gemeinsam als Entwürfe anlegen, veröffentlicht wird nichts. Definitionen und Synonyme sind ungeprüfte Vorschläge der KI. Der Server zeigt nur Begriffe ab drei Zeichen, die wörtlich im Beitrag stehen.
+
+**Kosten und Datenschutz:** Jede Suche ist eine bezahlte Anfrage und zählt zu den 30 pro Person und Stunde. An OpenRouter und den Modellanbieter gehen der Titel, der Text ohne Codeblöcke und die Namen der Glossareinträge, auch von Entwürfen.
+
 ## MCP-Konnektor
 
 Unter `https://<deine-domain>/mcp` arbeiten Claude und andere MCP-Clients über Streamable HTTP an Redaktions-Kommentaren, Glossar, Verknüpfungen, Themen und Tags. Beitragstexte ändern, veröffentlichen oder löschen kann der Konnektor nicht. Hat ein veröffentlichter Beitrag einen Änderungsentwurf, liest und kommentiert der Konnektor den Entwurf.
