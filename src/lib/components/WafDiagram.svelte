@@ -110,9 +110,9 @@
 
 	.diagram-note {
 		margin: 0;
-		padding: 10px 16px;
+		padding: var(--space-3) var(--space-4);
 		border-top: 1px solid var(--line-hairline);
-		font-size: 13px;
+		font-size: var(--text-sm);
 		line-height: 1.45;
 		color: var(--ink-muted);
 		text-wrap: pretty;

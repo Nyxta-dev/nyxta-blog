@@ -1,13 +1,13 @@
 # DESIGN.md — nyxta.dev (Schweizer Redaktions-Raster)
 
-Design contract locked to Figma file [`nyxta.dev — Blog & Minimal CMS`](https://www.figma.com/design/ejlrGBHZioqPgYXujy9Pd2). Every public page and CMS view shares this single system.
+Design contract locked to Figma file [`nyxta.dev — Blog & Minimal CMS`](https://www.figma.com/design/ejlrGBHZioqPgYXujy9Pd2). Every public page and CMS view shares this single system. The page grid, the type scale, and the layout of public pages below are newer than the Figma file (December 2026); where they differ, this document wins.
 
 ## Direction
 
 - **Product:** Public technical blog on `nyxta.dev` written by Cedric & Tom, paired with a minimal built-in Notion-style Markdown CMS at `/cms` (Nyxta OIDC only).
 - **Character:** Factual, typographic, crisp-as-print.
 - **World:** Swiss technical journals and specification sheets — pure white paper, deep print ink, hairline rules, and one cobalt/ultramarine press accent.
-- **Signature:** Chronological issue numbers (`#01`, `#02`, …) set in a dedicated left gutter + a single `2px` ultramarine signature rule (`#0040C1`) at the masthead top, active navigation indicator, reading progress bar, and active CMS rail.
+- **Signature:** Chronological issue numbers (`#01`, `#02`, …) set in a dedicated left gutter + a single `2px` ultramarine signature rule (`#0040C1`) at the masthead top, active navigation indicator, active entry in contents and topic lists, reading progress bar, and active CMS rail.
 
 ## Colors
 
@@ -59,15 +59,42 @@ Without a saved choice the site follows `prefers-color-scheme`; the theme toggle
 
 Self-hosted via `@fontsource` (`latin` + `latin-ext` subsets only, zero external font requests):
 
-- **Primary Family (UI, Display & Editorial Prose):** `Montserrat` (`400`, `400-italic`, `500`, `600`, `700`) — tight negative tracking (`-0.025em`) on `>= 28px` headings (`text-wrap: balance`), `16.5px / 1.72` long-form prose (`680px` measure, `text-wrap: pretty`), and `tabular-nums` for metadata, dates, and counters.
+- **Primary Family (UI, Display & Editorial Prose):** `Montserrat` (`400`, `400-italic`, `500`, `600`, `700`) — tight negative tracking (`-0.025em`) on page titles (`text-wrap: balance`), `17px / 1.7` long-form prose (`680px` measure, `text-wrap: pretty`, hyphenated on public pages but never in the editor), and `tabular-nums` for metadata, dates, and counters.
 - **Code Only:** `IBM Plex Mono` (`400`, `500`) — exclusively inside `<pre>`, `<code>` blocks, and the raw Markdown editor textarea.
+- **Reading rhythm:** A heading belongs to the text below it. Space above / below: `h2` `64 / 12px` (`48 / 12px` on phones), `h3` `40 / 12px`, `h4` `32 / 8px`; `24px` between paragraphs.
+
+Public pages use only these steps (`--text-*` in `src/app.css`):
+
+| Token | Size | Use |
+|---|---|---|
+| `--text-xs` | `12px` | Tags, captions, field labels, notes in the gutter |
+| `--text-sm` | `13px` | Navigation, facts, buttons, text in the right column |
+| `--text-md` | `15px` | Excerpts, page decks, headings in the right column |
+| `--text-lg` | `17px` | Prose, `h4`, glossary terms |
+| `--text-xl` | `20px` | Titles in lists, headings on the axis, article deck, `h3`, quotes |
+| `--text-2xl` | `24px` | `h2` in prose, glossary letters |
+| `--text-3xl` | `24–32px` | First post on the frontpage |
+| `--text-4xl` | `28–44px` | Page title (`h1`) |
+
+## Page Grid
+
+- `1280px` page. An `88px` left gutter holds numbers, labels, and counts. Every title and text starts on one axis behind it, `112px` from the page edge. A right column takes a third of the page.
+- Below `961px` the right column moves under the text and keeps the axis. Below `721px` the gutter folds into one line above the title. An article keeps its right column down to `1081px`.
+- Global classes in `src/app.css`: `.axis-page`, `.axis-split` (main and right column), `.axis-row` with `.axis-gutter` and `.axis-body`, `.axis-aside`.
+- Targets are at least `24px` high and `36–44px` on touch. Links in running text are exempt.
+- An active entry carries the `2px` accent rule, never color alone: in dark mode the accent is close to the ink.
 
 ## Components
 
-- **Masthead & Footer (`src/lib/components/Masthead.svelte`, `src/lib/components/Footer.svelte`):** `2px` ultramarine top rule, Nyxta wordmark, public library nav (`Beiträge`, `Use Cases`, `Regeln`, `Vorlagen`, `Leitfäden`, `Glossar`, `Suche`, `Über`), theme toggle, and signed-in-only `Redaktion` shortcut (`Kontakt`, `RSS-Feed`, `Partnerhinweise`, `Impressum`, `Datenschutz` remain in the footer).
-- **Editorial Frontpage & Library Sections (`src/routes/+page.svelte`, `src/lib/components/SectionOverview.svelte`, `src/routes/suche/+page.svelte`):** Two-column Swiss opening band with section directory (`/posts`, `/glossar`, `/use-cases`, `/regeln`, `/vorlagen`, `/leitfaden`), unified issue-gutter stream, URL-backed filter forms (working without JS) for Topic, Folder, Tag, Type, and MITRE ATT&CK, and clean empty states.
-- **Glossary Index (`src/lib/components/GlossaryOverview.svelte`):** Letter in the `92px` left gutter, term and English name beside the short definition, stacked below `720px`. The sticky letter bar is one `52px` row that scrolls sideways when it does not fit. Letters without entries are lighter, not underlined, and not links.
-- **Content Detail (`src/lib/components/ContentDetail.svelte`):** Left-aligned `680px` editorial axis paired with sticky right-margin TOC (`Inhalt`), type-specific spec sheet, "Zuletzt geprüft am" date, Compliance "keine Rechtsberatung" callout, guided `leitfaden` step view with accessible progress bar, glossary auto-links, "Verwandte Inhalte" & "Wird erwähnt in" backlinks, license footer, and optional `ai_assist` transparency note.
+- **Masthead & Footer (`src/lib/components/Masthead.svelte`, `src/lib/components/Footer.svelte`):** `2px` ultramarine top rule, Nyxta wordmark, public library nav (`Beiträge`, `Use Cases`, `Regeln`, `Vorlagen`, `Leitfäden`, `Glossar`, `Suche`, `Über`), theme toggle, and signed-in-only `Redaktion` shortcut. The footer repeats the page grid with three groups: Bibliothek (`Suche`, `RSS-Feed`, `llms.txt`), Projekt (`Über nyxta.dev`, `Kontakt`, `GitHub`, `Nyxta Portal`, `Redaktion`), and Rechtliches (`Impressum`, `Datenschutz`, `Partnerhinweise`).
+- **Page Head (`src/lib/components/PageHead.svelte`):** Title on the axis, deck in the right column, strong rule below. Used by frontpage, sections, glossary, search, and contact.
+- **Entry Row (`src/lib/components/EntryRow.svelte`, texts and links from `src/lib/entries.ts`):** The shared list element of public pages, from the frontpage to guide steps and related content; only the glossary index has its own. Issue number or label in the gutter, title, excerpt, one quiet line of facts (topic, folder, fields of the type, author, date, reading time). Tags and techniques are the only boxed elements. The whole row opens the entry. `wide` moves the facts into the right column, `lead` sets the first post of the frontpage larger, with its cover.
+- **Filter Bar (`src/lib/components/FilterBar.svelte`, `src/lib/filters.ts`):** URL-backed form that works without JS. Keyword and main filters stay visible, the others stand behind „Weitere Filter“, the count stands in the gutter, and each active filter is a tag that removes itself.
+- **Editorial Frontpage & Library Sections (`src/routes/+page.svelte`, `src/lib/components/SectionOverview.svelte`, `src/routes/suche/+page.svelte`):** Page head, then one stream of entry rows, newest first. The frontpage keeps sections (when several are visible), topics, tags, RSS, and Markdown access in the right column. Filters for Topic, Folder, Tag, Type, and MITRE ATT&CK, and clean empty states.
+- **Glossary Index (`src/lib/components/GlossaryOverview.svelte`):** Letter in the left gutter, term and English name beside the short definition, stacked below `721px`. The sticky letter bar is one `52px` row that scrolls sideways when it does not fit. Letters without entries are lighter, not underlined, and not links.
+- **Content Detail (`src/lib/components/ContentDetail.svelte`):** Section and issue number in the gutter, title, deck, one line of facts (including "Zuletzt geprüft am"), tags, and the Compliance "keine Rechtsberatung" callout, then `680px` prose on the axis. The right column holds the type-specific spec sheet (`SpecSheet.svelte`, `Eigenschaften`), the contents (`Inhalt`), which stay visible while reading, and the copy buttons. Below `1081px` the contents become a bar at the top edge that names the current heading and opens as an overlay (`TocBar.svelte`; it only sticks once JavaScript can close it). After the text: sources, "Verwandte Inhalte", "Wird erwähnt in", the newer and older entry with title and excerpt, license, and optional `ai_assist` transparency note. Guided `leitfaden` step view with accessible progress bar, glossary auto-links.
+- **Drawings (`src/lib/components/CoverImage.svelte`, `.prose-figure--drawing`):** Stand on the paper without a CSS frame, because a drawing made on an Excalidraw frame brings its own outline. Only thumbnails in the CMS inspector keep a box.
+- **Text Page (`src/lib/components/TextPage.svelte`):** Title and prose on the axis for `/about`, `/impressum`, `/datenschutz`, and `/partnerhinweise`.
 - **Glossary Card (`src/lib/components/GlossaryCard.svelte`):** Opens at a glossary auto-link (body ink, dotted accent underline). At most `320px` wide, hairline border, `--radius-md`, `--shadow-popover`: term, English name, short definition, and `Zum Glossar`. Sits below the link or flips above it, keeps `16px` to the viewport edge, and never prints.
 - **Minimal CMS (`src/routes/cms/+page.svelte`, `src/routes/cms/login/+page.svelte`):** Nyxta OIDC-only login card (`420px`), `304px` hierarchical folder + post sidebar (off-canvas drawer `<960px`) with Git-Sync status, Tiptap Notion-style block editor + raw Markdown + `680px` live preview, unsaved-changes guard + `localStorage` draft recovery, and two-step destructive confirmations inside `Details`.
 

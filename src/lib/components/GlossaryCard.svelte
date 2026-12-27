@@ -119,21 +119,20 @@
 	}
 
 	.card-term {
-		font-size: 14.5px;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.35;
 		color: var(--ink-primary);
 	}
 
 	.card-en {
-		margin-top: 2px;
-		font-size: 12.5px;
+		font-size: var(--text-sm);
 		color: var(--ink-muted);
 	}
 
 	.card-short {
 		margin-top: var(--space-2);
-		font-size: 13.5px;
+		font-size: var(--text-sm);
 		line-height: 1.55;
 		color: var(--ink-secondary);
 	}
@@ -141,8 +140,9 @@
 	.card-link {
 		display: inline-flex;
 		align-items: center;
+		min-height: 24px;
 		margin-top: var(--space-2);
-		font-size: 13px;
+		font-size: var(--text-sm);
 		font-weight: 500;
 		color: var(--accent);
 		text-decoration: underline;

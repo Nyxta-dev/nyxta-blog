@@ -27,7 +27,7 @@
 <style>
 	.cover {
 		overflow: hidden;
-		border: 1px solid var(--cover-border, var(--line-hairline));
+		border: 1px solid var(--line-hairline);
 		border-radius: var(--radius-md);
 		background-color: var(--bg-subtle);
 	}
@@ -44,10 +44,18 @@
 		max-height: 280px;
 	}
 
-	/* Draw snapshots have transparent paper. Keep the entire diagram, including edge labels. */
+	/* Draw snapshots have transparent paper. Keep the entire diagram, including edge labels.
+	   They stand on the page without a box, because a drawing often brings its own outline. */
 	.drawing {
+		border: 0;
+		border-radius: 0;
+		background-color: transparent;
+	}
+
+	.drawing.compact {
 		padding: min(3%, var(--space-5));
-		background-color: var(--bg-page);
+		border: 1px solid var(--line-hairline);
+		border-radius: var(--radius-md);
 	}
 
 	.drawing img {

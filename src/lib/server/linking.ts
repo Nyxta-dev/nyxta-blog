@@ -5,6 +5,7 @@ export interface LinkedPostSummary {
 	slug: string;
 	title: string;
 	type: Post['type'];
+	issue_number: Post['issue_number'];
 	topic: string;
 	excerpt: string;
 	short?: string;
@@ -17,6 +18,7 @@ function toSummary(post: Post): LinkedPostSummary {
 		slug: post.slug,
 		title: post.title,
 		type: post.type,
+		issue_number: post.issue_number,
 		topic: post.topic,
 		excerpt: post.excerpt || post.meta?.short || '',
 		short: post.meta?.short,

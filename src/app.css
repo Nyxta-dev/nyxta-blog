@@ -77,6 +77,16 @@
 	--font-serif: var(--font-display);
 	--font-mono: 'IBM Plex Mono', 'Plex Mono Fallback', ui-monospace, Consolas, monospace;
 
+	/* Type scale: public pages use only these steps */
+	--text-xs: 12px;
+	--text-sm: 13px;
+	--text-md: 15px;
+	--text-lg: 17px;
+	--text-xl: 20px;
+	--text-2xl: 24px;
+	--text-3xl: clamp(24px, 18px + 1vw, 32px);
+	--text-4xl: clamp(28px, 22px + 1.6vw, 44px);
+
 	/* Spacing (4px base grid) */
 	--space-1: 4px;
 	--space-2: 8px;
@@ -97,6 +107,13 @@
 	/* Layout */
 	--container-max: 1280px;
 	--prose-max: 680px;
+	--wrap-pad: 48px;
+	/* Numbers and labels sit in the gutter, all text starts on the axis behind it */
+	--gutter: 88px;
+	--gutter-gap: 24px;
+	--axis: calc(var(--gutter) + var(--gutter-gap));
+	/* Right column, a third of the page */
+	--aside-col: max(280px, calc((100% - 48px) / 3));
 	--ease: cubic-bezier(0.22, 1, 0.36, 1);
 
 	color-scheme: light;
@@ -274,8 +291,198 @@ textarea {
 	width: 100%;
 	max-width: calc(var(--container-max) + 96px);
 	margin: 0 auto;
-	padding-left: var(--space-12);
-	padding-right: var(--space-12);
+	padding-left: var(--wrap-pad);
+	padding-right: var(--wrap-pad);
+}
+
+/* Page grid: gutter, one text axis, right column in the ratio 8:4 */
+.axis-page {
+	padding-top: var(--space-12);
+	padding-bottom: 80px;
+}
+
+.axis-split {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--aside-col);
+	column-gap: var(--space-12);
+}
+
+.axis-row {
+	display: grid;
+	grid-template-columns: var(--gutter) minmax(0, 1fr);
+	column-gap: var(--gutter-gap);
+	align-items: baseline;
+}
+
+.axis-body {
+	grid-column: 2;
+	min-width: 0;
+}
+
+.axis-aside {
+	min-width: 0;
+	padding-left: var(--space-10);
+}
+
+/* The value lines up with the first line of text beside it, the note stands below it. */
+.axis-gutter {
+	display: grid;
+	justify-items: start;
+	font-size: var(--text-sm);
+	font-weight: 500;
+	line-height: 1.5;
+	font-variant-numeric: tabular-nums;
+	color: var(--accent);
+}
+
+.axis-gutter a {
+	line-height: 24px;
+}
+
+.axis-gutter a:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.axis-value {
+	grid-row: 1;
+}
+
+.axis-note {
+	grid-row: 2;
+	font-size: var(--text-xs);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.axis-title {
+	font-size: var(--text-4xl);
+	font-weight: 600;
+	line-height: 1.1;
+	letter-spacing: -0.025em;
+	color: var(--ink-primary);
+}
+
+/* Heading of a part on the axis, and of a block in the right column */
+.axis-heading {
+	font-size: var(--text-xl);
+	font-weight: 600;
+	line-height: 1.3;
+	letter-spacing: -0.015em;
+}
+
+.aside-heading {
+	margin-bottom: var(--space-2);
+	font-size: var(--text-md);
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+.axis-deck {
+	font-size: var(--text-md);
+	line-height: 1.6;
+	color: var(--ink-secondary);
+	text-wrap: pretty;
+}
+
+.plain-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* One quiet line of facts: SOC · Tom Wieczorek · 23. Dez. 2026 · 16 Min.
+   A dot belongs to the fact behind it, and the clip hides it where a new line starts. */
+.facts {
+	display: flex;
+	flex-wrap: wrap;
+	margin: 0 0 0 calc(-1 * var(--space-5));
+	padding: 0;
+	clip-path: inset(-4px -4px -4px var(--space-4));
+	list-style: none;
+	font-size: var(--text-sm);
+	line-height: 24px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-muted);
+}
+
+.facts li {
+	position: relative;
+	padding-left: var(--space-5);
+}
+
+.facts li::before {
+	content: '·';
+	content: '·' / '';
+	position: absolute;
+	left: var(--space-2);
+	color: var(--line-control);
+}
+
+.facts a {
+	display: inline-block;
+	font-weight: 500;
+	color: var(--ink-primary);
+}
+
+.facts a:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+/* The only boxed element in lists: a tag or technique that filters */
+.label-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 24px;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--line-hairline);
+	border-radius: var(--radius-xs);
+	background-color: var(--bg-subtle);
+	font-size: var(--text-xs);
+	line-height: 1.3;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-secondary);
+	transition:
+		border-color 140ms var(--ease),
+		color 140ms var(--ease);
+}
+
+.label-chip:hover {
+	border-color: var(--ink-muted);
+	color: var(--ink-primary);
+}
+
+.label-chip--accent {
+	border-color: var(--accent);
+	background-color: var(--accent-soft);
+	color: var(--accent);
+}
+
+.label-chip--accent:hover {
+	border-color: var(--accent-hover);
+	color: var(--accent-hover);
+}
+
+.chip-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* Chevron for selects and disclosure rows, drawn in the text color so it follows the theme */
+.chevron::after {
+	content: '';
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: translateY(-2px) rotate(45deg);
 }
 
 /* Buttons */
@@ -416,9 +623,10 @@ button.topic-tag:hover {
 /* Editorial Prose (Montserrat long-form reading) */
 .prose {
 	font-family: var(--font-display);
-	font-size: 16.5px;
-	line-height: 1.72;
+	font-size: var(--text-lg);
+	line-height: 1.7;
 	color: var(--ink-primary);
+	overflow-wrap: break-word;
 }
 
 .prose > * + * {
@@ -432,9 +640,9 @@ button.topic-tag:hover {
 }
 
 .prose h2 {
-	margin-top: var(--space-10);
+	margin-top: var(--space-16);
 	font-family: var(--font-display);
-	font-size: 24px;
+	font-size: var(--text-2xl);
 	font-weight: 600;
 	line-height: 1.25;
 	letter-spacing: -0.015em;
@@ -442,27 +650,40 @@ button.topic-tag:hover {
 }
 
 .prose h3 {
-	margin-top: var(--space-8);
+	margin-top: var(--space-10);
 	font-family: var(--font-display);
-	font-size: 19px;
+	font-size: var(--text-xl);
 	font-weight: 600;
 	line-height: 1.3;
 	color: var(--ink-primary);
 }
 
 .prose h4 {
-	margin-top: var(--space-6);
+	margin-top: var(--space-8);
 	font-family: var(--font-display);
-	font-size: 16px;
+	font-size: var(--text-lg);
 	font-weight: 600;
 	line-height: 1.35;
 	color: var(--ink-primary);
 }
 
+/* A heading belongs to the text below it, so the gap above is several times the gap below. */
+.prose > :is(h2, h3) + * {
+	margin-top: var(--space-3);
+}
+
+.prose > h4 + * {
+	margin-top: var(--space-2);
+}
+
+.prose > :first-child {
+	margin-top: 0;
+}
+
 .prose .heading-anchor {
-	margin-left: 8px;
-	font-family: var(--font-mono);
-	font-size: 0.78em;
+	margin-left: var(--space-1);
+	padding: 3px var(--space-1);
+	font-size: var(--text-md);
 	font-weight: 400;
 	color: var(--ink-muted);
 	text-decoration: none;
@@ -527,7 +748,7 @@ button.topic-tag:hover {
 	border: 1px solid var(--line-control);
 	border-radius: var(--radius-xs);
 	font-family: var(--font-display);
-	font-size: 10.5px;
+	font-size: var(--text-xs);
 	font-weight: 500;
 	line-height: 1;
 	color: var(--ink-muted);
@@ -566,7 +787,7 @@ button.topic-tag:hover {
 
 .prose code {
 	font-family: var(--font-mono);
-	font-size: 0.84em;
+	font-size: var(--text-md);
 	padding: 2px 5px;
 	border-radius: var(--radius-xs);
 	background-color: var(--bg-subtle);
@@ -577,8 +798,8 @@ button.topic-tag:hover {
 	padding: var(--space-2) 0 var(--space-2) var(--space-5);
 	border-left: 2px solid var(--accent); /* avoid-ai-design-ignore: K4 */
 	font-family: var(--font-serif);
-	font-size: 19px;
-	line-height: 1.58;
+	font-size: var(--text-xl);
+	line-height: 1.55;
 	color: var(--ink-primary);
 	text-wrap: pretty;
 }
@@ -600,7 +821,7 @@ button.topic-tag:hover {
 	min-width: 480px;
 	border-collapse: collapse;
 	font-family: var(--font-display);
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 1.5;
 }
 
@@ -625,7 +846,12 @@ button.topic-tag:hover {
 
 .prose td code,
 .prose th code {
+	font-size: var(--text-sm);
 	white-space: nowrap;
+}
+
+.prose :is(h2, h3, h4) code {
+	font-size: inherit;
 }
 
 .prose .prose-figure {
@@ -644,16 +870,12 @@ button.topic-tag:hover {
 .prose .prose-figure figcaption {
 	margin-top: var(--space-2);
 	font-family: var(--font-display);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	color: var(--ink-muted);
 }
 
-.prose .prose-figure--drawing .drawing-frame {
-	padding: var(--space-5);
-	border-radius: var(--radius-md);
-	border: 1px solid var(--line-hairline);
-	background-color: var(--bg-page);
-}
+/* Drawings are transparent and stand on the paper without a box: a drawing made on an
+   Excalidraw frame brings its own outline, a second one around it would double it. */
 
 .prose .prose-figure--drawing .drawing-frame img {
 	width: auto;
@@ -684,7 +906,7 @@ button.topic-tag:hover {
 	padding: 8px 14px;
 	border-bottom: 1px solid var(--line-hairline);
 	font-family: var(--font-mono);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	color: var(--ink-muted);
 }
 
@@ -696,7 +918,7 @@ button.topic-tag:hover {
 
 .prose .code-frame-lang {
 	font-family: var(--font-display);
-	font-size: 11px;
+	font-size: var(--text-xs);
 	color: var(--ink-muted);
 }
 
@@ -707,7 +929,7 @@ button.topic-tag:hover {
 	border-radius: var(--radius-xs);
 	background-color: var(--bg-page);
 	font-family: var(--font-display);
-	font-size: 11.5px;
+	font-size: var(--text-xs);
 	font-weight: 500;
 	color: var(--ink-secondary);
 	cursor: pointer;
@@ -740,7 +962,7 @@ button.topic-tag:hover {
 	border: 0;
 	background: none;
 	font-family: var(--font-mono);
-	font-size: 13px;
+	font-size: var(--text-sm);
 	line-height: 1.62;
 	color: var(--ink-primary);
 }
@@ -764,6 +986,23 @@ button.topic-tag:hover {
 	color: var(--status-draft);
 }
 
+/* Long German words: hyphenated where the browser can, broken where it cannot.
+   Public pages only, because the CMS editor shares .prose and must not hyphenate while typing. */
+.site-shell .prose {
+	-webkit-hyphens: auto;
+	hyphens: auto;
+	hyphenate-limit-chars: 10 4 4;
+}
+
+.site-shell .prose :is(h2, h3, h4, code, pre, th) {
+	-webkit-hyphens: manual;
+	hyphens: manual;
+}
+
+.site-shell :is(h1, h2, h3) {
+	overflow-wrap: break-word;
+}
+
 @media (hover: none), (pointer: coarse) {
 	.prose .heading-anchor {
 		opacity: 0.65;
@@ -772,12 +1011,60 @@ button.topic-tag:hover {
 		min-height: 36px;
 		padding: 0 12px;
 	}
+	.label-chip {
+		min-height: 36px;
+		padding: 0 var(--space-3);
+	}
+	.site-shell .btn {
+		min-height: 44px;
+	}
 }
 
 @media (max-width: 960px) {
-	.wrap {
-		padding-left: var(--space-5);
-		padding-right: var(--space-5);
+	:root {
+		--wrap-pad: 20px;
+	}
+	.axis-split {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: var(--space-5);
+	}
+	.axis-aside {
+		padding-left: var(--axis);
+	}
+}
+
+@media (max-width: 720px) {
+	.axis-aside {
+		padding-left: 0;
+	}
+	.axis-page {
+		padding-top: var(--space-8);
+		padding-bottom: var(--space-16);
+	}
+	.axis-row {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: var(--space-1);
+	}
+	.axis-body {
+		grid-column: 1;
+	}
+	/* The gutter folds into one line above the text: "Beiträge #02", "Schweregrad Hoch" */
+	.axis-gutter {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+	}
+	.axis-note {
+		font-size: var(--text-sm);
+	}
+	.prose h2 {
+		margin-top: var(--space-12);
+	}
+	.site-shell :is(h1, h2, h3),
+	.site-shell .prose :is(h2, h3) {
+		-webkit-hyphens: auto;
+		hyphens: auto;
+		hyphenate-limit-chars: 12 5 5;
 	}
 }
 
@@ -805,6 +1092,7 @@ button.topic-tag:hover {
 		--line-hairline: #cccccc;
 		--line-strong: #000000;
 		--accent: #003196;
+		--axis: 0px;
 	}
 
 	.skip-link,
@@ -814,8 +1102,7 @@ button.topic-tag:hover {
 	.byline-actions,
 	.code-copy-btn,
 	.article-nav,
-	.article-signoff,
-	.art-nav-home-row,
+	.guide-step-nav,
 	.toc-desktop,
 	.toc-mobile,
 	.heading-anchor {
@@ -825,6 +1112,16 @@ button.topic-tag:hover {
 	.drawing-frame img,
 	.drawing img {
 		filter: none !important;
+	}
+
+	.axis-row,
+	.axis-split {
+		display: block;
+	}
+
+	.axis-gutter {
+		display: flex;
+		gap: 6px;
 	}
 
 	.wrap {
