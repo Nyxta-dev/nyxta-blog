@@ -48,7 +48,7 @@
 		label="Bibliothek durchsuchen"
 		query={data.activeQuery}
 		queryLabel="Suchbegriff"
-		placeholder="z. B. CrowdSec, T1059, Sysmon, Incident Response …"
+		placeholder="z. B. CrowdSec, T1059, Sysmon"
 		{fields}
 		primary={['type', 'topic']}
 		submit="Suchen"

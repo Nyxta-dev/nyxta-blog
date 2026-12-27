@@ -625,7 +625,7 @@
 				<p>
 					Veröffentlicht im Thema
 					<a href={filterHref('/suche', 'topic', post.topic)}>{post.topic}</a>. Neue Inhalte per
-					<a href="/#rss">RSS-Feed</a> abonnieren.
+					<a href="/#rss" class="feed-link">RSS-Feed</a> abonnieren.
 				</p>
 			{/if}
 			{#if post.ai_assist}
@@ -857,6 +857,10 @@
 		overflow-wrap: anywhere;
 	}
 
+	.article-signoff .feed-link {
+		white-space: nowrap;
+	}
+
 	.article-nav .plain-list {
 		margin-bottom: var(--space-5);
 		border-bottom: 1px solid var(--line-hairline);
@@ -951,6 +955,11 @@
 		.after,
 		.article-signoff {
 			margin-top: var(--space-12);
+		}
+
+		/* The three buttons share one row from 360px on. */
+		.byline-actions .btn {
+			padding-inline: var(--space-2);
 		}
 
 		.guide-step-nav .btn {
