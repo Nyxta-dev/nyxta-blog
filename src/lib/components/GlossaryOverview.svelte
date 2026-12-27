@@ -1,5 +1,9 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import FilterBar from '#lib/components/FilterBar.svelte';
+	import PageHead from '#lib/components/PageHead.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
+	import { countLabel } from '#lib/entries';
 	import type { SectionConfig } from '#lib/contentModel';
 	import type { GlossaryGroup } from '#lib/glossaryIndex';
 	import type { PublicSession } from '#lib/server/auth';
@@ -37,89 +41,48 @@
 	section={sectionHidden ? undefined : section}
 />
 
-<div class="wrap section-shell">
-	{#if sectionHidden}
-		<div class="section-hidden-banner" role="status">
-			<span>
-				<strong>Redaktionsvorschau:</strong> Der Bereich „{section.label}“ ist aktuell für Besucher
-				ausgeblendet und kann im <a href="/cms">CMS unter Bereiche</a> aktiviert werden.
-			</span>
-		</div>
-	{/if}
-
-	<header class="section-head">
-		<div class="section-head-main">
-			<h1 class="section-title">{section.label}</h1>
-			<p class="section-desc">{section.description}</p>
-		</div>
-		<div class="section-count mono">
-			{#if hasActiveFilter}
-				{count} von {totalInSection} {totalInSection === 1 ? 'Begriff' : 'Begriffen'}
-			{:else}
-				{count} {count === 1 ? 'Begriff' : 'Begriffe'}
-			{/if}
-		</div>
-	</header>
+<div class="wrap axis-page">
+	<PageHead title={section.label} deck={section.description} hidden={sectionHidden} />
 
 	{#if totalInSection === 0}
-		<div class="empty-state">
-			<h2>{section.emptyHeadline}</h2>
-			<p>{section.emptyText}</p>
-			<div class="empty-actions">
-				<a href="/" class="btn btn--secondary">Zur Startseite</a>
+		<EmptyState title={section.emptyHeadline} text={section.emptyText}>
+			<a href="/" class="btn btn--secondary">Zur Startseite</a>
+			{#if session}
+				<a href="/cms" class="btn btn--secondary">Im CMS anlegen</a>
+			{/if}
+		</EmptyState>
+	{:else}
+		<FilterBar
+			action={section.path}
+			label="Glossar filtern"
+			query={activeQuery}
+			queryLabel="Suche"
+			placeholder="Begriff, Synonym oder englischer Name"
+			fields={[
+				{
+					name: 'topic',
+					label: 'Thema',
+					value: activeTopic,
+					all: 'Alle Themen',
+					options: topics.map((t) => ({ value: t.topic, label: t.topic, count: t.count }))
+				}
+			]}
+			active={hasActiveFilter}
+			count={countLabel(count, totalInSection, hasActiveFilter, 'Begriff', 'Begriffe')}
+		/>
+
+		{#if count === 0}
+			<EmptyState
+				title="Keine Begriffe gefunden"
+				text={activeQuery
+					? `Zu „${activeQuery}“ steht hier noch nichts. Prüfe die Schreibweise oder zeige alle Begriffe.`
+					: 'Für diese Auswahl ist noch kein Begriff veröffentlicht.'}
+			>
+				<a href={section.path} class="btn btn--primary">Alle Begriffe zeigen</a>
 				{#if session}
 					<a href="/cms" class="btn btn--secondary">Im CMS anlegen</a>
 				{/if}
-			</div>
-		</div>
-	{:else}
-		<form class="filter-bar" method="GET" action={section.path} aria-label="Glossar filtern">
-			<div class="filter-field">
-				<label for="g-q">Suche</label>
-				<input
-					id="g-q"
-					type="search"
-					name="q"
-					value={activeQuery}
-					placeholder="Begriff, Synonym oder englischer Name"
-				/>
-			</div>
-
-			<div class="filter-field">
-				<label for="g-topic">Thema</label>
-				<select id="g-topic" name="topic">
-					<option value="">Alle Themen</option>
-					{#each topics as t (t.topic)}
-						<option value={t.topic} selected={activeTopic.toLowerCase() === t.topic.toLowerCase()}>
-							{t.topic} ({t.count})
-						</option>
-					{/each}
-				</select>
-			</div>
-
-			<div class="filter-actions">
-				<button type="submit" class="btn btn--primary">Filtern</button>
-				{#if hasActiveFilter}
-					<a href={section.path} class="btn btn--secondary">Zurücksetzen</a>
-				{/if}
-			</div>
-		</form>
-
-		{#if count === 0}
-			<div class="empty-state">
-				<h2>Keine Begriffe gefunden</h2>
-				<p>
-					{activeQuery
-						? `Zu „${activeQuery}“ steht hier noch nichts. Prüfe die Schreibweise oder zeige alle Begriffe.`
-						: 'Für diese Auswahl ist noch kein Begriff veröffentlicht.'}
-				</p>
-				<div class="empty-actions">
-					<a href={section.path} class="btn btn--primary">Alle Begriffe zeigen</a>
-					{#if session}
-						<a href="/cms" class="btn btn--secondary">Im CMS anlegen</a>
-					{/if}
-				</div>
-			</div>
+			</EmptyState>
 		{:else}
 			<div class="index">
 				<nav class="letter-bar" aria-label="Zum Buchstaben springen">
@@ -135,9 +98,9 @@
 				</nav>
 
 				{#each groups.filter((g) => g.entries.length > 0) as group (group.id)}
-					<section id={group.id} class="group">
+					<section id={group.id} class="axis-row group">
 						<h2 class="group-letter">{group.letter}</h2>
-						<dl>
+						<dl class="axis-body">
 							{#each group.entries as entry (entry.slug)}
 								<div class="entry">
 									<dt>
@@ -158,131 +121,6 @@
 </div>
 
 <style>
-	.section-shell {
-		padding-top: var(--space-8);
-		padding-bottom: 80px;
-	}
-
-	.section-hidden-banner {
-		margin-bottom: var(--space-5);
-		padding: 10px 14px;
-		border: 1px solid var(--line-control);
-		border-left: 3px solid var(--accent);
-		border-radius: var(--radius-xs);
-		background-color: var(--accent-soft);
-		font-size: 13px;
-		color: var(--ink-primary);
-	}
-
-	.section-hidden-banner a {
-		color: var(--accent);
-		text-decoration: underline;
-	}
-
-	.section-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: var(--space-6);
-		padding-bottom: var(--space-6);
-		border-bottom: 1px solid var(--line-strong);
-	}
-
-	.section-head-main {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-		max-width: 66ch;
-	}
-
-	.section-title {
-		font-size: clamp(28px, 3vw, 38px);
-		font-weight: 600;
-		letter-spacing: -0.025em;
-		line-height: 1.1;
-	}
-
-	.section-desc {
-		font-size: 15.5px;
-		line-height: 1.6;
-		color: var(--ink-secondary);
-	}
-
-	.section-count {
-		font-size: 13px;
-		color: var(--ink-muted);
-	}
-
-	.filter-bar {
-		display: grid;
-		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
-		gap: var(--space-3);
-		align-items: end;
-		padding: var(--space-5) 0;
-	}
-
-	.filter-field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-
-	.filter-field label {
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--ink-muted);
-	}
-
-	.filter-field input,
-	.filter-field select {
-		width: 100%;
-		height: 36px;
-		padding: 0 10px;
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius-sm);
-		background-color: var(--bg-page);
-		font-size: 13px;
-		color: var(--ink-primary);
-	}
-
-	.filter-actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-	}
-
-	.empty-state {
-		margin-top: var(--space-8);
-		padding: var(--space-8);
-		border: 1px solid var(--line-hairline);
-		border-radius: var(--radius-sm);
-		background-color: var(--bg-subtle);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-		max-width: 62ch;
-	}
-
-	.empty-state h2 {
-		font-size: 20px;
-		font-weight: 600;
-	}
-
-	.empty-state p {
-		font-size: 14.5px;
-		line-height: 1.6;
-		color: var(--ink-secondary);
-		overflow-wrap: anywhere;
-	}
-
-	.empty-actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-3);
-		margin-top: var(--space-2);
-	}
-
 	.index {
 		--letter-bar-height: 52px;
 	}
@@ -292,6 +130,7 @@
 		position: sticky;
 		top: 0;
 		z-index: 10;
+		padding-left: var(--axis);
 		border-top: 1px solid var(--line-hairline);
 		border-bottom: 1px solid var(--line-hairline);
 		background-color: var(--bg-page);
@@ -319,7 +158,7 @@
 		height: 36px;
 		padding: 0 6px;
 		border-radius: var(--radius-xs);
-		font-size: 14px;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		white-space: nowrap;
 		color: var(--accent);
@@ -344,35 +183,33 @@
 	}
 
 	.group {
-		display: grid;
-		grid-template-columns: 92px minmax(0, 1fr);
-		gap: var(--space-5);
 		padding: var(--space-6) 0;
 		border-bottom: 1px solid var(--line-hairline);
 		scroll-margin-top: var(--letter-bar-height);
 	}
 
 	.group-letter {
-		font-size: 24px;
+		font-size: var(--text-2xl);
 		font-weight: 600;
 		line-height: 1.25;
 		color: var(--accent);
+	}
+
+	.entry {
+		display: grid;
+		grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+		align-items: baseline;
+		gap: var(--space-6);
+		padding: var(--space-3) 0;
+		overflow-wrap: anywhere;
 	}
 
 	dl {
 		margin: 0;
 	}
 
-	.entry {
-		display: grid;
-		grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
-		gap: var(--space-6);
-		padding: var(--space-3) 0;
-		overflow-wrap: anywhere;
-	}
-
 	.entry:first-child {
-		padding-top: 4px;
+		padding-top: 0;
 	}
 
 	.entry + .entry {
@@ -380,7 +217,7 @@
 	}
 
 	.entry-term {
-		font-size: 16px;
+		font-size: var(--text-lg);
 		font-weight: 600;
 		line-height: 1.35;
 		color: var(--ink-primary);
@@ -395,15 +232,15 @@
 
 	.entry-en {
 		display: block;
-		margin-top: 2px;
-		font-size: 12.5px;
+		margin-top: var(--space-1);
+		font-size: var(--text-sm);
 		color: var(--ink-muted);
 	}
 
 	dd {
 		margin: 0;
 		max-width: 68ch;
-		font-size: 14.5px;
+		font-size: var(--text-md);
 		line-height: 1.6;
 		color: var(--ink-secondary);
 	}
@@ -416,21 +253,19 @@
 	}
 
 	@media (max-width: 720px) {
-		.filter-bar,
-		.group,
-		.entry {
-			grid-template-columns: minmax(0, 1fr);
+		.letter-bar {
+			padding-left: 0;
 		}
 		.group {
-			gap: var(--space-2);
+			row-gap: var(--space-2);
 		}
 		.entry {
-			gap: 4px;
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-1);
 		}
 	}
 
 	@media print {
-		.filter-bar,
 		.letter-bar {
 			display: none;
 		}
