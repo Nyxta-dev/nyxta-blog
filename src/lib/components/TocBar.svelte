@@ -15,6 +15,14 @@
 
 	const isOutside = (target: EventTarget | null) => target instanceof Node && !bar?.contains(target);
 
+	/**
+	 * Safari does not focus a tapped link but the nearest focusable element around it, here <main>.
+	 * Closing the list then would swallow the tap, so focus on a parent of the bar does not count.
+	 */
+	function closeOnFocus(e: FocusEvent) {
+		if (isOutside(e.target) && !(e.target as Node).contains(bar ?? null)) open = false;
+	}
+
 	function closeOnEscape(e: KeyboardEvent) {
 		if (e.key !== 'Escape' || !open) return;
 		open = false;
@@ -25,7 +33,7 @@
 <svelte:window
 	onkeydown={closeOnEscape}
 	onpointerdown={(e) => isOutside(e.target) && (open = false)}
-	onfocusin={(e) => isOutside(e.target) && (open = false)}
+	onfocusin={closeOnFocus}
 />
 
 <details bind:this={bar} bind:open class="toc-mobile" class:toc-mobile--sticky={sticky}>
