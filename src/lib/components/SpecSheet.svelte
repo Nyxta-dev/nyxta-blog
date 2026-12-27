@@ -49,7 +49,7 @@
 
 {#if !isEmpty}
 	<section class="spec-sheet" aria-labelledby="spec-heading">
-		<h2 id="spec-heading">Eigenschaften</h2>
+		<h2 id="spec-heading" class="aside-heading">Eigenschaften</h2>
 		<dl>
 			{#each rows as [label, text] (label)}
 				<div>
@@ -115,13 +115,6 @@
 {/if}
 
 <style>
-	h2 {
-		margin-bottom: var(--space-2);
-		font-size: var(--text-sm);
-		font-weight: 600;
-		line-height: 1.5;
-	}
-
 	dl {
 		margin: 0;
 	}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageHead from '#lib/components/PageHead.svelte';
 	import SeoMeta from '#lib/components/SeoMeta.svelte';
 	import { copyText } from '#lib/copyCode';
 
@@ -32,35 +33,69 @@
 
 <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 
-<div class="wrap contact-shell">
-	<div class="contact-col">
-		<header class="contact-head">
-			<h1>Kontakt</h1>
-			<p class="contact-deck">
-				Gute Security lebt vom Austausch. Wer an ähnlichen Fragen arbeitet, Feedback zu einem
-				Beitrag hat oder sich im Unternehmen zu SIEM, SOC, Erkennungsregeln und
-				Sicherheitsprozessen austauschen möchte, erreicht uns direkt.
-			</p>
-		</header>
+<div class="wrap axis-page">
+	<PageHead
+		title="Kontakt"
+		deck="Gute Security lebt vom Austausch. Wer an ähnlichen Fragen arbeitet, Feedback zu einem Beitrag hat oder sich im Unternehmen zu SIEM, SOC, Erkennungsregeln und Sicherheitsprozessen austauschen möchte, erreicht uns direkt."
+	/>
 
-		<section class="contact-section" aria-labelledby="topics-heading">
-			<h2 id="topics-heading">Wozu man uns schreiben kann</h2>
-			<dl class="topic-dl">
-				<div class="topic-item">
+	<div class="axis-split contact">
+		<section aria-labelledby="channels-heading">
+			<div class="axis-row channels-head">
+				<h2 id="channels-heading" class="axis-body axis-heading">Direkte Wege</h2>
+			</div>
+
+			<dl class="channels">
+				{#if data.contact.email}
+					<div class="axis-row channel">
+						<dt class="axis-gutter">E-Mail</dt>
+						<dd class="axis-body channel-line">
+							<a href="mailto:{data.contact.email}" class="email">{data.contact.email}</a>
+							<button type="button" class="btn btn--ghost" onclick={copyEmail}>
+								{copyError ? 'Fehler' : copiedEmail ? 'Kopiert' : 'Kopieren'}
+							</button>
+						</dd>
+					</div>
+				{/if}
+
+				<div class="axis-row channel">
+					<dt class="axis-gutter">LinkedIn</dt>
+					{#each data.contact.profiles as profile (profile.url)}
+						<dd class="axis-body channel-line">
+							<span class="name">{profile.name}</span>
+							<a href={profile.url} target="_blank" rel="noopener noreferrer">{profile.label}</a>
+						</dd>
+					{/each}
+				</div>
+			</dl>
+
+			<div class="axis-row">
+				<p class="axis-body contact-note">
+					Hinweise zur Verarbeitung von Anfragen per E-Mail stehen in der
+					<a href="/datenschutz">Datenschutzerklärung</a>, Angaben zu den Betreibern im
+					<a href="/impressum">Impressum</a>.
+				</p>
+			</div>
+		</section>
+
+		<section class="axis-aside" aria-labelledby="topics-heading">
+			<h2 id="topics-heading" class="aside-heading">Wozu man uns schreiben kann</h2>
+			<dl class="topics">
+				<div>
 					<dt>SIEM, SOC &amp; Detection Engineering</dt>
 					<dd>
 						Erkennungsregeln, Ingest-Pipelines und dokumentierte Use Cases für Elastic (ECE),
 						Keycloak und Proxmox
 					</dd>
 				</div>
-				<div class="topic-item">
+				<div>
 					<dt>Sicherheitsprozesse &amp; Tabletop-Übungen</dt>
 					<dd>
 						Austausch mit Teams und Unternehmen zu Abläufen im Security-Alltag, Policy-Vorlagen und
 						Incident-Übungen
 					</dd>
 				</div>
-				<div class="topic-item">
+				<div>
 					<dt>Beiträge &amp; Ergänzungen</dt>
 					<dd>
 						Fragen, Korrekturen oder eigene Erfahrungen aus dem Betrieb zu veröffentlichten Artikeln
@@ -68,242 +103,97 @@
 				</div>
 			</dl>
 		</section>
-
-		<section class="contact-section" aria-labelledby="channels-heading">
-			<h2 id="channels-heading">Direkte Wege</h2>
-
-			{#if data.contact.email}
-				<div class="channel-block">
-					<span class="channel-label">E-Mail</span>
-					<div class="email-box">
-						<a href="mailto:{data.contact.email}" class="email-link">{data.contact.email}</a>
-						<button type="button" class="copy-btn" onclick={copyEmail}>
-							{copyError ? 'Fehler' : copiedEmail ? 'Kopiert' : 'Kopieren'}
-						</button>
-					</div>
-				</div>
-			{/if}
-
-			<div class="channel-block">
-				<span class="channel-label">LinkedIn</span>
-				<ul class="profile-list">
-					{#each data.contact.profiles as profile}
-						<li class="profile-row">
-							<span class="profile-name">{profile.name}</span>
-							<a
-								href={profile.url}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="profile-link"
-							>
-								{profile.label}
-							</a>
-						</li>
-					{/each}
-				</ul>
-			</div>
-		</section>
-
-		<p class="contact-note">
-			Hinweise zur Verarbeitung von Anfragen per E-Mail stehen in der
-			<a href="/datenschutz">Datenschutzerklärung</a>, Angaben zu den Betreibern im
-			<a href="/impressum">Impressum</a>.
-		</p>
 	</div>
 </div>
 
 <style>
-	.contact-shell {
-		padding-top: 56px;
-		padding-bottom: 80px;
+	.contact {
+		row-gap: var(--space-10);
+		padding-top: var(--space-8);
 	}
 
-	.contact-col {
-		max-width: var(--prose-max);
-		margin: 0 auto;
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-10);
+	.channels-head {
+		padding-bottom: var(--space-5);
 	}
 
-	.contact-head {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-	}
-
-	h1 {
-		font-size: 36px;
-		font-weight: 600;
-		line-height: 1.12;
-		letter-spacing: -0.02em;
-		color: var(--ink-primary);
-	}
-
-	.contact-deck {
-		font-size: 16.5px;
-		line-height: 1.68;
-		color: var(--ink-secondary);
-		text-wrap: pretty;
-	}
-
-	.contact-section {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-	}
-
-	h2 {
-		font-size: 20px;
-		font-weight: 600;
-		line-height: 1.3;
-		letter-spacing: -0.015em;
-		color: var(--ink-primary);
-	}
-
-	.topic-dl {
+	dl,
+	dd {
 		margin: 0;
-		padding: 0;
 	}
 
-	.topic-item {
-		padding: var(--space-4) 0;
+	.channel {
+		row-gap: var(--space-3);
+		padding: var(--space-5) 0;
 		border-top: 1px solid var(--line-hairline);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
 	}
 
-	.topic-item:last-child {
+	.channel:last-child {
 		border-bottom: 1px solid var(--line-hairline);
 	}
 
-	.topic-item dt {
-		font-size: 14px;
-		font-weight: 600;
-		line-height: 1.4;
-		color: var(--ink-primary);
-	}
-
-	.topic-item dd {
-		margin: 0;
-		font-size: 14px;
-		line-height: 1.55;
-		color: var(--ink-secondary);
-		text-wrap: pretty;
-	}
-
-	.channel-block {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
-	.channel-label {
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--ink-primary);
-	}
-
-	.email-box {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		border: 1px solid var(--line-hairline);
-		border-radius: var(--radius-sm);
-		background-color: var(--bg-subtle);
-	}
-
-	.email-link {
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--accent);
-		overflow-wrap: anywhere;
-	}
-
-	.email-link:hover {
-		color: var(--accent-hover);
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
-
-	.copy-btn {
-		flex: none;
-		height: 32px;
-		padding: 0 var(--space-3);
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius-sm);
-		background-color: var(--bg-page);
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--ink-primary);
-		cursor: pointer;
-		transition:
-			background-color 140ms var(--ease),
-			border-color 140ms var(--ease),
-			color 140ms var(--ease);
-	}
-
-	.copy-btn:hover {
-		border-color: var(--accent);
-		color: var(--accent);
-	}
-
-	.profile-list {
-		list-style: none;
-		padding: 0;
-	}
-
-	.profile-row {
+	.channel-line {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
-		justify-content: space-between;
 		gap: var(--space-2) var(--space-4);
-		padding: var(--space-3) 0;
-		border-top: 1px solid var(--line-hairline);
 	}
 
-	.profile-row:last-child {
-		border-bottom: 1px solid var(--line-hairline);
-	}
-
-	.profile-name {
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--ink-primary);
-	}
-
-	.profile-link {
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--accent);
-		overflow-wrap: anywhere;
-	}
-
-	.profile-link:hover {
-		color: var(--accent-hover);
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
-
-	.contact-note {
-		padding-top: var(--space-4);
-		border-top: 1px solid var(--line-hairline);
-		font-size: 13px;
-		line-height: 1.6;
-		color: var(--ink-muted);
-	}
-
+	.channel-line a,
 	.contact-note a {
 		color: var(--accent);
 		text-decoration: underline;
 		text-underline-offset: 3px;
+		overflow-wrap: anywhere;
 	}
 
+	.channel-line a:hover,
 	.contact-note a:hover {
 		color: var(--accent-hover);
+	}
+
+	.email {
+		font-size: var(--text-xl);
+		font-weight: 500;
+		text-decoration-thickness: 1px;
+	}
+
+	.name {
+		min-width: 160px;
+		font-weight: 500;
+	}
+
+	.contact-note {
+		max-width: 60ch;
+		margin-top: var(--space-5);
+		font-size: var(--text-sm);
+		line-height: 1.6;
+		color: var(--ink-muted);
+	}
+
+	.topics > div {
+		padding: var(--space-3) 0;
+		border-top: 1px solid var(--line-hairline);
+		font-size: var(--text-sm);
+		line-height: 1.55;
+	}
+
+	.topics dt {
+		font-weight: 600;
+	}
+
+	.topics dd {
+		margin-top: var(--space-1);
+		color: var(--ink-secondary);
+		text-wrap: pretty;
+	}
+
+	@media (max-width: 720px) {
+		.name {
+			min-width: 100%;
+		}
+
+		.channel-line:not(:last-child) {
+			margin-bottom: var(--space-2);
+		}
 	}
 </style>

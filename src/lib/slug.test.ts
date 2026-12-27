@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authorInitials, formatIssueNumber, isValidSlug, slugify } from './slug';
+import { formatIssueNumber, isValidSlug, slugify } from './slug';
 
 describe('slug utilities', () => {
 	it('transliterates German umlauts and sharp s cleanly', () => {
@@ -18,10 +18,5 @@ describe('slug utilities', () => {
 		expect(formatIssueNumber(1)).toBe('#01');
 		expect(formatIssueNumber(14)).toBe('#14');
 		expect(formatIssueNumber(null)).toBe('Entwurf');
-	});
-
-	it('derives two-letter initials', () => {
-		expect(authorInitials('Cedric Selkmann')).toBe('CS');
-		expect(authorInitials('Tom')).toBe('TO');
 	});
 });

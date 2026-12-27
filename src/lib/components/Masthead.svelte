@@ -12,7 +12,17 @@
 		visibleSections?: ContentType[];
 	} = $props();
 
-	const visibleSet = $derived(new Set<ContentType>(visibleSections));
+	const NAV: Array<{ path: string; label: string; type?: ContentType }> = [
+		{ path: '/posts', label: 'Beiträge', type: 'beitrag' },
+		{ path: '/use-cases', label: 'Use Cases', type: 'use-case' },
+		{ path: '/regeln', label: 'Regeln', type: 'regel' },
+		{ path: '/vorlagen', label: 'Vorlagen', type: 'vorlage' },
+		{ path: '/leitfaden', label: 'Leitfäden', type: 'leitfaden' },
+		{ path: '/glossar', label: 'Glossar', type: 'glossar' },
+		{ path: '/suche', label: 'Suche' },
+		{ path: '/about', label: 'Über' }
+	];
+	const links = $derived(NAV.filter(({ type }) => !type || visibleSections.includes(type)));
 
 	let menuOpen = $state(false);
 	let dark = $state(false);
@@ -23,6 +33,12 @@
 			dark = document.documentElement.getAttribute('data-theme') === 'dark';
 		}
 	});
+
+	/** Pages below a section mark the section. */
+	function current(path: string): 'page' | undefined {
+		const { pathname } = page.url;
+		return pathname === path || pathname.startsWith(`${path}/`) ? 'page' : undefined;
+	}
 
 	function toggleTheme() {
 		dark = !dark;
@@ -39,16 +55,6 @@
 			menuBtnEl?.focus();
 		}
 	}
-
-	const path = $derived(page.url.pathname);
-	const isPosts = $derived(path === '/posts' || path.startsWith('/posts/'));
-	const isGlossar = $derived(path === '/glossar' || path.startsWith('/glossar/'));
-	const isUseCases = $derived(path === '/use-cases' || path.startsWith('/use-cases/'));
-	const isRegeln = $derived(path === '/regeln' || path.startsWith('/regeln/'));
-	const isVorlagen = $derived(path === '/vorlagen' || path.startsWith('/vorlagen/'));
-	const isLeitfaden = $derived(path === '/leitfaden' || path.startsWith('/leitfaden/'));
-	const isSearch = $derived(path === '/suche');
-	const isAbout = $derived(path === '/about');
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -61,82 +67,9 @@
 		</a>
 
 		<nav class="nav-desktop" aria-label="Hauptnavigation">
-			{#if visibleSet.has('beitrag')}
-				<a
-					href="/posts"
-					class="nav-link"
-					class:nav-link--active={isPosts}
-					aria-current={isPosts ? 'page' : undefined}
-				>
-					Beiträge
-				</a>
-			{/if}
-			{#if visibleSet.has('use-case')}
-				<a
-					href="/use-cases"
-					class="nav-link"
-					class:nav-link--active={isUseCases}
-					aria-current={isUseCases ? 'page' : undefined}
-				>
-					Use Cases
-				</a>
-			{/if}
-			{#if visibleSet.has('regel')}
-				<a
-					href="/regeln"
-					class="nav-link"
-					class:nav-link--active={isRegeln}
-					aria-current={isRegeln ? 'page' : undefined}
-				>
-					Regeln
-				</a>
-			{/if}
-			{#if visibleSet.has('vorlage')}
-				<a
-					href="/vorlagen"
-					class="nav-link"
-					class:nav-link--active={isVorlagen}
-					aria-current={isVorlagen ? 'page' : undefined}
-				>
-					Vorlagen
-				</a>
-			{/if}
-			{#if visibleSet.has('leitfaden')}
-				<a
-					href="/leitfaden"
-					class="nav-link"
-					class:nav-link--active={isLeitfaden}
-					aria-current={isLeitfaden ? 'page' : undefined}
-				>
-					Leitfäden
-				</a>
-			{/if}
-			{#if visibleSet.has('glossar')}
-				<a
-					href="/glossar"
-					class="nav-link"
-					class:nav-link--active={isGlossar}
-					aria-current={isGlossar ? 'page' : undefined}
-				>
-					Glossar
-				</a>
-			{/if}
-			<a
-				href="/suche"
-				class="nav-link"
-				class:nav-link--active={isSearch}
-				aria-current={isSearch ? 'page' : undefined}
-			>
-				Suche
-			</a>
-			<a
-				href="/about"
-				class="nav-link"
-				class:nav-link--active={isAbout}
-				aria-current={isAbout ? 'page' : undefined}
-			>
-				Über
-			</a>
+			{#each links as link (link.path)}
+				<a href={link.path} class="nav-link" aria-current={current(link.path)}>{link.label}</a>
+			{/each}
 			<span class="nav-sep" aria-hidden="true"></span>
 			<button
 				type="button"
@@ -146,37 +79,27 @@
 				aria-label={dark ? 'Helles Papier aktivieren' : 'Dunklen Lesemodus aktivieren'}
 				title={dark ? 'Helles Papier' : 'Dunkler Lesemodus'}
 			>
-				{#if dark}
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.6"
-						aria-hidden="true"
-					>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.6"
+					aria-hidden="true"
+				>
+					{#if dark}
 						<circle cx="12" cy="12" r="4" />
 						<path
 							d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"
 						/>
-					</svg>
-				{:else}
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.6"
-						aria-hidden="true"
-					>
+					{:else}
 						<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-					</svg>
-				{/if}
+					{/if}
+				</svg>
 			</button>
 			{#if session}
-				<a href="/cms" class="nav-cms">Redaktion</a>
+				<a href="/cms" class="nav-link nav-cms">Redaktion</a>
 			{/if}
 		</nav>
 
@@ -190,21 +113,12 @@
 			onclick={() => (menuOpen = !menuOpen)}
 		>
 			<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-				{#if menuOpen}
-					<path
-						d="M5 5l10 10M15 5L5 15"
-						stroke="currentColor"
-						stroke-width="1.5"
-						stroke-linecap="square"
-					/>
-				{:else}
-					<path
-						d="M3 5.5h14M3 10h14M3 14.5h14"
-						stroke="currentColor"
-						stroke-width="1.5"
-						stroke-linecap="square"
-					/>
-				{/if}
+				<path
+					d={menuOpen ? 'M5 5l10 10M15 5L5 15' : 'M3 5.5h14M3 10h14M3 14.5h14'}
+					stroke="currentColor"
+					stroke-width="1.5"
+					stroke-linecap="square"
+				/>
 			</svg>
 		</button>
 	</div>
@@ -212,52 +126,15 @@
 	{#if menuOpen}
 		<nav id="nav-mobile" class="nav-mobile" aria-label="Mobile Navigation">
 			<div class="wrap nav-mobile-inner">
-				{#if visibleSet.has('beitrag')}
-					<a href="/posts" class:nav-mobile-active={isPosts} onclick={() => (menuOpen = false)}>
-						Beiträge
+				{#each [...links, { path: '/kontakt', label: 'Kontakt' }] as link (link.path)}
+					<a href={link.path} aria-current={current(link.path)} onclick={() => (menuOpen = false)}>
+						{link.label}
 					</a>
-				{/if}
-				{#if visibleSet.has('use-case')}
-					<a href="/use-cases" class:nav-mobile-active={isUseCases} onclick={() => (menuOpen = false)}>
-						Use Cases
-					</a>
-				{/if}
-				{#if visibleSet.has('regel')}
-					<a href="/regeln" class:nav-mobile-active={isRegeln} onclick={() => (menuOpen = false)}>
-						Regeln
-					</a>
-				{/if}
-				{#if visibleSet.has('vorlage')}
-					<a href="/vorlagen" class:nav-mobile-active={isVorlagen} onclick={() => (menuOpen = false)}>
-						Vorlagen
-					</a>
-				{/if}
-				{#if visibleSet.has('leitfaden')}
-					<a href="/leitfaden" class:nav-mobile-active={isLeitfaden} onclick={() => (menuOpen = false)}>
-						Leitfäden
-					</a>
-				{/if}
-				{#if visibleSet.has('glossar')}
-					<a href="/glossar" class:nav-mobile-active={isGlossar} onclick={() => (menuOpen = false)}>
-						Glossar
-					</a>
-				{/if}
-				<a href="/suche" class:nav-mobile-active={isSearch} onclick={() => (menuOpen = false)}>
-					Suche
-				</a>
-				<a href="/about" class:nav-mobile-active={isAbout} onclick={() => (menuOpen = false)}>
-					Über
-				</a>
-				<a href="/kontakt" onclick={() => (menuOpen = false)}>Kontakt</a>
+				{/each}
 				{#if session}
 					<a href="/cms" class="nav-cms" onclick={() => (menuOpen = false)}>Redaktion</a>
 				{/if}
-				<button
-					type="button"
-					class="nav-mobile-theme"
-					aria-pressed={dark}
-					onclick={toggleTheme}
-				>
+				<button type="button" aria-pressed={dark} onclick={toggleTheme}>
 					{dark ? 'Helles Papier aktivieren' : 'Dunkler Lesemodus'}
 				</button>
 			</div>
@@ -279,39 +156,41 @@
 		gap: var(--space-4);
 	}
 
+	/* The ring and the icon stand on the page edges, not the empty space around them. */
 	.brand {
 		display: inline-flex;
 		align-items: center;
-		gap: var(--space-3);
 		min-width: 0;
 		min-height: 36px;
+		margin-left: -3px;
+	}
+
+	.theme-btn:last-child {
+		margin-right: -10px;
 	}
 
 	.nav-desktop {
 		display: flex;
 		align-items: center;
-		gap: 18px;
+		gap: var(--space-5);
 	}
 
 	.nav-link {
 		position: relative;
 		padding: 6px 0;
-		font-size: 13px;
+		font-size: var(--text-sm);
 		font-weight: 500;
 		color: var(--ink-secondary);
 		white-space: nowrap;
 		transition: color 140ms var(--ease);
 	}
 
-	.nav-link:hover {
+	.nav-link:hover,
+	.nav-link[aria-current] {
 		color: var(--ink-primary);
 	}
 
-	.nav-link--active {
-		color: var(--ink-primary);
-	}
-
-	.nav-link--active::after {
+	.nav-link[aria-current]::after {
 		content: '';
 		position: absolute;
 		left: 0;
@@ -345,10 +224,8 @@
 		color: var(--ink-primary);
 	}
 
-	.nav-cms {
-		padding: 6px 0;
-		font-size: 13px;
-		font-weight: 500;
+	.nav-cms,
+	.nav-cms:hover {
 		color: var(--accent);
 	}
 
@@ -373,18 +250,18 @@
 	.nav-mobile-inner {
 		display: flex;
 		flex-direction: column;
-		padding-top: var(--space-3);
-		padding-bottom: var(--space-4);
-		gap: var(--space-1);
+		padding-top: var(--space-2);
+		padding-bottom: var(--space-3);
 	}
 
 	.nav-mobile-inner a,
-	.nav-mobile-theme {
+	.nav-mobile-inner button {
+		position: relative;
 		min-height: 44px;
 		display: flex;
 		align-items: center;
-		padding: 8px 0;
-		font-size: 14px;
+		padding: 0;
+		font-size: var(--text-md);
 		font-weight: 500;
 		text-align: left;
 		border: 0;
@@ -393,18 +270,18 @@
 		cursor: pointer;
 	}
 
-	.nav-mobile-active {
-		color: var(--accent) !important;
+	.nav-mobile-inner a[aria-current],
+	.nav-mobile-inner .nav-cms {
+		color: var(--accent);
 	}
 
-	.nav-link:focus-visible,
-	.theme-btn:focus-visible,
-	.nav-cms:focus-visible,
-	.menu-toggle:focus-visible,
-	.nav-mobile-inner a:focus-visible,
-	.nav-mobile-theme:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+	/* Same mark as in the table of contents, it stands outside the text edge. */
+	.nav-mobile-inner a[aria-current]::before {
+		content: '';
+		position: absolute;
+		inset: var(--space-2) auto var(--space-2) -14px;
+		width: 2px;
+		background-color: var(--accent);
 	}
 
 	@media (max-width: 960px) {

@@ -96,7 +96,7 @@
 					{/if}
 				</p>
 				<div class="axis-body index-bar">
-					<h2 id="index-heading">
+					<h2 id="index-heading" class="axis-heading">
 						{#if needle}
 							Suche: „{searchQuery.trim()}“
 						{:else if data.activeTopic && data.activeTag}
@@ -241,7 +241,7 @@
 		<aside class="axis-aside front-aside" aria-label="Bereiche, Themen, RSS und Markdown-Zugang">
 			{#if data.sections.length > 1}
 				<nav aria-labelledby="sections-heading">
-					<h2 id="sections-heading">Bereiche</h2>
+					<h2 id="sections-heading" class="aside-heading">Bereiche</h2>
 					<ul class="plain-list">
 						{#each data.sections as sec (sec.type)}
 							<li>
@@ -257,7 +257,7 @@
 
 			{#if data.topics.length > 1}
 				<nav class="aside-topics" aria-labelledby="topics-heading">
-					<h2 id="topics-heading">Themen</h2>
+					<h2 id="topics-heading" class="aside-heading">Themen</h2>
 					<ul class="plain-list">
 						<li>
 							<a
@@ -289,7 +289,7 @@
 
 			{#if data.tags.length > 0}
 				<nav aria-labelledby="tags-heading">
-					<h2 id="tags-heading">Tags</h2>
+					<h2 id="tags-heading" class="aside-heading">Tags</h2>
 					<ul class="chip-row">
 						{#each data.tags as item (item.tag)}
 							{@const isActive = data.activeTag.toLowerCase() === item.tag.toLowerCase()}
@@ -309,7 +309,7 @@
 			{/if}
 
 			<section id="rss" aria-labelledby="rss-heading">
-				<h2 id="rss-heading">Abonnieren per RSS</h2>
+				<h2 id="rss-heading" class="aside-heading">Abonnieren per RSS</h2>
 				<p>Neue Beiträge direkt im Feedreader — ohne Tracking und ohne E-Mail-Verteiler.</p>
 				<div class="aside-actions">
 					<a href="/rss.xml" class="btn btn--ghost">RSS-Feed</a>
@@ -320,7 +320,7 @@
 			</section>
 
 			<section aria-labelledby="markdown-heading">
-				<h2 id="markdown-heading">Direkt als Markdown</h2>
+				<h2 id="markdown-heading" class="aside-heading">Direkt als Markdown</h2>
 				<p>Alle Beiträge stehen auch als reines Markdown für Skripte und KI-Agenten bereit.</p>
 				<div class="aside-actions">
 					<a href="/llms.txt" class="btn btn--ghost">llms.txt</a>
@@ -342,7 +342,6 @@
 
 	.front {
 		padding-top: var(--space-8);
-		scroll-margin-top: 0;
 	}
 
 	.index-head {
@@ -354,13 +353,6 @@
 		flex-wrap: wrap;
 		align-items: baseline;
 		gap: var(--space-2) var(--space-4);
-	}
-
-	#index-heading {
-		font-size: var(--text-xl);
-		font-weight: 600;
-		line-height: 1.3;
-		letter-spacing: -0.015em;
 	}
 
 	.clear {
@@ -436,13 +428,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-10);
-	}
-
-	.front-aside h2 {
-		margin-bottom: var(--space-2);
-		font-size: var(--text-md);
-		font-weight: 600;
-		line-height: 1.4;
 	}
 
 	.front-aside p {
@@ -533,6 +518,10 @@
 	}
 
 	@media (max-width: 720px) {
+		.index-bar {
+			row-gap: var(--space-3);
+		}
+
 		.index-search {
 			flex: 1 1 100%;
 		}

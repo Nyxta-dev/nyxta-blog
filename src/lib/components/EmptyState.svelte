@@ -6,7 +6,7 @@
 
 <div class="axis-row empty">
 	<div class="axis-body">
-		<h2>{title}</h2>
+		<h2 class="axis-heading">{title}</h2>
 		<p>{text}</p>
 		<div class="empty-actions">{@render children()}</div>
 	</div>
@@ -16,13 +16,6 @@
 	.empty {
 		padding: var(--space-8) 0;
 		border-top: 1px solid var(--line-hairline);
-	}
-
-	h2 {
-		font-size: var(--text-xl);
-		font-weight: 600;
-		line-height: 1.3;
-		letter-spacing: -0.015em;
 	}
 
 	p {

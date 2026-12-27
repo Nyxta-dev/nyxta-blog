@@ -335,6 +335,15 @@ textarea {
 	color: var(--accent);
 }
 
+.axis-gutter a {
+	line-height: 24px;
+}
+
+.axis-gutter a:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
 .axis-value {
 	grid-row: 1;
 }
@@ -352,6 +361,21 @@ textarea {
 	line-height: 1.1;
 	letter-spacing: -0.025em;
 	color: var(--ink-primary);
+}
+
+/* Heading of a part on the axis, and of a block in the right column */
+.axis-heading {
+	font-size: var(--text-xl);
+	font-weight: 600;
+	line-height: 1.3;
+	letter-spacing: -0.015em;
+}
+
+.aside-heading {
+	margin-bottom: var(--space-2);
+	font-size: var(--text-md);
+	font-weight: 600;
+	line-height: 1.4;
 }
 
 .axis-deck {
@@ -1004,11 +1028,14 @@ button.topic-tag:hover {
 		row-gap: var(--space-5);
 	}
 	.axis-aside {
-		padding-left: 0;
+		padding-left: var(--axis);
 	}
 }
 
 @media (max-width: 720px) {
+	.axis-aside {
+		padding-left: 0;
+	}
 	.axis-page {
 		padding-top: var(--space-8);
 		padding-bottom: var(--space-16);
@@ -1074,7 +1101,7 @@ button.topic-tag:hover {
 	.code-copy-btn,
 	.article-nav,
 	.article-signoff,
-	.art-nav-home-row,
+	.guide-step-nav,
 	.toc-desktop,
 	.toc-mobile,
 	.heading-anchor {

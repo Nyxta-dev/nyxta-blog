@@ -299,7 +299,7 @@
 {#snippet linkedList(id: string, heading: string, posts: LinkedPostSummary[])}
 	{#if posts.length > 0}
 		<section class="after axis-full" aria-labelledby={id}>
-			<div class="axis-row"><h2 {id} class="axis-body">{heading}</h2></div>
+			<div class="axis-row"><h2 {id} class="axis-body axis-heading">{heading}</h2></div>
 			<ul class="plain-list">
 				{#each posts as linked (linked.slug)}
 					<EntryRow
@@ -444,7 +444,7 @@
 		<div class="aside-sticky">
 			{#if outline.length > 0}
 				<nav class="toc-desktop" aria-label={activeStep ? 'Schritte' : 'Inhaltsverzeichnis'}>
-					<p class="toc-title">{activeStep ? 'Schritte' : 'Inhalt'}</p>
+					<p class="aside-heading">{activeStep ? 'Schritte' : 'Inhalt'}</p>
 					<ol class="plain-list">
 						{#each outline as item (item.href)}
 							<li>
@@ -522,7 +522,7 @@
 					<div class="axis-row">
 						<div class="axis-body guide-steps-head">
 							<div>
-								<h2 id="guide-steps-heading">Schritte in diesem Leitfaden</h2>
+								<h2 id="guide-steps-heading" class="axis-heading">Schritte in diesem Leitfaden</h2>
 								<p>
 									{guideSteps.length}
 									{guideSteps.length === 1 ? 'Schritt' : 'Schritte'}
@@ -563,7 +563,7 @@
 
 			{#if post.sources && post.sources.length > 0}
 				<section class="after axis-body" aria-labelledby="sources-heading">
-					<h2 id="sources-heading">Quellen &amp; Referenzen</h2>
+					<h2 id="sources-heading" class="axis-heading">Quellen &amp; Referenzen</h2>
 					<ul class="sources">
 						{#each post.sources as src (src)}
 							{@const source = displaySource(src)}
@@ -583,7 +583,9 @@
 			{@render linkedList('backlinks-heading', 'Wird erwähnt in', backlinks)}
 
 			<nav class="after axis-full article-nav" aria-labelledby="next-heading">
-				<div class="axis-row"><h2 id="next-heading" class="axis-body">Weiterlesen</h2></div>
+				<div class="axis-row">
+					<h2 id="next-heading" class="axis-body axis-heading">Weiterlesen</h2>
+				</div>
 				{#if newerPost || olderPost}
 					<ul class="plain-list">
 						{#if newerPost}
@@ -663,15 +665,6 @@
 	}
 
 	/* Head */
-	.article-head .axis-gutter a {
-		line-height: 24px;
-	}
-
-	.article-head .axis-gutter a:hover {
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
-
 	.head-text {
 		display: flex;
 		flex-direction: column;
@@ -723,14 +716,7 @@
 		color: var(--ink-primary);
 	}
 
-	/* Right column */
-	.toc-title {
-		margin-bottom: var(--space-2);
-		font-size: var(--text-sm);
-		font-weight: 600;
-	}
-
-	/* The line stands outside, so the text keeps the edge of the column. */
+	/* Right column. The line stands outside, so the text keeps the edge of the column. */
 	.toc-link {
 		display: block;
 		margin-left: calc(-1 * var(--space-4));
@@ -844,14 +830,6 @@
 	/* After the text */
 	.after {
 		margin-top: var(--space-16);
-	}
-
-	.after h2,
-	.guide-steps h2 {
-		font-size: var(--text-xl);
-		font-weight: 600;
-		line-height: 1.3;
-		letter-spacing: -0.015em;
 	}
 
 	.after h2 {
