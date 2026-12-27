@@ -624,7 +624,7 @@
 			{#if !activeStep}
 				<p>
 					Veröffentlicht im Thema
-					<a href={filterHref('/suche', 'topic', post.topic)}>{post.topic}</a> · Neue Inhalte per
+					<a href={filterHref('/suche', 'topic', post.topic)}>{post.topic}</a>. Neue Inhalte per
 					<a href="/#rss">RSS-Feed</a> abonnieren.
 				</p>
 			{/if}
@@ -684,6 +684,8 @@
 	}
 
 	.head-guide a {
+		display: inline-block;
+		line-height: 24px;
 		color: var(--accent);
 		text-decoration: underline;
 		text-underline-offset: 3px;

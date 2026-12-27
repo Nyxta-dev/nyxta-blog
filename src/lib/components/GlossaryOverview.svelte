@@ -217,9 +217,10 @@
 	}
 
 	.entry-term {
+		display: inline-block;
 		font-size: var(--text-lg);
 		font-weight: 600;
-		line-height: 1.35;
+		line-height: 24px;
 		color: var(--ink-primary);
 		scroll-margin-top: calc(var(--letter-bar-height) + var(--space-3));
 	}

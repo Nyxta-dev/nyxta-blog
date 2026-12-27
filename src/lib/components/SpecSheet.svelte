@@ -146,6 +146,12 @@
 		text-underline-offset: 3px;
 	}
 
+	dd > a {
+		display: inline-block;
+		margin-block: -3px;
+		padding-block: 3px;
+	}
+
 	.techniques {
 		display: flex;
 		flex-wrap: wrap;

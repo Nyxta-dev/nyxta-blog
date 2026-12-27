@@ -157,6 +157,10 @@
 		text-decoration-thickness: 1px;
 	}
 
+	.channel-line a {
+		line-height: 1.6;
+	}
+
 	.name {
 		min-width: 160px;
 		font-weight: 500;

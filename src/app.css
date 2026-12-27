@@ -681,7 +681,8 @@ button.topic-tag:hover {
 }
 
 .prose .heading-anchor {
-	margin-left: 8px;
+	margin-left: var(--space-1);
+	padding: 3px var(--space-1);
 	font-size: var(--text-md);
 	font-weight: 400;
 	color: var(--ink-muted);
@@ -1091,6 +1092,7 @@ button.topic-tag:hover {
 		--line-hairline: #cccccc;
 		--line-strong: #000000;
 		--accent: #003196;
+		--axis: 0px;
 	}
 
 	.skip-link,
@@ -1100,7 +1102,6 @@ button.topic-tag:hover {
 	.byline-actions,
 	.code-copy-btn,
 	.article-nav,
-	.article-signoff,
 	.guide-step-nav,
 	.toc-desktop,
 	.toc-mobile,
@@ -1118,8 +1119,9 @@ button.topic-tag:hover {
 		display: block;
 	}
 
-	.axis-aside {
-		padding-left: 0;
+	.axis-gutter {
+		display: flex;
+		gap: 6px;
 	}
 
 	.wrap {
