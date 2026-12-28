@@ -9,22 +9,28 @@ export const load: PageServerLoad = async ({ url }) => {
 	const initialQuery = url.searchParams.get('q')?.trim() || '';
 	const hasFilter = Boolean(activeTopic || activeTag);
 
-	const [visibleTypes, rawPosts, rawAllPublished] = await Promise.all([
+	const [visibleTypes, rawBlogPosts, rawAllPublished] = await Promise.all([
 		getVisibleContentTypes(),
-		listPublishedPosts({
-			topic: activeTopic || undefined,
-			tag: activeTag || undefined
-		}),
-		hasFilter ? listPublishedPosts() : Promise.resolve(null)
+		hasFilter
+			? listPublishedPosts({
+					type: 'beitrag',
+					topic: activeTopic || undefined,
+					tag: activeTag || undefined
+				})
+			: Promise.resolve(null),
+		listPublishedPosts()
 	]);
 
 	const visibleSet = new Set<ContentType>(visibleTypes);
-	const posts = rawPosts.filter((p) => visibleSet.has(p.type));
-	const allForCounts = (rawAllPublished ?? rawPosts).filter((p) => visibleSet.has(p.type));
+	const allVisible = rawAllPublished.filter((p) => visibleSet.has(p.type));
+	const allBlogPosts = visibleSet.has('beitrag')
+		? allVisible.filter((p) => p.type === 'beitrag')
+		: [];
+	const posts = visibleSet.has('beitrag') ? (rawBlogPosts ?? allBlogPosts) : [];
 
 	const topicMap = new Map<string, number>();
 	const tagMap = new Map<string, number>();
-	for (const p of allForCounts) {
+	for (const p of allBlogPosts) {
 		if (p.topic) topicMap.set(p.topic, (topicMap.get(p.topic) || 0) + 1);
 		for (const tg of p.tags ?? []) {
 			tagMap.set(tg, (tagMap.get(tg) || 0) + 1);
@@ -39,7 +45,7 @@ export const load: PageServerLoad = async ({ url }) => {
 
 	const sections = visibleTypes.map((type) => ({
 		...SECTION_CONFIGS[type],
-		count: allForCounts.filter((p) => p.type === type).length
+		count: allVisible.filter((p) => p.type === type).length
 	}));
 
 	const enriched = posts.map((p) => ({
@@ -53,7 +59,7 @@ export const load: PageServerLoad = async ({ url }) => {
 		activeTopic,
 		activeTag,
 		initialQuery,
-		totalPublished: allForCounts.length,
+		totalPublished: allBlogPosts.length,
 		lead: enriched[0]
 			? { ...enriched[0], coverIsDrawing: await isDrawingUploadUrl(enriched[0].cover_image) }
 			: null,
