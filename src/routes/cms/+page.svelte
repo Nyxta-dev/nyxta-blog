@@ -1108,7 +1108,7 @@
 			const res = await fetch('/api/preview', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ markdown })
+				body: JSON.stringify({ markdown, currentSlug: slug })
 			});
 			if (!res.ok) throw new Error('Vorschau konnte nicht geladen werden.');
 			const out = (await res.json()) as { html: string };

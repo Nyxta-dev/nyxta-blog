@@ -7,7 +7,7 @@ import {
 	parseEmbedDirective,
 	resolveEmbedTarget
 } from './embeds';
-import { renderMarkdownWithHeadings } from './markdown';
+import { renderMarkdownWithHeadings, sanitizeRenderedHtml } from './markdown';
 import { findBacklinks } from './linking';
 import { formatPostAsMarkdown } from './agentMarkdown';
 
@@ -241,5 +241,54 @@ describe('use-case and regel embeds', () => {
 			'https://nyxta.dev'
 		);
 		expect(withFence).toContain('::embed[use-case/uc-siem-001-index-loeschung]');
+	});
+
+	it('agrees across HTML rendering, extractEmbedRefs, and Markdown export on non-standalone and indented directives', () => {
+		const attachedMd = 'Vorherige Zeile ohne Leerzeile\n::embed[use-case/uc-siem-001-index-loeschung]';
+		const indentedMd = '    ::embed[use-case/uc-siem-001-index-loeschung]';
+
+		expect(extractEmbedRefs(attachedMd)).toEqual([]);
+		expect(extractEmbedRefs(indentedMd)).toEqual([]);
+
+		expect(
+			renderMarkdownWithHeadings(attachedMd, { embedTargets: [sampleUseCase] }).html
+		).not.toContain('embed-card');
+		expect(
+			renderMarkdownWithHeadings(indentedMd, { embedTargets: [sampleUseCase] }).html
+		).not.toContain('embed-card');
+
+		expect(
+			expandEmbedsInMarkdown(attachedMd, [sampleUseCase], 'https://nyxta.dev')
+		).toBe(attachedMd);
+		expect(
+			expandEmbedsInMarkdown(indentedMd, [sampleUseCase], 'https://nyxta.dev')
+		).toBe(indentedMd);
+	});
+
+	it('keeps embed card structure and aria attributes through sanitizeRenderedHtml and blocks unsafe rule_file schemes', () => {
+		const unsafeRule = makePost({
+			id: 14,
+			slug: 'unsafe-rule-file',
+			title: 'Unsichere Regeldatei',
+			type: 'regel',
+			body_md: '```json\n{"ok":true}\n```\n\n## Hinweis\n\nNur Text.',
+			meta: {
+				format: 'KQL',
+				rule_file: 'javascript:alert(1)'
+			}
+		});
+
+		const { html } = renderMarkdownWithHeadings('::embed[regel/unsafe-rule-file]', {
+			embedTargets: [unsafeRule]
+		});
+		const resanitized = sanitizeRenderedHtml(html);
+
+		expect(resanitized).toContain('<aside class="embed-card embed-card--regel" aria-label="Regel: Unsichere Regeldatei">');
+		expect(resanitized).toContain('<dl class="embed-card-meta">');
+		expect(resanitized).toContain('<dt>Regeldatei</dt><dd>javascript:alert(1)</dd>');
+		expect(resanitized).not.toContain('href="javascript:');
+		expect(resanitized).toContain('<details class="embed-card-details">');
+		expect(resanitized).toContain('<summary class="embed-card-summary">Details &amp; Hinweise einblenden</summary>');
+		expect(resanitized).toContain('<h4 class="embed-card-heading">Hinweis</h4>');
 	});
 });

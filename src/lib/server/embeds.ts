@@ -1,3 +1,4 @@
+import { Marked } from 'marked';
 import type { Post } from './db';
 import {
 	SECTION_CONFIGS,
@@ -19,6 +20,7 @@ export interface EmbedRef {
 
 const EMBED_LINE_RE = /^::embed\[\s*\/?(use-cases?|regeln?)\/([a-z0-9][a-z0-9-]*)\s*\]$/i;
 const FENCE_RE = /^(\s*)(`{3,}|~{3,})/;
+const EMBED_LEXER = new Marked({ gfm: true, breaks: false });
 
 function escapeHtml(text: string): string {
 	return text
@@ -50,32 +52,17 @@ export function parseEmbedDirective(rawText: string): EmbedRef | null {
 }
 
 /**
- * Extracts all standalone embed directives from Markdown while ignoring fenced code blocks.
+ * Extracts all standalone top-level embed directives from Markdown using the same
+ * Marked block tokenizer as HTML rendering (ignoring fenced/indented code blocks
+ * and directives attached to adjacent paragraph lines without a blank line).
  */
 export function extractEmbedRefs(markdown: string): EmbedRef[] {
 	if (!markdown) return [];
 	const refs: EmbedRef[] = [];
-	const lines = markdown.split(/\r?\n/);
-	let activeFenceChar: string | null = null;
-	let activeFenceLen = 0;
-
-	for (const line of lines) {
-		const fenceMatch = FENCE_RE.exec(line);
-		if (fenceMatch) {
-			const marker = fenceMatch[2];
-			if (!activeFenceChar) {
-				activeFenceChar = marker[0];
-				activeFenceLen = marker.length;
-				continue;
-			}
-			if (marker[0] === activeFenceChar && marker.length >= activeFenceLen && line.trim() === marker) {
-				activeFenceChar = null;
-				activeFenceLen = 0;
-				continue;
-			}
-		}
-		if (activeFenceChar) continue;
-		const ref = parseEmbedDirective(line);
+	const tokens = EMBED_LEXER.lexer(markdown);
+	for (const token of tokens) {
+		if (token.type !== 'paragraph') continue;
+		const ref = parseEmbedDirective(token.raw);
 		if (ref) refs.push(ref);
 	}
 	return refs;
@@ -271,8 +258,9 @@ export function renderEmbedCardHtml(
 }
 
 /**
- * Expands standalone `::embed[...]` lines in public Markdown exports (`.md` / `/llms-full.txt`)
+ * Expands standalone `::embed[...]` paragraphs in public Markdown exports (`.md` / `/llms-full.txt`)
  * into readable Markdown references pointing to the embedded entry's canonical `.md` URL.
+ * Uses Marked's block lexer so expansion matches HTML rendering identically.
  * Never used for Git-Sync exports so source files keep the original directive untouched.
  */
 export function expandEmbedsInMarkdown(
@@ -283,41 +271,24 @@ export function expandEmbedsInMarkdown(
 ): string {
 	if (!markdown || targets.length === 0) return markdown;
 	const base = siteUrl.replace(/\/+$/, '');
-	const lines = markdown.split(/\r?\n/);
+	const tokens = EMBED_LEXER.lexer(markdown);
 	const out: string[] = [];
-	let activeFenceChar: string | null = null;
-	let activeFenceLen = 0;
 
-	for (const line of lines) {
-		const fenceMatch = FENCE_RE.exec(line);
-		if (fenceMatch) {
-			const marker = fenceMatch[2];
-			if (!activeFenceChar) {
-				activeFenceChar = marker[0];
-				activeFenceLen = marker.length;
-				out.push(line);
-				continue;
-			}
-			if (marker[0] === activeFenceChar && marker.length >= activeFenceLen && line.trim() === marker) {
-				activeFenceChar = null;
-				activeFenceLen = 0;
-				out.push(line);
-				continue;
-			}
-		}
-		if (activeFenceChar) {
-			out.push(line);
+	for (const token of tokens) {
+		if (token.type !== 'paragraph') {
+			out.push(token.raw);
 			continue;
 		}
-		const ref = parseEmbedDirective(line);
+		const ref = parseEmbedDirective(token.raw);
 		if (!ref) {
-			out.push(line);
+			out.push(token.raw);
 			continue;
 		}
 		const target = resolveEmbedTarget(ref, targets, options);
 		if (!target) {
 			continue;
 		}
+		const trailing = token.raw.match(/\n*$/)?.[0] ?? '';
 		const type = normalizeContentType(target.type) as EmbeddableType;
 		const section = SECTION_CONFIGS[type];
 		const mdUrl = `${base}${markdownUrlForItem(target)}`;
@@ -327,9 +298,10 @@ export function expandEmbedsInMarkdown(
 		if (target.meta?.mitre_attack?.length) {
 			metaParts.push(`MITRE ATT&CK: ${target.meta.mitre_attack.join(', ')}`);
 		}
-		out.push(`> **Eingebetteter ${section.singular}: [${target.title}](${mdUrl})**`);
-		if (target.excerpt) out.push(`> ${target.excerpt}`);
-		if (metaParts.length > 0) out.push(`> ${metaParts.join(' · ')}`);
+		const blockLines = [`> **Eingebetteter ${section.singular}: [${target.title}](${mdUrl})**`];
+		if (target.excerpt) blockLines.push(`> ${target.excerpt}`);
+		if (metaParts.length > 0) blockLines.push(`> ${metaParts.join(' · ')}`);
+		out.push(`${blockLines.join('\n')}${trailing}`);
 	}
-	return out.join('\n');
+	return out.join('');
 }
