@@ -21,6 +21,8 @@ In der oberen Zeile stehen der Veröffentlichungsstatus, der Speicherstand und d
 
 „+ Titelbild“ und „Titelbild bearbeiten“ öffnen direkt den Bildbereich in den Beitragsdetails. Die Startseite, die Artikelseite und das CMS zeigen Draw-Zeichnungen vollständig an und passen ihren Kontrast im Dunkelmodus an. Das gilt auch nach dem Lösen der Draw-Verknüpfung. Die Bilddatei bleibt unverändert.
 
+Veröffentlichte Use-Case- und Regel-Einträge lassen sich als eigener Absatz über `::embed[use-case/<slug>]` oder `::embed[regel/<slug>]` (oder im Slash-Menü über `/use-case` und `/regel`) direkt in Beiträge einbetten. Entwürfe erscheinen dabei nur in der CMS-Vorschau, nicht auf öffentlichen Seiten.
+
 ### Adresse eines Beitrags ändern
 
 Ändert sich der URL-Slug eines Beitrags, der schon öffentlich war, leitet die alte Adresse nach dem Veröffentlichen dauerhaft (HTTP 301) auf die neue weiter, auch als `.md`. Die alten Adressen stehen in den Beitragsdetails und lassen sich dort entfernen. Im Content-Repo stehen sie als `old_slugs` im Frontmatter. Wer eine Datei direkt im Repo umbenennt, trägt den alten Slug dort selbst ein. Alte Adressen gelten als vergeben, ein vorhandener Beitrag hat aber immer Vorrang.

@@ -55,7 +55,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		drawingUploads,
 		initialSelectedId: initialPost?.id ?? null,
 		initialPreviewHtml: initialPost
-			? renderMarkdown(getEditablePostFields(initialPost).body_md, { drawingUploadUrls })
+			? renderMarkdown(getEditablePostFields(initialPost).body_md, {
+					drawingUploadUrls,
+					embedTargets: posts,
+					allowDraftEmbeds: true,
+					currentSlug: initialPost.slug
+				})
 			: ''
 	};
 };

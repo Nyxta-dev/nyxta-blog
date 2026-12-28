@@ -1,5 +1,6 @@
 import type { Post } from './db';
 import { formatIssueNumber } from '#lib/slug';
+import { expandEmbedsInMarkdown } from './embeds';
 import {
 	CONTENT_TYPES,
 	SECTION_CONFIGS,
@@ -26,6 +27,8 @@ export interface MarkdownExportOptions {
 	folderPath?: string | null;
 	includeStatus?: boolean;
 	includeOldSlugs?: boolean;
+	embedTargets?: readonly Post[];
+	allowDraftEmbeds?: boolean;
 }
 
 export function formatPostAsMarkdown(
@@ -125,7 +128,13 @@ export function formatPostAsMarkdown(
 	if (post.excerpt) {
 		lines.push(`> ${post.excerpt}`, '');
 	}
-	lines.push(post.body_md.trim(), '');
+	const bodyText = options.embedTargets
+		? expandEmbedsInMarkdown(post.body_md.trim(), options.embedTargets, siteUrl, {
+				allowDrafts: options.allowDraftEmbeds,
+				currentSlug: post.slug
+			})
+		: post.body_md.trim();
+	lines.push(bodyText, '');
 	return lines.join('\n');
 }
 
@@ -224,7 +233,8 @@ export function formatLlmsFull(
 	const bodies = published
 		.map((p) =>
 			formatPostAsMarkdown(p, siteUrl, {
-				folderPath: resolveFolderPath ? resolveFolderPath(p.folder_id) : null
+				folderPath: resolveFolderPath ? resolveFolderPath(p.folder_id) : null,
+				embedTargets: published
 			})
 		)
 		.join('\n---\n\n');

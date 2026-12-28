@@ -61,6 +61,8 @@
 		| 'todo'
 		| 'code'
 		| 'agent'
+		| 'embed-use-case'
+		| 'embed-regel'
 		| 'quote'
 		| 'table'
 		| 'divider'
@@ -253,6 +255,32 @@
 			keywords: ['agent', 'ki', 'prompt', 'claude', 'codex', 'anweisung'],
 			action: (ed, range) =>
 				ed.chain().focus().deleteRange(range).setCodeBlock({ language: 'agent' }).run()
+		},
+		{
+			id: 'embed-use-case',
+			label: 'Use Case einbetten',
+			description: 'Veröffentlichten Use Case inline als Karte einbinden',
+			keywords: ['embed', 'einbetten', 'use-case', 'usecase', 'steckbrief'],
+			action: (ed, range) =>
+				ed
+					.chain()
+					.focus()
+					.deleteRange(range)
+					.insertContent('::embed[use-case/slug]')
+					.run()
+		},
+		{
+			id: 'embed-regel',
+			label: 'Regel einbetten',
+			description: 'Veröffentlichte Erkennungsregel samt Codeblock einbinden',
+			keywords: ['embed', 'einbetten', 'regel', 'rule', 'sigma', 'kql', 'detection'],
+			action: (ed, range) =>
+				ed
+					.chain()
+					.focus()
+					.deleteRange(range)
+					.insertContent('::embed[regel/slug]')
+					.run()
 		},
 		{
 			id: 'quote',
@@ -2007,6 +2035,11 @@
 										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 											<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35" />
 											<path d="M5 6.5L7.5 8.5L5 10.5M8.5 10.5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+										</svg>
+									{:else if item.id === 'embed-use-case' || item.id === 'embed-regel'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35" />
+											<path d="M4.5 6h7M4.5 9h5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
 										</svg>
 									{:else if item.id === 'quote'}
 										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">

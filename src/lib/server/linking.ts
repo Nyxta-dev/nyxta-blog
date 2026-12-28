@@ -1,5 +1,6 @@
 import type { Post } from './db';
-import { contentUrlForItem, glossaryEnglishName } from '#lib/contentModel';
+import { contentUrlForItem, glossaryEnglishName, normalizeContentType } from '#lib/contentModel';
+import { extractEmbedRefs } from './embeds';
 
 export interface LinkedPostSummary {
 	slug: string;
@@ -54,10 +55,11 @@ export function resolveRelatedPosts(post: Post, publishedPosts: Post[]): LinkedP
 }
 
 /**
- * Finds all published posts that reference the target, also by a former slug, in `related` or `meta.steps`.
+ * Finds all published posts that reference the target, also by a former slug,
+ * in `related`, `meta.steps`, or `::embed[use-case|regel/<slug>]`.
  */
 export function findBacklinks(
-	target: Pick<Post, 'slug' | 'old_slugs'>,
+	target: Pick<Post, 'slug' | 'old_slugs'> & { type?: Post['type'] },
 	publishedPosts: Post[]
 ): LinkedPostSummary[] {
 	const current = new Set(publishedPosts.map((p) => p.slug));
@@ -65,13 +67,22 @@ export function findBacklinks(
 		target.slug,
 		...(target.old_slugs ?? []).filter((old) => !current.has(old))
 	]);
+	const targetType = target.type ? normalizeContentType(target.type) : null;
 	const mentions = (slugs: string[] | undefined) => slugs?.some((s) => names.has(s)) ?? false;
+	const embedsTarget = (bodyMd: string | undefined) =>
+		extractEmbedRefs(bodyMd ?? '').some(
+			(ref) => names.has(ref.slug) && (!targetType || ref.type === targetType)
+		);
 	const out: LinkedPostSummary[] = [];
 	const seen = new Set<string>();
 	for (const post of publishedPosts) {
 		if (post.status !== 'published') continue;
 		if (post.slug === target.slug || seen.has(post.slug)) continue;
-		if (mentions(post.related) || (post.type === 'leitfaden' && mentions(post.meta?.steps))) {
+		if (
+			mentions(post.related) ||
+			(post.type === 'leitfaden' && mentions(post.meta?.steps)) ||
+			embedsTarget(post.body_md)
+		) {
 			seen.add(post.slug);
 			out.push(toSummary(post));
 		}
@@ -198,6 +209,7 @@ const EXCLUDED_ANCESTOR_TAGS = new Set([
 	'kbd',
 	'samp',
 	'button',
+	'summary',
 	'script',
 	'style',
 	'figcaption'
