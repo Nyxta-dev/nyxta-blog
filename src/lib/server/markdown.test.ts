@@ -62,4 +62,41 @@ describe('markdown renderer', () => {
 		expect(html).toContain('<span class="ad-label" aria-label="Werbung">Werbung</span>');
 		expect(html).toContain('href="https://doc.crowdsec.net" target="_blank" rel="noopener noreferrer"');
 	});
+
+	it('renders agent fenced blocks with a dedicated copy button and optional source link', () => {
+		const md = [
+			'```agent:https://github.com/Nyxta-dev/nyxta-use-case-lab/blob/main/AGENT.md',
+			'Lies AGENT.md und setze das Lab auf.',
+			'```'
+		].join('\n');
+		const html = renderMarkdown(md);
+		expect(html).toContain('class="code-frame code-frame--agent"');
+		expect(html).toContain('class="agent-source-link"');
+		expect(html).toContain('href="https://github.com/Nyxta-dev/nyxta-use-case-lab/blob/main/AGENT.md"');
+		expect(html).toContain('>AGENT.md</a>');
+		expect(html).toContain('data-copy-label="Anweisungen für meinen Agent kopieren"');
+		expect(html).toContain('Anweisungen für meinen Agent kopieren</button>');
+		expect(html).toContain('<pre class="agent-prompt-body"><code>Lies AGENT.md und setze das Lab auf.</code></pre>');
+	});
+
+	it('handles agent edge cases, aliases, non-http URLs, and multi-colon code labels safely', () => {
+		const bare = renderMarkdown('```agent\nStarte das Lab.\n```');
+		expect(bare).toContain('Für KI-Agenten</span>');
+		expect(bare).not.toContain('agent-source-link');
+
+		const custom = renderMarkdown('```agent-prompt:Eigenes Label\nPrompt-Text\n```');
+		expect(custom).toContain('Eigenes Label</span>');
+		expect(custom).toContain('code-frame--agent');
+
+		const otherFile = renderMarkdown('```agent:https://example.com/docs/setup.md\nAnweisung\n```');
+		expect(otherFile).toContain('>setup.md</a>');
+		expect(otherFile).not.toContain('>AGENT.md</a>');
+
+		const unsafe = renderMarkdown('```agent:javascript:alert(1)\nAnweisung\n```');
+		expect(unsafe).not.toContain('<a ');
+		expect(unsafe).toContain('javascript:alert(1)</span>');
+
+		const multiColon = renderMarkdown('```haproxy:/etc/foo:bar\nmode tcp\n```');
+		expect(multiColon).toContain('/etc/foo:bar</span>');
+	});
 });
