@@ -29,11 +29,8 @@
 				)
 			: entries
 	);
-	/** Posts are the only visible section until others are switched on in the CMS. */
-	const onlyPosts = $derived(data.sections.every((s) => s.type === 'beitrag'));
-	const nouns = $derived<[string, string]>(
-		onlyPosts ? ['Beitrag', 'Beiträge'] : ['Inhalt', 'Inhalte']
-	);
+	/** The start page feed shows only blog posts; other visible sections live in the sidebar directory. */
+	const nouns: [string, string] = ['Beitrag', 'Beiträge'];
 	const count = $derived(countLabel(shown.length, data.totalPublished, true, ...nouns));
 	const showSearch = $derived(data.totalPublished >= 2 || Boolean(data.initialQuery));
 
@@ -106,7 +103,7 @@
 						{:else if data.activeTag}
 							Tag: {data.activeTag}
 						{:else}
-							{onlyPosts ? 'Neueste Beiträge' : 'Alle Inhalte'}
+							Neueste Beiträge
 						{/if}
 					</h2>
 					{#if needle}
