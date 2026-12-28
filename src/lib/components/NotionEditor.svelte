@@ -60,6 +60,7 @@
 		| 'ordered'
 		| 'todo'
 		| 'code'
+		| 'agent'
 		| 'quote'
 		| 'table'
 		| 'divider'
@@ -192,7 +193,7 @@
 	let peerFlash = $state.raw<{ top: number; height: number; color: string } | null>(null);
 	let peerFlashTimer: ReturnType<typeof setTimeout> | undefined;
 
-	const CODE_LANG_PRESETS = ['bash', 'yaml', 'haproxy', 'nginx', 'ts', 'sql', 'dockerfile'];
+	const CODE_LANG_PRESETS = ['bash', 'yaml', 'haproxy', 'nginx', 'ts', 'sql', 'dockerfile', 'agent'];
 
 	const slashItems: SlashItem[] = [
 		{
@@ -244,6 +245,14 @@
 			keywords: ['code', 'pre', 'bash', 'yaml', 'config', 'snippet'],
 			action: (ed, range) =>
 				ed.chain().focus().deleteRange(range).setCodeBlock({ language: 'bash' }).run()
+		},
+		{
+			id: 'agent',
+			label: 'Agent-Anweisung',
+			description: 'Prompt-Box mit Button „Anweisungen für meinen Agent kopieren“',
+			keywords: ['agent', 'ki', 'prompt', 'claude', 'codex', 'anweisung'],
+			action: (ed, range) =>
+				ed.chain().focus().deleteRange(range).setCodeBlock({ language: 'agent' }).run()
 		},
 		{
 			id: 'quote',
@@ -1993,6 +2002,11 @@
 									{:else if item.id === 'code'}
 										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 											<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+										</svg>
+									{:else if item.id === 'agent'}
+										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+											<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35" />
+											<path d="M5 6.5L7.5 8.5L5 10.5M8.5 10.5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
 										</svg>
 									{:else if item.id === 'quote'}
 										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">

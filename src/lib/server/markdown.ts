@@ -43,10 +43,32 @@ function createMarkdownParser(options: RenderMarkdownOptions = {}) {
 		},
 		code({ text, lang }: Tokens.Code): string {
 			const rawLang = (lang || '').trim();
-			// Support optional "lang:filename" syntax e.g. ```haproxy:/etc/haproxy/haproxy.cfg
-			const [language, filename] = rawLang.includes(':')
-				? rawLang.split(':', 2).map((s) => s.trim())
-				: [rawLang, ''];
+			// Support optional "lang:label" syntax e.g. ```haproxy:/etc/haproxy/haproxy.cfg
+			const colonIdx = rawLang.indexOf(':');
+			const [language, filename] =
+				colonIdx !== -1
+					? [rawLang.slice(0, colonIdx).trim(), rawLang.slice(colonIdx + 1).trim()]
+					: [rawLang, ''];
+			const normalizedLang = language.toLowerCase();
+			if (normalizedLang === 'agent' || normalizedLang === 'agent-prompt') {
+				const isUrl = /^https?:\/\//i.test(filename);
+				const labelText = isUrl || !filename ? 'Für KI-Agenten' : filename;
+				const sourceLink = isUrl
+					? `<a class="agent-source-link" href="${escapeHtml(filename)}" target="_blank" rel="noopener noreferrer">AGENT.md</a>`
+					: '';
+				const btnLabel = 'Anweisungen für meinen Agent kopieren';
+				return (
+					`<div class="code-frame code-frame--agent">` +
+					`<div class="code-frame-head">` +
+					`<span class="code-frame-label">${escapeHtml(labelText)}${sourceLink ? ` · ${sourceLink}` : ''}</span>` +
+					`<span class="code-frame-right">` +
+					`<button type="button" class="code-copy-btn code-copy-btn--agent" data-copy-code data-copy-label="${btnLabel}" aria-label="${btnLabel}">${btnLabel}</button>` +
+					`</span>` +
+					`</div>` +
+					`<pre class="agent-prompt-body"><code>${escapeHtml(text)}</code></pre>` +
+					`</div>\n`
+				);
+			}
 			const headerLeft = filename || language || 'Code';
 			const headerRight = filename && language ? language : '';
 			const highlighted = highlightCode(text, language);
@@ -188,15 +210,17 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		img: ['src', 'alt', 'loading', 'decoding'],
 		input: ['type', 'checked', 'disabled', 'aria-label'],
 		figure: ['class'],
+		pre: ['class'],
 		div: ['class', 'tabindex', 'role', 'aria-label'],
 		span: ['class', 'aria-label'],
-		button: ['type', 'class', 'data-copy-code', 'aria-label'],
+		button: ['type', 'class', 'data-copy-code', 'data-copy-label', 'aria-label'],
 		th: ['align'],
 		td: ['align']
 	},
 	allowedClasses: {
-		a: ['heading-anchor', 'glossary-autolink'],
-		div: ['code-frame', 'code-frame-head', 'table-wrap', 'drawing-frame'],
+		a: ['heading-anchor', 'glossary-autolink', 'agent-source-link'],
+		div: ['code-frame', 'code-frame--agent', 'code-frame-head', 'table-wrap', 'drawing-frame'],
+		pre: ['agent-prompt-body'],
 		span: [
 			'code-frame-label',
 			'code-frame-right',
@@ -208,7 +232,7 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 			'ad-label'
 		],
 		figure: ['prose-figure', 'prose-figure--drawing'],
-		button: ['code-copy-btn']
+		button: ['code-copy-btn', 'code-copy-btn--agent']
 	},
 	transformTags: {
 		input: (_tagName, attribs) => {

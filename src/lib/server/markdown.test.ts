@@ -62,4 +62,19 @@ describe('markdown renderer', () => {
 		expect(html).toContain('<span class="ad-label" aria-label="Werbung">Werbung</span>');
 		expect(html).toContain('href="https://doc.crowdsec.net" target="_blank" rel="noopener noreferrer"');
 	});
+
+	it('renders agent fenced blocks with a dedicated copy button and optional AGENT.md link', () => {
+		const md = [
+			'```agent:https://github.com/Nyxta-dev/nyxta-use-case-lab/blob/main/AGENT.md',
+			'Lies AGENT.md und setze das Lab auf.',
+			'```'
+		].join('\n');
+		const html = renderMarkdown(md);
+		expect(html).toContain('class="code-frame code-frame--agent"');
+		expect(html).toContain('class="agent-source-link"');
+		expect(html).toContain('href="https://github.com/Nyxta-dev/nyxta-use-case-lab/blob/main/AGENT.md"');
+		expect(html).toContain('data-copy-label="Anweisungen für meinen Agent kopieren"');
+		expect(html).toContain('Anweisungen für meinen Agent kopieren</button>');
+		expect(html).toContain('<pre class="agent-prompt-body"><code>Lies AGENT.md und setze das Lab auf.</code></pre>');
+	});
 });
