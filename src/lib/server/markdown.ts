@@ -2,6 +2,8 @@ import { Marked, type RendererObject, type Tokens } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 import { slugify } from '#lib/slug';
 import { highlightCode } from './highlight';
+import type { Post } from './db';
+import { parseEmbedDirective, renderEmbedCardHtml, resolveEmbedTarget } from './embeds';
 
 export interface ArticleHeading {
 	id: string;
@@ -11,6 +13,10 @@ export interface ArticleHeading {
 
 export interface RenderMarkdownOptions {
 	drawingUploadUrls?: ReadonlySet<string>;
+	embedTargets?: readonly Post[];
+	allowDraftEmbeds?: boolean;
+	currentSlug?: string;
+	embedDepth?: number;
 }
 
 export const AGENT_COPY_LABEL = 'Anweisungen für meinen Agent kopieren';
@@ -38,11 +44,38 @@ function createMarkdownParser(options: RenderMarkdownOptions = {}) {
 	const headings: ArticleHeading[] = [];
 	const usedIds = new Map<string, number>();
 	const drawingUploadUrls = options.drawingUploadUrls;
+	const embedDepth = options.embedDepth ?? 0;
+	const embedTargets = options.embedTargets;
+	const allowDraftEmbeds = options.allowDraftEmbeds ?? false;
+	const currentSlug = options.currentSlug;
 
 	const renderer: RendererObject = {
+		paragraph(token: Tokens.Paragraph): string {
+			if (embedDepth === 0 && embedTargets) {
+				const ref = parseEmbedDirective(token.raw);
+				if (ref) {
+					const target = resolveEmbedTarget(ref, embedTargets, {
+						allowDrafts: allowDraftEmbeds,
+						currentSlug
+					});
+					return renderEmbedCardHtml(ref, target, {
+						allowDrafts: allowDraftEmbeds,
+						renderNestedMarkdown: (nestedMd) =>
+							renderMarkdown(nestedMd, {
+								drawingUploadUrls,
+								embedDepth: embedDepth + 1
+							})
+					});
+				}
+			}
+			return `<p>${this.parser.parseInline(token.tokens)}</p>\n`;
+		},
 		heading({ tokens, depth }: Tokens.Heading): string {
 			const html = this.parser.parseInline(tokens);
 			const plain = html.replace(/<[^>]+>/g, '').trim();
+			if (embedDepth > 0) {
+				return `<h4 class="embed-card-heading">${html}</h4>\n`;
+			}
 			const baseId = slugify(plain) || 'abschnitt';
 			const count = usedIds.get(baseId) ?? 0;
 			usedIds.set(baseId, count + 1);
@@ -202,12 +235,19 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		'td',
 		'div',
 		'span',
-		'button'
+		'button',
+		'aside',
+		'details',
+		'summary',
+		'dl',
+		'dt',
+		'dd'
 	],
 	allowedAttributes: {
 		h2: ['id'],
 		h3: ['id'],
-		h4: ['id'],
+		h4: ['id', 'class'],
+		p: ['class'],
 		a: [
 			'href',
 			'title',
@@ -226,12 +266,43 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 		div: ['class', 'tabindex', 'role', 'aria-label'],
 		span: ['class', 'aria-label'],
 		button: ['type', 'class', 'data-copy-code', 'data-copy-label', 'aria-label'],
+		aside: ['class', 'aria-label'],
+		details: ['class'],
+		summary: ['class'],
+		dl: ['class'],
+		dt: ['class'],
+		dd: ['class'],
 		th: ['align'],
 		td: ['align']
 	},
 	allowedClasses: {
-		a: ['heading-anchor', 'glossary-autolink', 'agent-source-link'],
-		div: ['code-frame', 'code-frame--agent', 'code-frame-head', 'table-wrap', 'drawing-frame'],
+		h4: ['embed-card-heading'],
+		p: ['embed-card-excerpt'],
+		a: [
+			'heading-anchor',
+			'glossary-autolink',
+			'agent-source-link',
+			'embed-card-link',
+			'embed-card-inline-link',
+			'label-chip',
+			'label-chip--accent'
+		],
+		aside: ['embed-card', 'embed-card--use-case', 'embed-card--regel', 'embed-card--missing'],
+		details: ['embed-card-details'],
+		summary: ['embed-card-summary'],
+		dl: ['embed-card-meta'],
+		div: [
+			'code-frame',
+			'code-frame--agent',
+			'code-frame-head',
+			'table-wrap',
+			'drawing-frame',
+			'embed-card-head',
+			'embed-card-title',
+			'embed-card-meta-row',
+			'embed-card-code',
+			'embed-card-body'
+		],
 		pre: ['agent-prompt-body'],
 		span: [
 			'code-frame-label',
@@ -241,7 +312,12 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 			'hl-keyword',
 			'hl-string',
 			'hl-number',
-			'ad-label'
+			'ad-label',
+			'embed-card-badge-group',
+			'embed-card-type',
+			'embed-card-status',
+			'embed-card-techniques',
+			'embed-card-technique'
 		],
 		figure: ['prose-figure', 'prose-figure--drawing'],
 		button: ['code-copy-btn', 'code-copy-btn--agent']

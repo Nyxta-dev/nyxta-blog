@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { listDrawingUploadSummaries } from '#lib/server/db';
+import { listAllPosts, listDrawingUploadSummaries } from '#lib/server/db';
 import { estimateReadingMinutes, renderMarkdown } from '#lib/server/markdown';
 
 export const POST: RequestHandler = async ({ locals, request }) => {
@@ -12,10 +12,17 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 		error(400, 'Ungültiges JSON');
 	}
 	const md = String(body.markdown ?? '');
-	const drawingUploads = await listDrawingUploadSummaries();
+	const [drawingUploads, allPosts] = await Promise.all([
+		listDrawingUploadSummaries(),
+		listAllPosts()
+	]);
 	const drawingUploadUrls = new Set(drawingUploads.map((u) => u.url));
 	return json({
-		html: renderMarkdown(md, { drawingUploadUrls }),
+		html: renderMarkdown(md, {
+			drawingUploadUrls,
+			embedTargets: allPosts,
+			allowDraftEmbeds: true
+		}),
 		readingMinutes: estimateReadingMinutes(md)
 	});
 };

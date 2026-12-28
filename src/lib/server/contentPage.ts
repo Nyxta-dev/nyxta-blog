@@ -4,6 +4,7 @@ import {
 	getPostBySlug,
 	getVisibleContentTypes,
 	isSectionVisible,
+	listAllPosts,
 	listDrawingUploadSummaries,
 	listFolders,
 	listMitreTechniques,
@@ -202,14 +203,16 @@ export async function loadContentDetail(options: {
 		);
 	}
 
-	const [rawAllPublished, drawingUploads, folders] = await Promise.all([
+	const [rawAllPublished, drawingUploads, folders, allPostsForPreview] = await Promise.all([
 		listPublishedPosts(),
 		listDrawingUploadSummaries(),
-		listFolders()
+		listFolders(),
+		options.includeDrafts ? listAllPosts() : Promise.resolve(null)
 	]);
 	const allPublished = options.includeDrafts
 		? rawAllPublished
 		: rawAllPublished.filter((p) => visibleSet.has(p.type));
+	const embedTargets = allPostsForPreview ?? allPublished;
 	const drawingUploadUrls = new Set(drawingUploads.map((u) => u.url));
 	const glossaryEntries = allPublished.filter((p) => p.type === 'glossar');
 
@@ -218,7 +221,12 @@ export async function loadContentDetail(options: {
 	const newerPost = idx > 0 ? sameTypePublished[idx - 1] : null;
 	const olderPost = idx >= 0 && idx < sameTypePublished.length - 1 ? sameTypePublished[idx + 1] : null;
 
-	const rendered = renderMarkdownWithHeadings(post.body_md, { drawingUploadUrls });
+	const rendered = renderMarkdownWithHeadings(post.body_md, {
+		drawingUploadUrls,
+		embedTargets,
+		allowDraftEmbeds: options.includeDrafts,
+		currentSlug: post.slug
+	});
 	const bodyHtml = sanitizeRenderedHtml(autoLinkGlossaryHtml(rendered.html, glossaryEntries, post.slug));
 
 	const relatedPosts = resolveRelatedPosts(post, allPublished);
@@ -270,7 +278,12 @@ export async function loadContentDetail(options: {
 			const requestedNum = Number.parseInt(rawStep, 10);
 			if (Number.isFinite(requestedNum) && requestedNum >= 1 && requestedNum <= resolved.length) {
 				const stepPost = resolved[requestedNum - 1];
-				const stepRendered = renderMarkdownWithHeadings(stepPost.body_md, { drawingUploadUrls });
+				const stepRendered = renderMarkdownWithHeadings(stepPost.body_md, {
+					drawingUploadUrls,
+					embedTargets,
+					allowDraftEmbeds: options.includeDrafts,
+					currentSlug: stepPost.slug
+				});
 				const stepBodyHtml = sanitizeRenderedHtml(
 					autoLinkGlossaryHtml(stepRendered.html, glossaryEntries, stepPost.slug)
 				);
@@ -351,6 +364,21 @@ export async function serveMarkdownPost(slug: string, includeDrafts: boolean, ur
 
 	const siteUrl = getPublicSiteUrl();
 	if (isPublic) headers.Link = `<${siteUrl}${canonical}>; rel="canonical"`;
-	const folderPath = buildFolderBreadcrumb(post.folder_id, await listFolders()) || null;
-	return markdownResponse(formatPostAsMarkdown(post, siteUrl, { folderPath }), headers);
+	const [folders, embedCandidates] = await Promise.all([
+		listFolders(),
+		includeDrafts ? listAllPosts() : listPublishedPosts()
+	]);
+	const visibleSet = new Set<ContentType>(visibleTypes);
+	const embedTargets = includeDrafts
+		? embedCandidates
+		: embedCandidates.filter((p) => visibleSet.has(p.type));
+	const folderPath = buildFolderBreadcrumb(post.folder_id, folders) || null;
+	return markdownResponse(
+		formatPostAsMarkdown(post, siteUrl, {
+			folderPath,
+			embedTargets,
+			allowDraftEmbeds: includeDrafts
+		}),
+		headers
+	);
 }
