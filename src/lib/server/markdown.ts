@@ -13,12 +13,25 @@ export interface RenderMarkdownOptions {
 	drawingUploadUrls?: ReadonlySet<string>;
 }
 
+export const AGENT_COPY_LABEL = 'Anweisungen für meinen Agent kopieren';
+
 function escapeHtml(text: string): string {
 	return text
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;')
 		.replace(/"/g, '&quot;');
+}
+
+function agentSourceLabel(rawUrl: string): string {
+	try {
+		const parsed = new URL(rawUrl);
+		const segments = parsed.pathname.split('/').filter(Boolean);
+		const last = segments.at(-1);
+		return last || parsed.hostname || 'Quelle';
+	} catch {
+		return 'Quelle';
+	}
 }
 
 function createMarkdownParser(options: RenderMarkdownOptions = {}) {
@@ -54,15 +67,14 @@ function createMarkdownParser(options: RenderMarkdownOptions = {}) {
 				const isUrl = /^https?:\/\//i.test(filename);
 				const labelText = isUrl || !filename ? 'Für KI-Agenten' : filename;
 				const sourceLink = isUrl
-					? `<a class="agent-source-link" href="${escapeHtml(filename)}" target="_blank" rel="noopener noreferrer">AGENT.md</a>`
+					? `<a class="agent-source-link" href="${escapeHtml(filename)}" target="_blank" rel="noopener noreferrer">${escapeHtml(agentSourceLabel(filename))}</a>`
 					: '';
-				const btnLabel = 'Anweisungen für meinen Agent kopieren';
 				return (
 					`<div class="code-frame code-frame--agent">` +
 					`<div class="code-frame-head">` +
 					`<span class="code-frame-label">${escapeHtml(labelText)}${sourceLink ? ` · ${sourceLink}` : ''}</span>` +
 					`<span class="code-frame-right">` +
-					`<button type="button" class="code-copy-btn code-copy-btn--agent" data-copy-code data-copy-label="${btnLabel}" aria-label="${btnLabel}">${btnLabel}</button>` +
+					`<button type="button" class="code-copy-btn code-copy-btn--agent" data-copy-code data-copy-label="${AGENT_COPY_LABEL}">${AGENT_COPY_LABEL}</button>` +
 					`</span>` +
 					`</div>` +
 					`<pre class="agent-prompt-body"><code>${escapeHtml(text)}</code></pre>` +

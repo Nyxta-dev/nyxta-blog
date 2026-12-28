@@ -991,7 +991,13 @@ button.topic-tag:hover {
 	border-color: var(--accent);
 	background-color: var(--accent);
 	color: var(--on-accent);
-	padding: 4px 12px;
+	padding: var(--space-1) var(--space-3);
+}
+
+@media (max-width: 640px) {
+	.prose .code-copy-btn--agent {
+		min-height: 44px;
+	}
 }
 
 .prose .code-copy-btn--agent:hover {

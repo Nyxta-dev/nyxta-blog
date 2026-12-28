@@ -34,11 +34,16 @@ export function attachCodeCopy(
 		const btn = target?.closest<HTMLButtonElement>('[data-copy-code]');
 		if (!btn) return;
 		const defaultLabel = btn.dataset.copyLabel || 'Kopieren';
+		const isCustom = Boolean(btn.dataset.copyLabel);
 		const code = btn.closest('.code-frame')?.querySelector('pre code')?.textContent ?? '';
 		const ok = await copyText(code);
 		if (!ok) {
 			btn.textContent = 'Fehler';
-			onStatus?.('Inhalt konnte nicht kopiert werden.');
+			onStatus?.(
+				isCustom
+					? 'Anweisungen konnten nicht kopiert werden.'
+					: 'Codeblock konnte nicht kopiert werden.'
+			);
 			window.setTimeout(() => {
 				btn.textContent = defaultLabel;
 			}, 2000);
@@ -47,7 +52,7 @@ export function attachCodeCopy(
 		btn.textContent = 'Kopiert';
 		btn.classList.add('code-copy-btn--copied');
 		onStatus?.(
-			btn.dataset.copyLabel
+			isCustom
 				? 'Anweisungen in die Zwischenablage kopiert.'
 				: 'Codeblock in die Zwischenablage kopiert.'
 		);
